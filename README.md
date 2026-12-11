@@ -47,4 +47,4 @@ packaging/       archivos para el empaquetado (AppImage, .desktop, icono)
 
 ## Licencia
 
-Pendiente de definir.
+Doble licencia, a elección del usuario: [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE).
