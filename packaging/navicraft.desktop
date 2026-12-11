@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=navicraft
+Comment=Gestor ligero de bases de datos MySQL y MariaDB con túnel SSH
+Exec=navicraft
+Icon=navicraft
+Categories=Development;Database;
+Terminal=false
+StartupWMClass=navicraft

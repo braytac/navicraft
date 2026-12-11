@@ -1,0 +1,517 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SshAuthMethod {
+    Password,
+    PublicKey,
+    PasswordAndPublicKey,
+}
+
+impl Default for SshAuthMethod {
+    fn default() -> Self {
+        Self::PublicKey
+    }
+}
+
+impl SshAuthMethod {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Password => "Contraseña",
+            Self::PublicKey => "clave Pública",
+            Self::PasswordAndPublicKey => "Contraseña y clave pública",
+        }
+    }
+
+    pub const ALL: [Self; 3] = [Self::Password, Self::PublicKey, Self::PasswordAndPublicKey];
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SslMode {
+    Disabled,
+    Preferred,
+    Required,
+}
+
+impl Default for SslMode {
+    fn default() -> Self {
+        Self::Preferred
+    }
+}
+
+impl SslMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disabled => "Deshabilitado",
+            Self::Preferred => "Preferido",
+            Self::Required => "Requerido (Verificar certificado)",
+        }
+    }
+
+    pub const ALL: [Self; 3] = [Self::Disabled, Self::Preferred, Self::Required];
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshConfig {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub auth_method: SshAuthMethod,
+    pub private_key_path: String,
+    pub passphrase: String,
+    pub save_passphrase: bool,
+    pub use_compression: bool,
+    pub use_linux_ssh_config: bool,
+    pub verify_known_hosts: bool,
+    pub auto_accept_new_host: bool,
+}
+
+impl Default for SshConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: String::new(),
+            port: 22,
+            username: String::new(),
+            auth_method: SshAuthMethod::PublicKey,
+            private_key_path: String::new(),
+            passphrase: String::new(),
+            save_passphrase: false,
+            use_compression: false,
+            use_linux_ssh_config: true,
+            verify_known_hosts: true,
+            auto_accept_new_host: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectionConfig {
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub save_password: bool,
+    pub ssh: SshConfig,
+    pub ssl_mode: SslMode,
+    pub ssl_ca_path: String,
+    pub charset: String,
+    pub timeout_secs: u32,
+    pub filter_databases: String,
+    pub server_kind: ServerKind,
+}
+
+impl Default for ConnectionConfig {
+    fn default() -> Self {
+        Self {
+            id: generate_id(),
+            name: String::new(),
+            host: "localhost".to_string(),
+            port: 3306,
+            username: "root".to_string(),
+            password: String::new(),
+            save_password: true,
+            ssh: SshConfig::default(),
+            ssl_mode: SslMode::Preferred,
+            ssl_ca_path: String::new(),
+            charset: "utf8mb4".to_string(),
+            timeout_secs: 10,
+            filter_databases: String::new(),
+            server_kind: ServerKind::Unknown,
+        }
+    }
+}
+
+impl ConnectionConfig {
+    pub fn display_name(&self) -> &str {
+        if self.name.trim().is_empty() {
+            if self.host.trim().is_empty() {
+                "Nueva Conexión"
+            } else {
+                &self.host
+            }
+        } else {
+            &self.name
+        }
+    }
+
+    pub fn sanitized_for_disk(&self) -> Self {
+        let mut copy = self.clone();
+        if !copy.save_password {
+            copy.password.clear();
+        }
+        if !copy.ssh.save_passphrase {
+            copy.ssh.passphrase.clear();
+        }
+        copy
+    }
+}
+
+pub fn generate_id() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("conn_{nanos}_{seq}")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ObjectKind {
+    Table,
+    View,
+    Function,
+    Event,
+    User,
+    Query,
+    Backup,
+    Automation,
+    Model,
+    Charts,
+}
+
+impl ObjectKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Table => "Tabla",
+            Self::View => "Vista",
+            Self::Function => "Función",
+            Self::Event => "Evento",
+            Self::User => "Usuario",
+            Self::Query => "Consulta",
+            Self::Backup => "Copia de seguridad",
+            Self::Automation => "Automatización",
+            Self::Model => "Modelo",
+            Self::Charts => "Gráficos",
+        }
+    }
+
+    pub fn plural_label(self) -> &'static str {
+        match self {
+            Self::Table => "Tablas",
+            Self::View => "Vistas",
+            Self::Function => "Funciones",
+            Self::Event => "Eventos",
+            Self::User => "Usuarios",
+            Self::Query => "Consultas",
+            Self::Backup => "Copias de seguridad",
+            Self::Automation => "Automatizaciones",
+            Self::Model => "Modelos",
+            Self::Charts => "Gráficos",
+        }
+    }
+
+    pub const TOOLBAR_ITEMS: [Self; 10] = [
+        Self::Table,
+        Self::View,
+        Self::Function,
+        Self::Event,
+        Self::User,
+        Self::Query,
+        Self::Backup,
+        Self::Automation,
+        Self::Model,
+        Self::Charts,
+    ];
+}
+
+#[derive(Debug, Clone)]
+pub struct TableSummary {
+    pub name: String,
+    pub auto_increment: Option<u64>,
+    pub update_time: String,
+    pub data_length_bytes: u64,
+    pub engine: String,
+    pub rows: u64,
+    pub comment: String,
+}
+
+impl TableSummary {
+    pub fn formatted_data_length(&self) -> String {
+        let kb = self.data_length_bytes as f64 / 1024.0;
+        if kb < 10240.0 {
+            format!("{kb:.2} KB")
+        } else {
+            format!("{:.2} MB", kb / 1024.0)
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RoutineSummary {
+    pub name: String,
+    pub routine_type: String,
+    pub definer: String,
+    pub last_altered: String,
+    pub data_type: String,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EventSummary {
+    pub name: String,
+    pub status: String,
+    pub event_type: String,
+    pub execute_at: String,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct UserSummary {
+    pub user: String,
+    pub host: String,
+    pub plugin: String,
+    pub account_locked: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct DatabaseObjects {
+    pub tables: Vec<TableSummary>,
+    pub views: Vec<TableSummary>,
+    pub routines: Vec<RoutineSummary>,
+    pub events: Vec<EventSummary>,
+    pub users: Vec<UserSummary>,
+    pub queries: Vec<SavedQuery>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ColumnMeta {
+    pub name: String,
+    pub col_type: String,
+    pub collation: String,
+    pub nullable: String,
+    pub key: String,
+    pub default_val: String,
+    pub extra: String,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct IndexMeta {
+    pub key_name: String,
+    pub non_unique: bool,
+    pub seq_in_index: u32,
+    pub column_name: String,
+    pub index_type: String,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableDesignData {
+    pub columns: Vec<ColumnMeta>,
+    pub indexes: Vec<IndexMeta>,
+    pub create_ddl: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct QueryResult {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub affected_rows: u64,
+    pub elapsed_ms: u128,
+    pub message: String,
+    pub is_error: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TableDataPage {
+    pub columns: Vec<String>,
+    /// `None` = SQL NULL.
+    pub rows: Vec<Vec<Option<String>>>,
+    /// Column indexes that form the primary key (empty when the table has none).
+    pub pk_cols: Vec<usize>,
+    /// Columns that cannot be edited safely as text (binary data).
+    pub readonly: Vec<bool>,
+    pub total_rows: u64,
+}
+
+pub fn config_file_path() -> PathBuf {
+    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+    base.join("navicraft").join("connections.json")
+}
+
+pub fn load_connections() -> Vec<ConnectionConfig> {
+    let mut path = config_file_path();
+    if !path.exists() {
+        // Migrate connections saved by the previous program name.
+        let legacy = dirs::config_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("datadesk-sql")
+            .join("connections.json");
+        if legacy.exists() {
+            path = legacy;
+        }
+    }
+    if let Ok(content) = std::fs::read_to_string(&path) {
+        if let Ok(list) = serde_json::from_str::<Vec<ConnectionConfig>>(&content) {
+            return list;
+        }
+    }
+    vec![ConnectionConfig {
+        id: "default_localhost".to_string(),
+        name: "localhost".to_string(),
+        host: "localhost".to_string(),
+        port: 3306,
+        username: "root".to_string(),
+        password: String::new(),
+        save_password: true,
+        ..Default::default()
+    }]
+}
+
+pub fn save_connections(conns: &[ConnectionConfig]) -> Result<(), String> {
+    let path = config_file_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("No se pudo crear carpeta de configuración: {e}"))?;
+    }
+    let clean: Vec<ConnectionConfig> = conns.iter().map(|c| c.sanitized_for_disk()).collect();
+    let json = serde_json::to_string_pretty(&clean)
+        .map_err(|e| format!("Error al serializar conexiones: {e}"))?;
+    std::fs::write(&path, json).map_err(|e| format!("Error al guardar conexiones: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+/// Server family, detected on the first successful connection or test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ServerKind {
+    #[default]
+    Unknown,
+    MySql,
+    MariaDb,
+}
+
+impl ServerKind {
+    pub fn from_version(version: &str) -> Self {
+        let v = version.to_ascii_lowercase();
+        if v.contains("mariadb") {
+            Self::MariaDb
+        } else if v.chars().any(|c| c.is_ascii_digit()) {
+            Self::MySql
+        } else {
+            Self::Unknown
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Servidor SQL",
+            Self::MySql => "MySQL",
+            Self::MariaDb => "MariaDB",
+        }
+    }
+}
+
+/// A query saved by the user, stored as a .sql file per connection and database.
+#[derive(Debug, Clone)]
+pub struct SavedQuery {
+    pub name: String,
+    pub modified: String,
+    pub size: u64,
+}
+
+fn safe_segment(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' || c == '.' { c } else { '_' })
+        .collect();
+    if cleaned.is_empty() || cleaned.chars().all(|c| c == '.') {
+        "_".to_string()
+    } else {
+        cleaned
+    }
+}
+
+pub fn queries_dir(conn_id: &str, db: &str) -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("navicraft")
+        .join("queries")
+        .join(safe_segment(conn_id))
+        .join(safe_segment(db))
+}
+
+fn query_path(conn_id: &str, db: &str, name: &str) -> PathBuf {
+    queries_dir(conn_id, db).join(format!("{}.sql", safe_segment(name)))
+}
+
+pub fn list_saved_queries(conn_id: &str, db: &str) -> Vec<SavedQuery> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(queries_dir(conn_id, db)) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().and_then(|x| x.to_str()) != Some("sql") {
+            continue;
+        }
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let meta = e.metadata().ok();
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        let modified = meta
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| format_unix_time(d.as_secs()))
+            .unwrap_or_default();
+        out.push(SavedQuery { name, modified, size });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
+}
+
+pub fn read_saved_query(conn_id: &str, db: &str, name: &str) -> Result<String, String> {
+    std::fs::read_to_string(query_path(conn_id, db, name))
+        .map_err(|e| format!("No se pudo leer la consulta «{name}»: {e}"))
+}
+
+pub fn write_saved_query(conn_id: &str, db: &str, name: &str, sql: &str) -> Result<(), String> {
+    let dir = queries_dir(conn_id, db);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+    std::fs::write(query_path(conn_id, db, name), sql)
+        .map_err(|e| format!("No se pudo guardar la consulta «{name}»: {e}"))
+}
+
+pub fn remove_saved_query(conn_id: &str, db: &str, name: &str) -> Result<(), String> {
+    std::fs::remove_file(query_path(conn_id, db, name))
+        .map_err(|e| format!("No se pudo eliminar la consulta «{name}»: {e}"))
+}
+
+pub fn rename_saved_query(conn_id: &str, db: &str, from: &str, to: &str) -> Result<(), String> {
+    std::fs::rename(query_path(conn_id, db, from), query_path(conn_id, db, to))
+        .map_err(|e| format!("No se pudo renombrar la consulta: {e}"))
+}
+
+/// UTC "YYYY-MM-DD HH:MM:SS" without extra dependencies.
+fn format_unix_time(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Civil-from-days algorithm (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mo <= 2 { y + 1 } else { y };
+    format!("{y:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02}")
+}
