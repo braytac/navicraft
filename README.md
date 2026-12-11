@@ -4,6 +4,10 @@ Gestor de bases de datos SQL de escritorio para Linux, similar a Navicat. Está 
 
 Es una aplicación creada con [Craft Anything](https://github.com/) a partir de un prompt.
 
+## Captura
+
+![Explorador de tablas de navicraft](shots/navicraft.png)
+
 ## Características
 
 - Conexión a servidores MySQL / MariaDB, con soporte de túnel SSH.
