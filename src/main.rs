@@ -1,4 +1,7 @@
 mod db;
+mod fileio;
+mod pg;
+mod transfer;
 mod icons;
 mod models;
 mod ssh;

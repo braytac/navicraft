@@ -104,6 +104,10 @@ pub struct ConnectionConfig {
     pub timeout_secs: u32,
     pub filter_databases: String,
     pub server_kind: ServerKind,
+    /// Database engine family chosen by the user (MySQL/MariaDB or PostgreSQL).
+    pub engine: DbEngine,
+    /// PostgreSQL: database used for the first connection (lists the others).
+    pub initial_db: String,
 }
 
 impl Default for ConnectionConfig {
@@ -123,6 +127,8 @@ impl Default for ConnectionConfig {
             timeout_secs: 10,
             filter_databases: String::new(),
             server_kind: ServerKind::Unknown,
+            engine: DbEngine::MySql,
+            initial_db: String::new(),
         }
     }
 }
@@ -391,12 +397,33 @@ pub enum ServerKind {
     Unknown,
     MySql,
     MariaDb,
+    Postgres,
+}
+
+/// Engine family used to talk to the server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum DbEngine {
+    #[default]
+    MySql,
+    Postgres,
+}
+
+impl ConnectionConfig {
+    /// True when this connection must use the PostgreSQL driver.
+    /// Old entries on port 5432 with an unknown server are treated as PostgreSQL.
+    pub fn is_postgres(&self) -> bool {
+        self.engine == DbEngine::Postgres
+            || self.server_kind == ServerKind::Postgres
+            || (self.port == 5432 && self.server_kind == ServerKind::Unknown)
+    }
 }
 
 impl ServerKind {
     pub fn from_version(version: &str) -> Self {
         let v = version.to_ascii_lowercase();
-        if v.contains("mariadb") {
+        if v.contains("postgresql") {
+            Self::Postgres
+        } else if v.contains("mariadb") {
             Self::MariaDb
         } else if v.chars().any(|c| c.is_ascii_digit()) {
             Self::MySql
@@ -410,6 +437,7 @@ impl ServerKind {
             Self::Unknown => "Servidor SQL",
             Self::MySql => "MySQL",
             Self::MariaDb => "MariaDB",
+            Self::Postgres => "PostgreSQL",
         }
     }
 }

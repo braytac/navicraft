@@ -406,6 +406,18 @@ fn seal_cover(x: f32, y: f32) -> bool {
     (body || neck || head || snout || tail || flipper) && !eye
 }
 
+fn elephant_cover(x: f32, y: f32) -> bool {
+    let head = in_ellipse(x, y, 0.50, 0.38, 0.27, 0.24, 0.0);
+    let ear_l = in_ellipse(x, y, 0.22, 0.36, 0.15, 0.20, 0.2);
+    let ear_r = in_ellipse(x, y, 0.78, 0.36, 0.15, 0.20, -0.2);
+    let trunk = in_ellipse(x, y, 0.52, 0.68, 0.075, 0.22, 0.12);
+    let curl = in_ellipse(x, y, 0.62, 0.88, 0.09, 0.05, -0.3);
+    let tusk = in_tri(x, y, (0.40, 0.56), (0.30, 0.74), (0.43, 0.62));
+    let eye_l = in_ellipse(x, y, 0.40, 0.33, 0.035, 0.035, 0.0);
+    let eye_r = in_ellipse(x, y, 0.62, 0.33, 0.035, 0.035, 0.0);
+    (head || ear_l || ear_r || trunk || curl || tusk) && !eye_l && !eye_r
+}
+
 fn rasterize(size: usize, cover: impl Fn(f32, f32) -> bool) -> egui::ColorImage {
     let ss = 4;
     let mut pixels = Vec::with_capacity(size * size);
@@ -434,6 +446,7 @@ fn rasterize(size: usize, cover: impl Fn(f32, f32) -> bool) -> egui::ColorImage 
 pub struct ServerLogos {
     dolphin: egui::TextureHandle,
     seal: egui::TextureHandle,
+    elephant: egui::TextureHandle,
 }
 
 impl ServerLogos {
@@ -441,7 +454,9 @@ impl ServerLogos {
         let samples = dolphin_samples();
         let dolphin = rasterize(48, |x, y| dolphin_cover(x, y, &samples));
         let seal = rasterize(48, seal_cover);
+        let elephant = rasterize(48, elephant_cover);
         Self {
+            elephant: ctx.load_texture("logo_elephant", elephant, egui::TextureOptions::LINEAR),
             dolphin: ctx.load_texture("logo_dolphin", dolphin, egui::TextureOptions::LINEAR),
             seal: ctx.load_texture("logo_seal", seal, egui::TextureOptions::LINEAR),
         }
@@ -464,13 +479,14 @@ pub fn draw_server_icon(
     let bg = match (connected, kind) {
         (false, _) => Color32::from_rgb(92, 98, 106),
         (true, ServerKind::MariaDb) => Color32::from_rgb(194, 128, 84),
+        (true, ServerKind::Postgres) => Color32::from_rgb(51, 103, 145),
         (true, _) => Color32::from_rgb(0, 117, 143),
     };
     painter.rect_filled(tile, 3.0, bg);
-    let tex = if kind == ServerKind::MariaDb {
-        &logos.seal
-    } else {
-        &logos.dolphin
+    let tex = match kind {
+        ServerKind::MariaDb => &logos.seal,
+        ServerKind::Postgres => &logos.elephant,
+        _ => &logos.dolphin,
     };
     painter.image(
         tex.id(),

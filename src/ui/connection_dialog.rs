@@ -1,6 +1,6 @@
 use crate::db;
 use crate::icons;
-use crate::models::{ConnectionConfig, SshAuthMethod, SslMode};
+use crate::models::{ConnectionConfig, DbEngine, ServerKind, SshAuthMethod, SslMode};
 use crate::ssh::{self, KnownHostStatus, SshHostEntry};
 use crate::ui::theme;
 use egui::{Align, Color32, ComboBox, Frame, Layout, Margin, RichText, Rounding, Stroke, Vec2};
@@ -61,6 +61,8 @@ pub struct ConnectionDialog {
     test_rx: Option<Receiver<Result<String, String>>>,
     test_in_progress: bool,
     test_status: Option<Result<String, String>>,
+    /// File chosen in the system dialog: (0 = SSH key, 1 = SSL CA, path).
+    file_rx: Option<Receiver<(u8, Option<PathBuf>)>>,
 }
 
 impl ConnectionDialog {
@@ -87,7 +89,11 @@ impl ConnectionDialog {
             test_rx: None,
             test_in_progress: false,
             test_status: None,
+            file_rx: None,
         };
+        if dlg.draft.is_postgres() {
+            dlg.draft.engine = DbEngine::Postgres;
+        }
         dlg.refresh_known_host();
         dlg
     }
@@ -134,13 +140,55 @@ impl ConnectionDialog {
         }
     }
 
+    /// Opens the system file dialog on a helper thread.
+    fn browse(&mut self, ctx: &egui::Context, which: u8, start: PathBuf, title: &str) {
+        if self.file_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        self.file_rx = Some(rx);
+        let ctx_clone = ctx.clone();
+        let title = title.to_string();
+        std::thread::spawn(move || {
+            let mut d = rfd::FileDialog::new().set_title(title.as_str());
+            if start.is_dir() {
+                d = d.set_directory(&start);
+            } else if let Some(parent) = start.parent().filter(|p| p.is_dir()) {
+                d = d.set_directory(parent);
+            }
+            if which == 1 {
+                d = d
+                    .add_filter("Certificados (*.pem, *.crt)", &["pem", "crt", "cer"])
+                    .add_filter("Todos", &["*"]);
+            }
+            let _ = tx.send((which, d.pick_file()));
+            ctx_clone.request_repaint();
+        });
+    }
+
     pub fn show(&mut self, ctx: &egui::Context) -> DialogOutcome {
+        if let Some(rx) = &self.file_rx {
+            if let Ok((which, picked)) = rx.try_recv() {
+                if let Some(p) = picked {
+                    let text = p.display().to_string();
+                    if which == 0 {
+                        self.draft.ssh.private_key_path = text;
+                    } else {
+                        self.draft.ssl_ca_path = text;
+                    }
+                }
+                self.file_rx = None;
+            }
+        }
         if let Some(rx) = &self.test_rx {
             if let Ok(res) = rx.try_recv() {
                 self.test_status = Some(match res {
                     Ok(ok) => {
                         // Remember which server family answered (MySQL / MariaDB).
-                        self.draft.server_kind = crate::models::ServerKind::from_version(&ok);
+                        self.draft.server_kind = ServerKind::from_version(&ok);
+                        if self.draft.server_kind == ServerKind::Postgres {
+                            self.draft.engine = DbEngine::Postgres;
+                        }
                         Ok(ok)
                     }
                     Err(err) => {
@@ -165,7 +213,7 @@ impl ConnectionDialog {
         let title = if self.is_edit {
             "Propiedades de Conexión"
         } else {
-            "Nueva Conexión (MySQL / MariaDB)"
+            "Nueva Conexión"
         };
 
         let mut open = true;
@@ -230,8 +278,8 @@ impl ConnectionDialog {
                             DialogTab::General => self.ui_general_tab(ui),
                             DialogTab::Avanzado => self.ui_advanced_tab(ui),
                             DialogTab::BasesDeDatos => self.ui_databases_tab(ui),
-                            DialogTab::Ssl => self.ui_ssl_tab(ui),
-                            DialogTab::Ssh => self.ui_ssh_tab(ui),
+                            DialogTab::Ssl => self.ui_ssl_tab(ui, ctx),
+                            DialogTab::Ssh => self.ui_ssh_tab(ui, ctx),
                             DialogTab::Http => self.ui_http_tab(ui),
                         }
                     });
@@ -374,7 +422,33 @@ impl ConnectionDialog {
                 );
                 ui.end_row();
 
-                ui.label("");
+                ui.label("Tipo de servidor:");
+                let before = self.draft.engine;
+                ComboBox::from_id_salt("engine_combo")
+                    .selected_text(match self.draft.engine {
+                        DbEngine::MySql => "MySQL / MariaDB",
+                        DbEngine::Postgres => "PostgreSQL",
+                    })
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.draft.engine, DbEngine::MySql, "MySQL / MariaDB");
+                        ui.selectable_value(&mut self.draft.engine, DbEngine::Postgres, "PostgreSQL");
+                    });
+                if before != self.draft.engine {
+                    self.draft.server_kind = ServerKind::Unknown;
+                    match self.draft.engine {
+                        DbEngine::Postgres => {
+                            if self.port_text.trim() == "3306" || self.port_text.trim().is_empty() {
+                                self.port_text = "5432".into();
+                            }
+                        }
+                        DbEngine::MySql => {
+                            if self.port_text.trim() == "5432" || self.port_text.trim().is_empty() {
+                                self.port_text = "3306".into();
+                            }
+                        }
+                    }
+                }
                 ui.end_row();
 
                 ui.label("Host:");
@@ -400,10 +474,20 @@ impl ConnectionDialog {
                 ui.label("");
                 ui.checkbox(&mut self.draft.save_password, "Guardar contraseña");
                 ui.end_row();
+
+                if self.draft.engine == DbEngine::Postgres {
+                    ui.label("Base de datos inicial:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.initial_db)
+                            .desired_width(190.0)
+                            .hint_text("postgres"),
+                    );
+                    ui.end_row();
+                }
             });
     }
 
-    fn ui_ssh_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_ssh_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Diagram: [Cliente] ──🔒── [Servidor SSH] ────── [Base de datos]
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 64.0), egui::Sense::hover());
         let painter = ui.painter_at(rect);
@@ -540,10 +624,14 @@ impl ConnectionDialog {
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.draft.ssh.private_key_path)
-                                    .desired_width(295.0)
+                                    .desired_width(215.0)
                                     .hint_text("~/.ssh/id_ed25519"),
                             );
-                            if ui.button("...").clicked() {
+                            if ui.button("Examinar...").on_hover_text("Buscar la clave privada").clicked() {
+                                let start = ssh::ssh_dir();
+                                self.browse(ctx, 0, start, "Elegir clave privada SSH");
+                            }
+                            if ui.button("▾").on_hover_text("Claves encontradas en ~/.ssh").clicked() {
                                 self.ssh_keys = ssh::list_ssh_private_keys();
                                 self.key_picker_dir = ssh::ssh_dir();
                                 self.show_key_picker = true;
@@ -663,8 +751,16 @@ impl ConnectionDialog {
         );
     }
 
-    fn ui_ssl_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_ssl_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.add_space(8.0);
+        if self.draft.engine == DbEngine::Postgres {
+            ui.label(
+                RichText::new("Para PostgreSQL la conexión directa se realiza sin SSL; use la pestaña SSH para cifrarla con un túnel.")
+                    .size(12.0)
+                    .color(theme::TEXT_MUTED),
+            );
+            ui.add_space(8.0);
+        }
         egui::Grid::new("ssl_form_grid")
             .num_columns(2)
             .spacing([14.0, 10.0])
@@ -681,12 +777,23 @@ impl ConnectionDialog {
                 ui.end_row();
 
                 ui.label("Certificado CA (.pem):");
-                ui.add_enabled(
-                    self.draft.ssl_mode == SslMode::Required,
-                    egui::TextEdit::singleline(&mut self.draft.ssl_ca_path)
-                        .desired_width(300.0)
-                        .hint_text("/etc/ssl/certs/ca-certificates.crt"),
-                );
+                ui.add_enabled_ui(self.draft.ssl_mode == SslMode::Required, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.ssl_ca_path)
+                                .desired_width(230.0)
+                                .hint_text("/etc/ssl/certs/ca-certificates.crt"),
+                        );
+                        if ui.button("Examinar...").clicked() {
+                            let start = std::path::Path::new(self.draft.ssl_ca_path.trim())
+                                .parent()
+                                .map(|p| p.to_path_buf())
+                                .filter(|p| p.is_dir())
+                                .unwrap_or_else(|| PathBuf::from("/etc/ssl/certs"));
+                            self.browse(ctx, 1, start, "Elegir certificado CA");
+                        }
+                    });
+                });
                 ui.end_row();
             });
     }

@@ -1,7 +1,7 @@
 //! Editable grid for table data: view rows, edit cells, add / remove rows,
 //! and the right-click menu of a cell.
 
-use crate::db::{quote_sql_string, RowOp};
+use crate::db::{Dialect, RowOp};
 use crate::models::TableDataPage;
 use crate::ui::theme;
 use egui::{Color32, Key, Pos2, Rect, ScrollArea, Sense, Stroke, Vec2};
@@ -37,6 +37,8 @@ pub struct DataGrid {
     pub sel_row: Option<usize>,
     pub sel_col: Option<usize>,
     editing: Option<EditState>,
+    /// PostgreSQL quoting instead of MySQL.
+    pub pg: bool,
 }
 
 /// Things the grid asks its owner (the data tab) to do.
@@ -48,15 +50,20 @@ pub enum GridAction {
     Status(String),
 }
 
-fn bt(ident: &str) -> String {
-    format!("`{}`", ident.replace('`', "``"))
+fn dialect(pg: bool) -> Dialect {
+    if pg {
+        Dialect::Pg
+    } else {
+        Dialect::My
+    }
 }
 
-fn literal(v: &Option<String>) -> String {
-    match v {
-        None => "NULL".to_string(),
-        Some(s) => quote_sql_string(s),
-    }
+fn q(pg: bool, ident: &str) -> String {
+    dialect(pg).q(ident)
+}
+
+fn literal(pg: bool, v: &Option<String>) -> String {
+    dialect(pg).lit(v.as_deref())
 }
 
 /// Random version-4 UUID built from the standard library's randomly seeded hasher.
@@ -129,6 +136,7 @@ impl DataGrid {
             sel_row: None,
             sel_col: None,
             editing: None,
+            pg: false,
         }
     }
 
@@ -230,36 +238,38 @@ impl DataGrid {
     }
 
     fn row_as_insert(&self, r: usize, table: &str) -> String {
+        let pg = self.pg;
         let row = &self.rows[r];
-        let cols: Vec<String> = self.columns.iter().map(|c| bt(c)).collect();
-        let vals: Vec<String> = row.cur.iter().map(literal).collect();
+        let cols: Vec<String> = self.columns.iter().map(|c| q(pg, c)).collect();
+        let vals: Vec<String> = row.cur.iter().map(|v| literal(pg, v)).collect();
         format!(
             "INSERT INTO {} ({}) VALUES ({});",
-            bt(table),
+            dialect_table(pg, table),
             cols.join(", "),
             vals.join(", ")
         )
     }
 
     fn row_as_update(&self, r: usize, table: &str) -> String {
+        let pg = self.pg;
         let row = &self.rows[r];
         let sets: Vec<String> = self
             .columns
             .iter()
             .enumerate()
-            .map(|(i, c)| format!("{} = {}", bt(c), literal(&row.cur[i])))
+            .map(|(i, c)| format!("{} = {}", q(pg, c), literal(pg, &row.cur[i])))
             .collect();
         let wh: Vec<String> = self
             .key_for(row)
             .iter()
             .map(|(c, v)| match v {
-                None => format!("{} IS NULL", bt(c)),
-                Some(_) => format!("{} = {}", bt(c), literal(v)),
+                None => format!("{} IS NULL", q(pg, c)),
+                Some(_) => format!("{} = {}", q(pg, c), literal(pg, v)),
             })
             .collect();
         format!(
             "UPDATE {} SET {} WHERE {};",
-            bt(table),
+            dialect_table(pg, table),
             sets.join(", "),
             wh.join(" AND ")
         )
@@ -290,6 +300,7 @@ impl DataGrid {
         clipboard: &mut Option<String>,
     ) -> Vec<GridAction> {
         let mut actions = Vec::new();
+        let pg = self.pg;
         let row_h = 22.0;
         let hdr_h = 24.0;
         let num_w = 44.0;
@@ -322,8 +333,8 @@ impl DataGrid {
                         ui.painter().rect_filled(cell, 0.0, Color32::from_rgb(236, 240, 245));
                     }
                     let name = &self.columns[c];
-                    let asc = format!("{} ASC", bt(name));
-                    let desc = format!("{} DESC", bt(name));
+                    let asc = format!("{} ASC", q(pg, name));
+                    let desc = format!("{} DESC", q(pg, name));
                     let label = name.clone();
                     let mut tx = cell.left() + 6.0;
                     if self.pk_cols.contains(&c) {
@@ -376,15 +387,15 @@ impl DataGrid {
                     }
                     resp.context_menu(|ui| {
                         ui.set_min_width(200.0);
-                        if ui.button("Clasificar ascendente").clicked() {
+                        if ui.button("Clasificación Ascendente").clicked() {
                             actions.push(GridAction::SetOrder(asc.clone()));
                             ui.close_menu();
                         }
-                        if ui.button("Clasificar descendente").clicked() {
+                        if ui.button("Clasificación Descendente").clicked() {
                             actions.push(GridAction::SetOrder(desc.clone()));
                             ui.close_menu();
                         }
-                        if ui.button("Quitar clasificación").clicked() {
+                        if ui.button("Eliminar la Clasificación").clicked() {
                             actions.push(GridAction::SetOrder(String::new()));
                             ui.close_menu();
                         }
@@ -649,18 +660,26 @@ impl DataGrid {
                                     }
                                     ui.separator();
                                     ui.menu_button("Clasificar", |ui| {
-                                        if ui.button("Ascendente").clicked() {
+                                        if ui.button("Clasificación Ascendente").clicked() {
                                             actions.push(GridAction::SetOrder(format!(
                                                 "{} ASC",
-                                                bt(&col_name)
+                                                q(pg, &col_name)
                                             )));
                                             ui.close_menu();
                                         }
-                                        if ui.button("Descendente").clicked() {
+                                        if ui.button("Clasificación Descendente").clicked() {
                                             actions.push(GridAction::SetOrder(format!(
                                                 "{} DESC",
-                                                bt(&col_name)
+                                                q(pg, &col_name)
                                             )));
+                                            ui.close_menu();
+                                        }
+                                        ui.separator();
+                                        if ui
+                                            .add_enabled(!current_order.is_empty(), egui::Button::new("Eliminar la Clasificación"))
+                                            .clicked()
+                                        {
+                                            actions.push(GridAction::SetOrder(String::new()));
                                             ui.close_menu();
                                         }
                                     });
@@ -676,7 +695,7 @@ impl DataGrid {
                                                 if ui.button(format!("{col_name} es NULL")).clicked() {
                                                     actions.push(GridAction::AddFilter(format!(
                                                         "{} IS NULL",
-                                                        bt(&col_name)
+                                                        q(pg, &col_name)
                                                     )));
                                                     ui.close_menu();
                                                 }
@@ -686,7 +705,7 @@ impl DataGrid {
                                                 {
                                                     actions.push(GridAction::AddFilter(format!(
                                                         "{} IS NOT NULL",
-                                                        bt(&col_name)
+                                                        q(pg, &col_name)
                                                     )));
                                                     ui.close_menu();
                                                 }
@@ -695,16 +714,16 @@ impl DataGrid {
                                                 if ui.button(format!("{col_name} = {shown}")).clicked() {
                                                     actions.push(GridAction::AddFilter(format!(
                                                         "{} = {}",
-                                                        bt(&col_name),
-                                                        literal(&value)
+                                                        q(pg, &col_name),
+                                                        literal(pg, &value)
                                                     )));
                                                     ui.close_menu();
                                                 }
                                                 if ui.button(format!("{col_name} <> {shown}")).clicked() {
                                                     actions.push(GridAction::AddFilter(format!(
                                                         "{} <> {}",
-                                                        bt(&col_name),
-                                                        literal(&value)
+                                                        q(pg, &col_name),
+                                                        literal(pg, &value)
                                                     )));
                                                     ui.close_menu();
                                                 }
@@ -790,5 +809,13 @@ impl DataGrid {
             }
         }
         actions
+    }
+}
+
+fn dialect_table(pg: bool, table: &str) -> String {
+    if pg {
+        Dialect::Pg.table("", table)
+    } else {
+        q(false, table)
     }
 }

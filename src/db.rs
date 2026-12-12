@@ -8,10 +8,65 @@ use mysql::{Conn, OptsBuilder, Pool, Row, SslOpts, Value};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Handle to a connected server (cheap to clone).
+#[derive(Clone)]
+pub enum Backend {
+    My(Pool),
+    Pg(Arc<crate::pg::PgHub>),
+}
+
+impl Backend {
+    pub fn dialect(&self) -> Dialect {
+        match self {
+            Backend::My(_) => Dialect::My,
+            Backend::Pg(_) => Dialect::Pg,
+        }
+    }
+    pub fn is_pg(&self) -> bool {
+        matches!(self, Backend::Pg(_))
+    }
+}
+
+/// SQL flavour: identifier quoting, literals and table names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Dialect {
+    My,
+    Pg,
+}
+
+impl Dialect {
+    pub fn q(self, ident: &str) -> String {
+        match self {
+            Dialect::My => backtick_ident(ident),
+            Dialect::Pg => format!("\"{}\"", ident.replace('"', "\"\"")),
+        }
+    }
+    pub fn lit(self, v: Option<&str>) -> String {
+        match v {
+            None => "NULL".to_string(),
+            Some(s) => match self {
+                Dialect::My => quote_sql_string(s),
+                Dialect::Pg => format!("'{}'", s.replace('\'', "''")),
+            },
+        }
+    }
+    /// Fully qualified table name. PostgreSQL names may carry a schema ("schema.table").
+    pub fn table(self, db: &str, table: &str) -> String {
+        match self {
+            Dialect::My => format!("{}.{}", backtick_ident(db), backtick_ident(table)),
+            Dialect::Pg => match table.split_once('.') {
+                Some((s, t)) if !s.is_empty() && !t.is_empty() => format!("{}.{}", self.q(s), self.q(t)),
+                _ => format!("{}.{}", self.q("public"), self.q(table)),
+            },
+        }
+    }
+}
+
 pub struct ActiveConnection {
-    pub pool: Pool,
+    pub pool: Backend,
     pub tunnel: Option<SshTunnel>,
     pub server_version: String,
 }
@@ -190,6 +245,11 @@ pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, String> {
         (cfg.host.trim().to_string(), cfg.port)
     };
 
+    if cfg.is_postgres() {
+        let (_hub, ver, _) = crate::pg::connect(cfg, &db_host, db_port)?;
+        let via = if cfg.ssh.enabled { " vía túnel SSH" } else { "" };
+        return Ok(format!("Conexión exitosa{via} · Servidor: {ver}"));
+    }
     let mut conn = open_conn_respecting_ssl(cfg, &db_host, db_port)?;
     let version: Option<String> = conn
         .query_first("SELECT VERSION()")
@@ -220,6 +280,17 @@ pub fn connect_and_list_databases(
         (cfg.host.trim().to_string(), cfg.port)
     };
 
+    if cfg.is_postgres() {
+        let (hub, version, databases) = crate::pg::connect(cfg, &db_host, db_port)?;
+        return Ok((
+            ActiveConnection {
+                pool: Backend::Pg(Arc::new(hub)),
+                tunnel,
+                server_version: version,
+            },
+            databases,
+        ));
+    }
     let pool = open_pool_respecting_ssl(cfg, &db_host, db_port)?;
     let mut conn = pool
         .get_conn()
@@ -257,7 +328,7 @@ pub fn connect_and_list_databases(
 
     Ok((
         ActiveConnection {
-            pool,
+            pool: Backend::My(pool),
             tunnel,
             server_version: version,
         },
@@ -265,7 +336,11 @@ pub fn connect_and_list_databases(
     ))
 }
 
-pub fn fetch_database_objects(pool: &Pool, db: &str) -> Result<DatabaseObjects, String> {
+pub fn fetch_database_objects(b: &Backend, db: &str) -> Result<DatabaseObjects, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::fetch_database_objects(h, db),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -354,7 +429,7 @@ pub fn fetch_database_objects(pool: &Pool, db: &str) -> Result<DatabaseObjects, 
 }
 
 pub fn fetch_table_rows(
-    pool: &Pool,
+    b: &Backend,
     db: &str,
     table: &str,
     where_clause: &str,
@@ -362,6 +437,10 @@ pub fn fetch_table_rows(
     limit: u64,
     offset: u64,
 ) -> Result<TableDataPage, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::fetch_table_rows(h, db, table, where_clause, order_by, limit, offset),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -454,7 +533,11 @@ pub fn fetch_table_rows(
     })
 }
 
-pub fn fetch_table_design(pool: &Pool, db: &str, table: &str) -> Result<TableDesignData, String> {
+pub fn fetch_table_design(b: &Backend, db: &str, table: &str) -> Result<TableDesignData, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::fetch_table_design(h, db, table),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -505,7 +588,11 @@ pub fn fetch_table_design(pool: &Pool, db: &str, table: &str) -> Result<TableDes
     })
 }
 
-pub fn execute_sql(pool: &Pool, db_opt: Option<&str>, sql: &str) -> QueryResult {
+pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::execute_sql(h, db_opt, sql),
+    };
     let start = Instant::now();
     let mut conn = match pool.get_conn() {
         Ok(c) => c,
@@ -637,199 +724,6 @@ pub fn execute_sql(pool: &Pool, db_opt: Option<&str>, sql: &str) -> QueryResult 
     }
 }
 
-pub fn drop_table(pool: &Pool, db: &str, table: &str, is_view: bool) -> Result<String, String> {
-    let mut conn = pool
-        .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
-    let kind = if is_view { "VIEW" } else { "TABLE" };
-    let sql = format!(
-        "DROP {kind} {}.{}",
-        backtick_ident(db),
-        backtick_ident(table)
-    );
-    conn.query_drop(&sql)
-        .map_err(|e| format!("Error eliminando `{table}`: {e}"))?;
-    Ok(format!("Se eliminó `{table}` correctamente."))
-}
-
-pub fn export_table(
-    pool: &Pool,
-    db: &str,
-    table: &str,
-    out_path: &Path,
-    as_sql: bool,
-) -> Result<String, String> {
-    let mut conn = pool
-        .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
-    let fq_table = format!("{}.{}", backtick_ident(db), backtick_ident(table));
-    let res = conn
-        .query_iter(format!("SELECT * FROM {fq_table}"))
-        .map_err(|e| format!("Error leyendo `{table}`: {e}"))?;
-    let cols: Vec<String> = res
-        .columns()
-        .as_ref()
-        .iter()
-        .map(|c| c.name_str().to_string())
-        .collect();
-
-    let mut file = File::create(out_path)
-        .map_err(|e| format!("No se pudo crear {}: {e}", out_path.display()))?;
-    let mut count = 0usize;
-
-    if !as_sql {
-        let header: Vec<String> = cols.iter().map(|c| csv_escape(c)).collect();
-        writeln!(file, "{}", header.join(","))
-            .map_err(|e| format!("Error escribiendo CSV: {e}"))?;
-        for row_res in res {
-            let row = row_res.map_err(|e| format!("Error leyendo fila: {e}"))?;
-            let mut vals = Vec::with_capacity(cols.len());
-            for i in 0..cols.len() {
-                let s = row
-                    .get::<Value, _>(i)
-                    .map(|v| match v {
-                        Value::NULL => String::new(),
-                        other => format_mysql_value(&other),
-                    })
-                    .unwrap_or_default();
-                vals.push(csv_escape(&s));
-            }
-            writeln!(file, "{}", vals.join(","))
-                .map_err(|e| format!("Error escribiendo CSV: {e}"))?;
-            count += 1;
-        }
-    } else {
-        let col_list: Vec<String> = cols.iter().map(|c| backtick_ident(c)).collect();
-        let prefix = format!(
-            "INSERT INTO {} ({}) VALUES ",
-            backtick_ident(table),
-            col_list.join(", ")
-        );
-        for row_res in res {
-            let row = row_res.map_err(|e| format!("Error leyendo fila: {e}"))?;
-            let mut vals = Vec::with_capacity(cols.len());
-            for i in 0..cols.len() {
-                let literal = match row.get::<Value, _>(i).unwrap_or(Value::NULL) {
-                    Value::NULL => "NULL".to_string(),
-                    Value::Int(n) => n.to_string(),
-                    Value::UInt(n) => n.to_string(),
-                    Value::Float(f) => f.to_string(),
-                    Value::Double(d) => d.to_string(),
-                    other => {
-                        let s = format_mysql_value(&other).replace('\\', "\\\\").replace('\'', "\\'");
-                        format!("'{s}'")
-                    }
-                };
-                vals.push(literal);
-            }
-            writeln!(file, "{prefix}({});", vals.join(", "))
-                .map_err(|e| format!("Error escribiendo SQL: {e}"))?;
-            count += 1;
-        }
-    }
-
-    Ok(format!(
-        "Exportadas {count} fila(s) de `{table}` a {}",
-        out_path.display()
-    ))
-}
-
-pub fn import_sql_file(pool: &Pool, db: &str, in_path: &Path) -> Result<String, String> {
-    let sql = std::fs::read_to_string(in_path)
-        .map_err(|e| format!("No se pudo leer {}: {e}", in_path.display()))?;
-    let res = execute_sql(pool, Some(db), &sql);
-    if res.is_error {
-        Err(res.message)
-    } else {
-        Ok(format!(
-            "Archivo SQL importado en `{db}` ({})",
-            res.message
-        ))
-    }
-}
-
-pub fn import_csv_file(
-    pool: &Pool,
-    db: &str,
-    table: &str,
-    in_path: &Path,
-) -> Result<String, String> {
-    let content = std::fs::read_to_string(in_path)
-        .map_err(|e| format!("No se pudo leer {}: {e}", in_path.display()))?;
-    let mut lines = content.lines();
-    let header_line = lines
-        .next()
-        .ok_or_else(|| "El archivo CSV está vacío.".to_string())?;
-    let headers = parse_csv_line(header_line);
-    if headers.is_empty() {
-        return Err("No se encontraron columnas en la cabecera del CSV.".to_string());
-    }
-
-    let mut conn = pool
-        .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
-    let fq_table = format!("{}.{}", backtick_ident(db), backtick_ident(table));
-    let cols_sql: Vec<String> = headers.iter().map(|h| backtick_ident(h.trim())).collect();
-    let placeholders: Vec<&str> = headers.iter().map(|_| "?").collect();
-    let insert_sql = format!(
-        "INSERT INTO {fq_table} ({}) VALUES ({})",
-        cols_sql.join(", "),
-        placeholders.join(", ")
-    );
-
-    let mut count = 0usize;
-    for raw in lines {
-        if raw.trim().is_empty() {
-            continue;
-        }
-        let values = parse_csv_line(raw);
-        let params: Vec<Value> = (0..headers.len())
-            .map(|idx| match values.get(idx) {
-                Some(v) if !v.eq_ignore_ascii_case("NULL") => Value::Bytes(v.as_bytes().to_vec()),
-                _ => Value::NULL,
-            })
-            .collect();
-        conn.exec_drop(&insert_sql, mysql::Params::Positional(params))
-            .map_err(|e| format!("Error insertando fila {}: {e}", count + 1))?;
-        count += 1;
-    }
-
-    Ok(format!(
-        "Importadas {count} fila(s) en `{db}`.`{table}` desde {}",
-        in_path.display()
-    ))
-}
-
-fn parse_csv_line(line: &str) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut current = String::new();
-    let mut chars = line.chars().peekable();
-    let mut in_quotes = false;
-    while let Some(c) = chars.next() {
-        if in_quotes {
-            if c == '"' {
-                if chars.peek() == Some(&'"') {
-                    chars.next();
-                    current.push('"');
-                } else {
-                    in_quotes = false;
-                }
-            } else {
-                current.push(c);
-            }
-        } else if c == '"' {
-            in_quotes = true;
-        } else if c == ',' {
-            fields.push(current.clone());
-            current.clear();
-        } else {
-            current.push(c);
-        }
-    }
-    fields.push(current);
-    fields
-}
-
 fn sql_literal(v: &Value) -> String {
     match v {
         Value::NULL => "NULL".to_string(),
@@ -860,12 +754,16 @@ pub fn quote_sql_string(s: &str) -> String {
 
 /// Writes an SQL dump (structure, optionally data) of a whole database or of some tables.
 pub fn dump_sql(
-    pool: &Pool,
+    b: &Backend,
     db: &str,
     only_tables: Option<&[String]>,
     with_data: bool,
     out_path: &Path,
 ) -> Result<String, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(_) => return dump_sql_generic(b, db, only_tables, with_data, out_path),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -943,7 +841,11 @@ pub fn dump_sql(
     })
 }
 
-pub fn list_databases(pool: &Pool, filter_csv: &str) -> Result<Vec<String>, String> {
+pub fn list_databases(b: &Backend, filter_csv: &str) -> Result<Vec<String>, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::list_databases(h, filter_csv),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -965,7 +867,11 @@ pub fn list_databases(pool: &Pool, filter_csv: &str) -> Result<Vec<String>, Stri
 }
 
 /// Runs several statements on one connection, stopping at the first error.
-pub fn run_statements(pool: &Pool, db: Option<&str>, stmts: &[String]) -> Result<(), String> {
+pub fn run_statements(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result<(), String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::run_statements(h, db, stmts),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -980,7 +886,11 @@ pub fn run_statements(pool: &Pool, db: Option<&str>, stmts: &[String]) -> Result
 }
 
 /// Returns (charset, collation) of a database.
-pub fn database_charset(pool: &Pool, db: &str) -> Result<(String, String), String> {
+pub fn database_charset(b: &Backend, db: &str) -> Result<(String, String), String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::database_charset(h, db),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -1014,11 +924,15 @@ fn to_value(v: &Option<String>) -> Value {
 
 /// Applies inserts, updates and row removals inside one transaction.
 pub fn apply_row_changes(
-    pool: &Pool,
+    b: &Backend,
     db: &str,
     table: &str,
     ops: Vec<RowOp>,
 ) -> Result<String, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::apply_row_changes(h, db, table, ops),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -1086,14 +1000,6 @@ pub fn apply_row_changes(
     Ok(format!(
         "Cambios guardados en `{table}`: {n_ins} insertado(s), {n_upd} actualizado(s), {n_rem} eliminado(s)."
     ))
-}
-
-fn csv_escape(s: &str) -> String {
-    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
-        format!("\"{}\"", s.replace('"', "\"\""))
-    } else {
-        s.to_string()
-    }
 }
 
 pub fn split_sql_statements(input: &str) -> Vec<String> {
@@ -1189,7 +1095,11 @@ pub fn split_sql_statements(input: &str) -> Vec<String> {
 
 /// Full CREATE statement of a view, function, procedure or event.
 /// `kind` is one of VIEW, FUNCTION, PROCEDURE, EVENT.
-pub fn fetch_object_ddl(pool: &Pool, db: &str, kind: &str, name: &str) -> Result<String, String> {
+pub fn fetch_object_ddl(b: &Backend, db: &str, kind: &str, name: &str) -> Result<String, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::fetch_object_ddl(h, db, kind, name),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -1278,13 +1188,17 @@ pub fn parse_object_name(ddl: &str, kind: &str) -> Option<String> {
 /// Functions, procedures and events are dropped and re-created; if the new
 /// definition fails, the previous one is restored.
 pub fn replace_object(
-    pool: &Pool,
+    b: &Backend,
     db: &str,
     kind: &str,
     orig_name: Option<&str>,
     orig_ddl: &str,
     new_ddl: &str,
 ) -> Result<String, String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::replace_object(h, db, kind, orig_name, orig_ddl, new_ddl),
+    };
     let mut conn = pool
         .get_conn()
         .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
@@ -1320,4 +1234,146 @@ pub fn replace_object(
             Err(format!("{e}"))
         }
     }
+}
+
+pub type Rows = Vec<Vec<Option<String>>>;
+
+fn mysql_text(v: Value) -> Option<String> {
+    match v {
+        Value::NULL => None,
+        other => Some(format_mysql_value(&other)),
+    }
+}
+
+/// Runs one query and returns column names and text values (None = NULL).
+pub fn query_rows(b: &Backend, db: Option<&str>, sql: &str) -> Result<(Vec<String>, Rows), String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::query_rows(h, db, sql),
+    };
+    let mut conn = pool
+        .get_conn()
+        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+    if let Some(d) = db.filter(|d| !d.is_empty()) {
+        conn.query_drop(format!("USE {}", backtick_ident(d)))
+            .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+    }
+    let res = conn.query_iter(sql).map_err(|e| e.to_string())?;
+    let cols: Vec<String> = res
+        .columns()
+        .as_ref()
+        .iter()
+        .map(|c| c.name_str().to_string())
+        .collect();
+    let mut rows = Vec::new();
+    for r in res {
+        let r = r.map_err(|e| format!("Error leyendo fila: {e}"))?;
+        rows.push(
+            (0..cols.len())
+                .map(|i| mysql_text(r.get::<Value, _>(i).unwrap_or(Value::NULL)))
+                .collect(),
+        );
+    }
+    Ok((cols, rows))
+}
+
+/// Runs statements inside one transaction (all or nothing).
+pub fn run_in_transaction(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result<(), String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => return crate::pg::run_in_transaction(h, db, stmts),
+    };
+    let mut conn = pool
+        .get_conn()
+        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+    if let Some(d) = db.filter(|d| !d.is_empty()) {
+        conn.query_drop(format!("USE {}", backtick_ident(d)))
+            .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+    }
+    let mut tx = conn
+        .start_transaction(mysql::TxOpts::default())
+        .map_err(|e| format!("No se pudo iniciar la transacción: {e}"))?;
+    for st in stmts {
+        tx.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {st}"))?;
+    }
+    tx.commit().map_err(|e| format!("Error confirmando cambios: {e}"))
+}
+
+/// Base tables of a database (PostgreSQL: "schema.table" outside public).
+pub fn base_tables(b: &Backend, db: &str) -> Result<Vec<String>, String> {
+    match b {
+        Backend::Pg(h) => crate::pg::base_tables(h, db),
+        Backend::My(_) => {
+            let (_, rows) = query_rows(
+                b,
+                None,
+                &format!(
+                    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} \
+                     AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
+                    quote_sql_string(db)
+                ),
+            )?;
+            Ok(rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
+        }
+    }
+}
+
+/// Closes cached PostgreSQL clients of a database (before removing or renaming it).
+pub fn forget_db(b: &Backend, db: &str) {
+    if let Backend::Pg(h) = b {
+        h.forget(db);
+    }
+}
+
+/// SQL dump built from the table designs (used for PostgreSQL).
+fn dump_sql_generic(
+    b: &Backend,
+    db: &str,
+    only_tables: Option<&[String]>,
+    with_data: bool,
+    out_path: &Path,
+) -> Result<String, String> {
+    let d = b.dialect();
+    let tables = match only_tables {
+        Some(t) => t.to_vec(),
+        None => base_tables(b, db)?,
+    };
+    let mut file = File::create(out_path)
+        .map_err(|e| format!("No se pudo crear {}: {e}", out_path.display()))?;
+    let werr = |e: std::io::Error| format!("Error escribiendo el volcado: {e}");
+    writeln!(file, "-- Volcado SQL de \"{db}\" generado por navicraft\n").map_err(werr)?;
+    let mut row_count = 0usize;
+    for t in &tables {
+        let fq = d.table(db, t);
+        let design = fetch_table_design(b, db, t)?;
+        writeln!(file, "{} {fq};", ["DROP", "TABLE IF EXISTS"].join(" ")).map_err(werr)?;
+        writeln!(file, "{}\n", design.create_ddl).map_err(werr)?;
+        if with_data {
+            let mut offset = 0u64;
+            loop {
+                let (cols, rows) = query_rows(
+                    b,
+                    Some(db),
+                    &format!("SELECT * FROM {fq} LIMIT 5000 OFFSET {offset}"),
+                )?;
+                let list: Vec<String> = cols.iter().map(|c| d.q(c)).collect();
+                for r in &rows {
+                    let vals: Vec<String> = r.iter().map(|v| d.lit(v.as_deref())).collect();
+                    writeln!(file, "INSERT INTO {fq} ({}) VALUES ({});", list.join(", "), vals.join(", "))
+                        .map_err(werr)?;
+                }
+                row_count += rows.len();
+                if rows.len() < 5000 {
+                    break;
+                }
+                offset += 5000;
+            }
+            writeln!(file).map_err(werr)?;
+        }
+    }
+    Ok(format!(
+        "Volcado de {} tabla(s) y {row_count} fila(s) guardado en {}",
+        tables.len(),
+        out_path.display()
+    ))
 }
