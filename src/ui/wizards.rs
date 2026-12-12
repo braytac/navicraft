@@ -13,6 +13,9 @@ pub enum FileTarget {
     Import,
     Export,
     Transfer,
+    OpenSql,
+    CnxImport,
+    CnxExport,
 }
 
 pub struct PickRequest {
@@ -65,7 +68,7 @@ fn format_filter(f: FileFormat) -> Vec<(&'static str, &'static [&'static str])> 
 }
 
 fn wizard_title(ui: &mut egui::Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::ACCENT_BLUE).size(13.0));
+    ui.label(RichText::new(text).color(theme::ACCENT_BLUE()).size(13.0));
     ui.add_space(8.0);
 }
 
@@ -102,8 +105,8 @@ fn delimiter_combo(ui: &mut egui::Ui, id: &str, delim: &mut char) {
 
 fn preview_table(ui: &mut egui::Ui, id: &str, headers: &[String], rows: &[Vec<String>], max_rows: usize, height: f32) {
     egui::Frame::none()
-        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-        .fill(Color32::WHITE)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+        .fill(theme::BG_PANEL())
         .show(ui, |ui| {
             ScrollArea::both().id_salt(id).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new((id, "g")).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
@@ -154,8 +157,8 @@ fn wizard_buttons(
 
 fn run_log(ui: &mut egui::Ui, log: &Log, done: &Option<Result<String, String>>, running: bool, height: f32) {
     egui::Frame::none()
-        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-        .fill(Color32::WHITE)
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+        .fill(theme::BG_PANEL())
         .inner_margin(egui::Margin::same(6.0))
         .show(ui, |ui| {
             ScrollArea::vertical()
@@ -177,8 +180,8 @@ fn run_log(ui: &mut egui::Ui, log: &Log, done: &Option<Result<String, String>>, 
         });
     } else if let Some(r) = done {
         match r {
-            Ok(m) => ui.label(RichText::new(m).color(Color32::from_rgb(30, 130, 60))),
-            Err(e) => ui.label(RichText::new(e).color(Color32::from_rgb(190, 40, 40))),
+            Ok(m) => ui.label(RichText::new(m).color(theme::rgb(30, 130, 60))),
+            Err(e) => ui.label(RichText::new(e).color(theme::rgb(190, 40, 40))),
         };
     }
 }
@@ -372,7 +375,7 @@ impl ImportWizard {
                 ui.label(
                     RichText::new(format!("Base de datos de destino: {}", self.db))
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             }
             1 => {
@@ -419,7 +422,7 @@ impl ImportWizard {
                 });
                 if let Some(e) = &self.error {
                     ui.add_space(6.0);
-                    ui.colored_label(Color32::from_rgb(190, 40, 40), e);
+                    ui.colored_label(theme::rgb(190, 40, 40), e);
                 }
             }
             2 => {
@@ -451,12 +454,12 @@ impl ImportWizard {
                         ui.label("Leyendo archivo...");
                     });
                 } else if let Some(e) = &self.error {
-                    ui.colored_label(Color32::from_rgb(190, 40, 40), e);
+                    ui.colored_label(theme::rgb(190, 40, 40), e);
                 } else if let Some(d) = &self.data {
                     ui.label(
                         RichText::new(format!("{} fila(s), {} campo(s). Vista previa:", d.rows.len(), d.headers.len()))
                             .size(11.5)
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     preview_table(ui, "imp_prev", &d.headers, &d.rows, 30, 220.0);
                 }
@@ -471,7 +474,7 @@ impl ImportWizard {
                     return;
                 }
                 if let Some(e) = &self.error {
-                    ui.colored_label(Color32::from_rgb(190, 40, 40), e);
+                    ui.colored_label(theme::rgb(190, 40, 40), e);
                 }
                 let headers = self.data.as_ref().map(|d| d.headers.clone()).unwrap_or_default();
                 ScrollArea::vertical().id_salt("imp_map").max_height(250.0).show(ui, |ui| {
@@ -782,7 +785,7 @@ fn db_combo(ui: &mut egui::Ui, id: &str, conn: Option<&ConnInfo>, sel: &mut Stri
     });
     if allow_new && conn.map(|c| c.connected).unwrap_or(false) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("o escriba:").size(11.0).color(theme::TEXT_MUTED));
+            ui.label(RichText::new("o escriba:").size(11.0).color(theme::TEXT_MUTED()));
             if ui.add(egui::TextEdit::singleline(sel).desired_width(width - 70.0)).changed() {
                 changed = true;
             }
@@ -806,8 +809,8 @@ fn draw_db_glyph(p: &egui::Painter, c: Pos2, color: Color32) {
 
 fn info_panel(ui: &mut egui::Ui, id: &str, c: Option<&ConnInfo>, width: f32) {
     egui::Frame::none()
-        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-        .fill(Color32::from_rgb(250, 251, 253))
+        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+        .fill(theme::rgb(250, 251, 253))
         .inner_margin(egui::Margin::same(8.0))
         .show(ui, |ui| {
             ui.set_width(width - 18.0);
@@ -828,7 +831,7 @@ fn info_panel(ui: &mut egui::Ui, id: &str, c: Option<&ConnInfo>, width: f32) {
                     None => vec![("Archivo", "Volcado SQL".into())],
                 };
                 for (k, v) in rows {
-                    ui.label(RichText::new(k).size(11.5).color(theme::TEXT_MUTED));
+                    ui.label(RichText::new(k).size(11.5).color(theme::TEXT_MUTED()));
                     ui.label(RichText::new(v).size(11.5));
                     ui.end_row();
                 }
@@ -909,7 +912,7 @@ impl TransferDialog {
                         ui.menu_button("Cargar Perfil ▾", |ui| {
                             ui.set_min_width(220.0);
                             if self.profiles.is_empty() {
-                                ui.label(RichText::new("No hay perfiles guardados").color(theme::TEXT_MUTED));
+                                ui.label(RichText::new("No hay perfiles guardados").color(theme::TEXT_MUTED()));
                             }
                             for p in self.profiles.clone() {
                                 ui.horizontal(|ui| {
@@ -1001,23 +1004,23 @@ impl TransferDialog {
         let p = ui.painter();
         let left = Pos2::new(rect.left() + 30.0, rect.center().y);
         let right = Pos2::new(rect.center().x + 50.0, rect.center().y);
-        draw_db_glyph(p, left, Color32::from_rgb(46, 160, 90));
+        draw_db_glyph(p, left, theme::rgb(46, 160, 90));
         let font = egui::FontId::proportional(12.5);
         p.text(
             Pos2::new(left.x + 22.0, left.y),
             egui::Align2::LEFT_CENTER,
             format!("{} / {}", src.as_ref().map(|c| c.name.as_str()).unwrap_or("-"), self.src_db),
             font.clone(),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         let ax = rect.center().x + 6.0;
-        p.line_segment([Pos2::new(ax - 26.0, left.y), Pos2::new(ax + 10.0, left.y)], Stroke::new(2.0, theme::TEXT_MUTED));
+        p.line_segment([Pos2::new(ax - 26.0, left.y), Pos2::new(ax + 10.0, left.y)], Stroke::new(2.0, theme::TEXT_MUTED()));
         p.add(egui::Shape::convex_polygon(
             vec![Pos2::new(ax + 16.0, left.y), Pos2::new(ax + 8.0, left.y - 5.0), Pos2::new(ax + 8.0, left.y + 5.0)],
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
             Stroke::NONE,
         ));
-        draw_db_glyph(p, right, Color32::from_rgb(52, 120, 200));
+        draw_db_glyph(p, right, theme::rgb(52, 120, 200));
         let dst_label = if self.to_file {
             std::path::Path::new(&self.file_path)
                 .file_name()
@@ -1031,7 +1034,7 @@ impl TransferDialog {
             egui::Align2::LEFT_CENTER,
             dst_label,
             font,
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         ui.separator();
 
@@ -1118,10 +1121,10 @@ impl TransferDialog {
             });
         });
         if self.src_conn == self.dst_conn && self.src_db == self.dst_db && !self.to_file && !self.src_db.is_empty() {
-            ui.colored_label(Color32::from_rgb(190, 110, 20), "La fuente y el destino son la misma base de datos.");
+            ui.colored_label(theme::rgb(190, 110, 20), "La fuente y el destino son la misma base de datos.");
         }
         if let Some(e) = &self.error {
-            ui.colored_label(Color32::from_rgb(190, 40, 40), e);
+            ui.colored_label(theme::rgb(190, 40, 40), e);
         }
     }
 
@@ -1190,7 +1193,7 @@ impl TransferDialog {
             return;
         }
         if let Some(e) = &self.error {
-            ui.colored_label(Color32::from_rgb(190, 40, 40), e);
+            ui.colored_label(theme::rgb(190, 40, 40), e);
         }
         ui.horizontal(|ui| {
             if ui.button("Seleccionar todo").clicked() {
@@ -1200,11 +1203,11 @@ impl TransferDialog {
                 self.tables.iter_mut().for_each(|t| t.1 = false);
             }
             let n = self.tables.iter().filter(|t| t.1).count();
-            ui.label(RichText::new(format!("{n} de {} seleccionada(s)", self.tables.len())).color(theme::TEXT_MUTED));
+            ui.label(RichText::new(format!("{n} de {} seleccionada(s)", self.tables.len())).color(theme::TEXT_MUTED()));
         });
         egui::Frame::none()
-            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
-            .fill(Color32::WHITE)
+            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+            .fill(theme::BG_PANEL())
             .inner_margin(egui::Margin::same(6.0))
             .show(ui, |ui| {
                 ScrollArea::vertical().id_salt("tr_tables").auto_shrink([false, false]).show(ui, |ui| {

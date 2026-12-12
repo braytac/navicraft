@@ -526,6 +526,7 @@ impl SshTunnel {
     }
 }
 
+#[cfg(unix)]
 fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
     use std::os::unix::fs::PermissionsExt;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -555,5 +556,38 @@ fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
     drop(f);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
         .map_err(|e| format!("No se pudo asignar permisos a askpass: {e}"))?;
+    Ok(path)
+}
+
+/// Windows: same helper as a .cmd file in the user's temp folder.
+#[cfg(not(unix))]
+fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!(
+        "navicraft_askpass_{}_{}.cmd",
+        std::process::id(),
+        nanos
+    ));
+    let escaped: String = secret
+        .chars()
+        .flat_map(|c| match c {
+            '^' | '&' | '|' | '<' | '>' | '(' | ')' => vec!['^', c],
+            '%' => vec!['%', '%'],
+            _ => vec![c],
+        })
+        .collect();
+    let body = format!("@echo off\r\necho {escaped}\r\n");
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|e| format!("No se pudo crear script askpass: {e}"))?;
+    f.write_all(body.as_bytes())
+        .map_err(|e| format!("No se pudo escribir script askpass: {e}"))?;
     Ok(path)
 }

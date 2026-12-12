@@ -320,17 +320,17 @@ impl DataGrid {
                 let width = total_w.max(ui.available_width());
                 // Header
                 let (hdr, _) = ui.allocate_exact_size(Vec2::new(width, hdr_h), Sense::hover());
-                ui.painter().rect_filled(hdr, 0.0, theme::BG_HEADER);
+                ui.painter().rect_filled(hdr, 0.0, theme::BG_HEADER());
                 ui.painter().line_segment(
                     [hdr.left_bottom(), hdr.right_bottom()],
-                    Stroke::new(1.0, theme::BORDER_LIGHT),
+                    Stroke::new(1.0, theme::BORDER_LIGHT()),
                 );
                 let mut x = hdr.left() + num_w;
                 for (c, w) in self.col_widths.iter().enumerate() {
                     let cell = Rect::from_min_size(Pos2::new(x, hdr.top()), Vec2::new(*w, hdr_h));
                     let resp = ui.interact(cell, ui.id().with(("hdr", id_salt, c)), Sense::click());
                     if resp.hovered() {
-                        ui.painter().rect_filled(cell, 0.0, Color32::from_rgb(236, 240, 245));
+                        ui.painter().rect_filled(cell, 0.0, theme::rgb(236, 240, 245));
                     }
                     let name = &self.columns[c];
                     let asc = format!("{} ASC", q(pg, name));
@@ -340,10 +340,10 @@ impl DataGrid {
                     if self.pk_cols.contains(&c) {
                         // Primary key marker
                         let kc = Pos2::new(cell.left() + 9.0, cell.center().y);
-                        ui.painter().circle_stroke(kc, 3.0, Stroke::new(1.5, Color32::from_rgb(214, 160, 30)));
+                        ui.painter().circle_stroke(kc, 3.0, Stroke::new(1.5, theme::rgb(214, 160, 30)));
                         ui.painter().line_segment(
                             [Pos2::new(kc.x + 3.0, kc.y), Pos2::new(kc.x + 8.0, kc.y)],
-                            Stroke::new(1.5, Color32::from_rgb(214, 160, 30)),
+                            Stroke::new(1.5, theme::rgb(214, 160, 30)),
                         );
                         tx += 12.0;
                     }
@@ -362,21 +362,21 @@ impl DataGrid {
                                 Pos2::new(tc.x, tc.y + 3.0),
                             ]
                         };
-                        ui.painter().add(egui::Shape::convex_polygon(pts, theme::ACCENT_BLUE, Stroke::NONE));
+                        ui.painter().add(egui::Shape::convex_polygon(pts, theme::ACCENT_BLUE(), Stroke::NONE));
                     }
                     ui.painter().with_clip_rect(cell.shrink(1.0)).text(
                         Pos2::new(tx, cell.center().y),
                         egui::Align2::LEFT_CENTER,
                         label,
                         font.clone(),
-                        theme::TEXT_PRIMARY,
+                        theme::TEXT_PRIMARY(),
                     );
                     ui.painter().line_segment(
                         [
                             Pos2::new(cell.right(), cell.top() + 3.0),
                             Pos2::new(cell.right(), cell.bottom() - 3.0),
                         ],
-                        Stroke::new(1.0, theme::BORDER_LIGHT),
+                        Stroke::new(1.0, theme::BORDER_LIGHT()),
                     );
                     if resp.clicked() {
                         actions.push(GridAction::SetOrder(if current_order == asc {
@@ -419,22 +419,22 @@ impl DataGrid {
                             let is_new = self.rows[r].is_new;
                             let row_selected = self.sel_row == Some(r);
                             let bg = if removed {
-                                Color32::from_rgb(253, 226, 226)
+                                theme::rgb(253, 226, 226)
                             } else if is_new {
-                                Color32::from_rgb(230, 247, 232)
+                                theme::rgb(230, 247, 232)
                             } else if row_selected {
-                                theme::SELECTION_BG
+                                theme::SELECTION_BG()
                             } else if r % 2 == 1 {
-                                Color32::from_rgb(248, 250, 252)
+                                theme::rgb(248, 250, 252)
                             } else {
-                                Color32::WHITE
+                                theme::BG_PANEL()
                             };
                             ui.painter().rect_filled(rect, 0.0, bg);
 
                             // Row number / marker cell
                             let num_rect =
                                 Rect::from_min_size(rect.min, Vec2::new(num_w, row_h));
-                            ui.painter().rect_filled(num_rect, 0.0, theme::BG_HEADER);
+                            ui.painter().rect_filled(num_rect, 0.0, theme::BG_HEADER());
                             if row_selected {
                                 let tc = Pos2::new(num_rect.right() - 9.0, num_rect.center().y);
                                 ui.painter().add(egui::Shape::convex_polygon(
@@ -443,7 +443,7 @@ impl DataGrid {
                                         Pos2::new(tc.x + 3.5, tc.y),
                                         Pos2::new(tc.x - 3.0, tc.y + 4.5),
                                     ],
-                                    theme::TEXT_MUTED,
+                                    theme::TEXT_MUTED(),
                                     Stroke::NONE,
                                 ));
                             } else {
@@ -453,7 +453,7 @@ impl DataGrid {
                                     egui::Align2::RIGHT_CENTER,
                                     marker,
                                     egui::FontId::proportional(11.0),
-                                    theme::TEXT_MUTED,
+                                    theme::TEXT_MUTED(),
                                 );
                             }
                             let num_resp = ui.interact(
@@ -515,19 +515,19 @@ impl DataGrid {
                                     ui.painter().rect_filled(
                                         cell,
                                         0.0,
-                                        Color32::from_rgb(255, 243, 196),
+                                        theme::rgb(255, 243, 196),
                                     );
                                 }
                                 if cell_selected {
                                     ui.painter().rect_stroke(
                                         cell.shrink(0.5),
                                         0.0,
-                                        Stroke::new(1.5, theme::ACCENT_BLUE),
+                                        Stroke::new(1.5, theme::ACCENT_BLUE()),
                                     );
                                 }
                                 ui.painter().line_segment(
                                     [cell.right_top(), cell.right_bottom()],
-                                    Stroke::new(1.0, Color32::from_rgb(232, 232, 232)),
+                                    Stroke::new(1.0, theme::rgb(232, 232, 232)),
                                 );
 
                                 let is_editing = self
@@ -541,14 +541,14 @@ impl DataGrid {
 
                                 let value = self.rows[r].cur[c].clone();
                                 let (text, color) = match &value {
-                                    None => ("(Null)".to_string(), Color32::from_rgb(160, 160, 160)),
+                                    None => ("(Null)".to_string(), theme::rgb(160, 160, 160)),
                                     Some(s) => {
                                         let first_line: String =
                                             s.lines().next().unwrap_or("").chars().take(300).collect();
                                         let col = if self.readonly[c] {
-                                            theme::TEXT_MUTED
+                                            theme::TEXT_MUTED()
                                         } else {
-                                            theme::TEXT_PRIMARY
+                                            theme::TEXT_PRIMARY()
                                         };
                                         (first_line, col)
                                     }

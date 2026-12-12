@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 APPIMAGE_DIR="${APP_DIR}/target/AppDir"
-OUTPUT="${APP_DIR}/navicraft-x86_64.AppImage"
+OUTPUT="${APPIMAGE_OUTPUT:-${APP_DIR}/navicraft-x86_64.AppImage}"
 TOOL="${APPIMAGETOOL:-${APP_DIR}/tools/appimagetool-x86_64.AppImage}"
 TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 

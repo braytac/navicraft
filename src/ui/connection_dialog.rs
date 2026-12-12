@@ -225,7 +225,7 @@ impl ConnectionDialog {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .frame(
                 Frame::window(&ctx.style())
-                    .fill(theme::BG_WINDOW)
+                    .fill(theme::BG_WINDOW())
                     .inner_margin(Margin::same(10.0)),
             )
             .show(ctx, |ui| {
@@ -235,19 +235,19 @@ impl ConnectionDialog {
                     for tab in DialogTab::ALL {
                         let active = self.active_tab == tab;
                         let bg = if active {
-                            theme::BG_DIALOG_INNER
+                            theme::BG_DIALOG_INNER()
                         } else {
-                            Color32::from_rgb(233, 233, 233)
+                            theme::rgb(233, 233, 233)
                         };
                         let stroke = if active {
-                            Stroke::new(1.0, theme::BORDER_LIGHT)
+                            Stroke::new(1.0, theme::BORDER_LIGHT())
                         } else {
-                            Stroke::new(1.0, Color32::from_rgb(216, 216, 216))
+                            Stroke::new(1.0, theme::rgb(216, 216, 216))
                         };
                         let btn = egui::Button::new(
                             RichText::new(tab.label())
                                 .size(12.5)
-                                .color(theme::TEXT_PRIMARY),
+                                .color(theme::TEXT_PRIMARY()),
                         )
                         .fill(bg)
                         .stroke(stroke)
@@ -269,8 +269,8 @@ impl ConnectionDialog {
 
                 // Inner content box
                 Frame::none()
-                    .fill(theme::BG_DIALOG_INNER)
-                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                    .fill(theme::BG_DIALOG_INNER())
+                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
                     .inner_margin(Margin::symmetric(18.0, 14.0))
                     .show(ui, |ui| {
                         ui.set_min_size(Vec2::new(520.0, 368.0));
@@ -289,13 +289,13 @@ impl ConnectionDialog {
                 if let Some(res) = &self.test_status {
                     let (bg, fg, text) = match res {
                         Ok(msg) => (
-                            Color32::from_rgb(232, 246, 236),
-                            Color32::from_rgb(24, 112, 48),
+                            theme::rgb(232, 246, 236),
+                            theme::rgb(24, 112, 48),
                             msg.as_str(),
                         ),
                         Err(err) => (
-                            Color32::from_rgb(252, 236, 236),
-                            Color32::from_rgb(168, 34, 34),
+                            theme::rgb(252, 236, 236),
+                            theme::rgb(168, 34, 34),
                             err.as_str(),
                         ),
                     };
@@ -350,8 +350,8 @@ impl ConnectionDialog {
                         let accept_btn = egui::Button::new(
                             RichText::new("Aceptar").color(Color32::WHITE),
                         )
-                        .fill(theme::ACCENT_BLUE)
-                        .stroke(Stroke::new(1.0, Color32::from_rgb(28, 108, 180)))
+                        .fill(theme::ACCENT_BLUE())
+                        .stroke(Stroke::new(1.0, theme::rgb(28, 108, 180)))
                         .min_size(Vec2::new(84.0, 26.0));
                         if ui.add(accept_btn).clicked() {
                             self.sync_numeric_fields();
@@ -391,21 +391,21 @@ impl ConnectionDialog {
                 egui::Pos2::new(left_x + 24.0, icon_y),
                 egui::Pos2::new(right_x - 24.0, icon_y),
             ],
-            Stroke::new(1.4, Color32::from_rgb(200, 200, 200)),
+            Stroke::new(1.4, theme::rgb(200, 200, 200)),
         );
         painter.text(
             egui::Pos2::new(left_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
             "Cliente",
             egui::FontId::proportional(12.5),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::Pos2::new(right_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
             "Base de datos",
             egui::FontId::proportional(12.5),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
 
         ui.add_space(8.0);
@@ -506,7 +506,7 @@ impl ConnectionDialog {
                 egui::Pos2::new(left_x + 24.0, icon_y),
                 egui::Pos2::new(mid_x - 20.0, icon_y),
             ],
-            Stroke::new(1.4, Color32::from_rgb(190, 190, 190)),
+            Stroke::new(1.4, theme::rgb(190, 190, 190)),
         );
         icons::draw_lock_icon(&painter, egui::Pos2::new((left_x + mid_x) * 0.5, icon_y - 11.0));
         painter.line_segment(
@@ -514,7 +514,7 @@ impl ConnectionDialog {
                 egui::Pos2::new(mid_x + 20.0, icon_y),
                 egui::Pos2::new(right_x - 24.0, icon_y),
             ],
-            Stroke::new(1.4, Color32::from_rgb(190, 190, 190)),
+            Stroke::new(1.4, theme::rgb(190, 190, 190)),
         );
 
         painter.text(
@@ -522,21 +522,21 @@ impl ConnectionDialog {
             egui::Align2::CENTER_CENTER,
             "Cliente",
             egui::FontId::proportional(12.0),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::Pos2::new(mid_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
             "Servidor SSH",
             egui::FontId::proportional(12.0),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::Pos2::new(right_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
             "Base de datos",
             egui::FontId::proportional(12.0),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
 
         ui.checkbox(&mut self.draft.ssh.enabled, "Uso del túnel SSH");
@@ -673,14 +673,14 @@ impl ConnectionDialog {
                             ui.label(
                                 RichText::new(format!("Host SSH: {info}"))
                                     .size(11.5)
-                                    .color(Color32::from_rgb(28, 128, 56)),
+                                    .color(theme::rgb(28, 128, 56)),
                             );
                         }
                         KnownHostStatus::NotTrusted | KnownHostStatus::MissingKnownHosts => {
                             ui.label(
                                 RichText::new("Host no encontrado en ~/.ssh/known_hosts")
                                     .size(11.5)
-                                    .color(Color32::from_rgb(180, 100, 18)),
+                                    .color(theme::rgb(180, 100, 18)),
                             );
                             if ui.small_button("Confiar host").clicked() {
                                 let res = ssh::trust_host_key(
@@ -696,7 +696,7 @@ impl ConnectionDialog {
                             ui.label(
                                 RichText::new(e)
                                     .size(11.5)
-                                    .color(Color32::from_rgb(168, 34, 34)),
+                                    .color(theme::rgb(168, 34, 34)),
                             );
                         }
                     }
@@ -757,7 +757,7 @@ impl ConnectionDialog {
             ui.label(
                 RichText::new("Para PostgreSQL la conexión directa se realiza sin SSL; use la pestaña SSH para cifrarla con un túnel.")
                     .size(12.0)
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             ui.add_space(8.0);
         }
@@ -804,14 +804,14 @@ impl ConnectionDialog {
             RichText::new(
                 "Esta aplicación utiliza conexión directa TCP/SSL o túnel SSH nativo de Linux.",
             )
-            .color(theme::TEXT_MUTED),
+            .color(theme::TEXT_MUTED()),
         );
         ui.add_space(6.0);
         ui.label(
             RichText::new(
                 "Para servidores remotos detrás de firewall, activa \"Uso del túnel SSH\" en la pestaña SSH.",
             )
-            .color(theme::TEXT_MUTED),
+            .color(theme::TEXT_MUTED()),
         );
     }
 
@@ -833,7 +833,7 @@ impl ConnectionDialog {
                 if self.ssh_keys.is_empty() {
                     ui.label(
                         RichText::new("No se detectaron claves privadas estándar en ~/.ssh/")
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                 } else {
                     for key in self.ssh_keys.clone() {
@@ -860,7 +860,7 @@ impl ConnectionDialog {
                     ui.label(
                         RichText::new(self.key_picker_dir.display().to_string())
                             .size(11.5)
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     if let Some(parent) = self.key_picker_dir.parent().map(|p| p.to_path_buf()) {
                         if ui.small_button("Subir").clicked() {

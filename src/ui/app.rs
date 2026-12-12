@@ -1,13 +1,16 @@
 use crate::db::{self, ActiveConnection};
 use crate::icons;
 use crate::models::{
-    self, ConnectionConfig, DatabaseObjects, ObjectKind, QueryResult, TableDataPage,
-    TableDesignData, TableSummary,
+    self, ConnectionConfig, DatabaseObjects, DbEngine, ObjectKind, QueryResult, ServerKind,
+    TableDataPage, TableDesignData, TableSummary,
 };
+use crate::settings::{self, AppSettings, SCALE_METHODS};
 use crate::ui::connection_dialog::{ConnectionDialog, DialogOutcome};
 use crate::ui::data_grid::{DataGrid, GridAction};
 use crate::ui::design_editor::{ColAction, DesignEdit};
 use crate::ui::theme;
+use crate::ui::user_editor::{AccountEditor, EditorAction, SubTab as AcctTab};
+use crate::users::{self, Account, AccountDetails, AccountList, Flavor};
 use crate::db::{Backend as Pool, Dialect};
 use crate::transfer;
 use crate::ui::wizards::{
@@ -60,6 +63,7 @@ enum AfterJob {
     Objects(String, String),
     Databases(String),
     DataTab(usize),
+    Accounts(String),
 }
 
 enum ConfirmAction {
@@ -158,6 +162,12 @@ enum ObjAction {
     CopyTables(Vec<String>),
     /// "Pegar": with_data = structure and data.
     Paste(bool),
+    /// Users / roles: new (true = role), edit, drop, privileges, refresh (by label).
+    NewAccount(bool),
+    EditAccount(String),
+    DropAccount(String),
+    AccountPrivs(String),
+    RefreshAccounts,
 }
 
 struct ConnectedState {
@@ -227,6 +237,11 @@ enum WorkspaceTab {
         saving: bool,
         error: Option<String>,
     },
+    /// Editor of a server user or role.
+    Account {
+        id: usize,
+        ed: Box<AccountEditor>,
+    },
 }
 
 impl WorkspaceTab {
@@ -236,7 +251,8 @@ impl WorkspaceTab {
             Self::TableData { id, .. }
             | Self::TableDesign { id, .. }
             | Self::SqlQuery { id, .. }
-            | Self::ObjectEditor { id, .. } => *id,
+            | Self::ObjectEditor { id, .. }
+            | Self::Account { id, .. } => *id,
         }
     }
 
@@ -251,8 +267,42 @@ impl WorkspaceTab {
                 Some(n) => format!("{n} ({})", object_kind_label(kind)),
                 None => format!("Sin título ({})", object_kind_label(kind)),
             },
+            Self::Account { ed, .. } => ed.title(),
         }
     }
+}
+
+/// Columns of the objects list (Ver → Clasificar / Elegir Columnas).
+const OBJ_COLUMNS: [&str; 7] = [
+    "Nombre",
+    "Valor de Auto Increment",
+    "Fecha Modificada",
+    "Longitud de Datos",
+    "Tipo de Tabla",
+    "Filas",
+    "Comentario",
+];
+
+/// Herramientas → Opciones; `snapshot` restores the settings on "Cancelar".
+struct OptionsDialog {
+    snapshot: AppSettings,
+    /// Slider value while it is being dragged.
+    pct_edit: u32,
+}
+
+/// Archivo → Exportar Conexiones: which connections go to the file.
+struct ExportCnxDialog {
+    selected: Vec<bool>,
+    search: String,
+    path: String,
+    with_passwords: bool,
+}
+
+#[derive(Clone, Copy)]
+enum TextCmd {
+    Copy,
+    Paste,
+    SelectAll,
 }
 
 /// Tables copied with "Copiar", waiting for "Pegar".
@@ -316,7 +366,19 @@ pub struct NavicraftApp {
     screenshot_frames: u32,
     screenshot_requested: bool,
     screenshot_saved: bool,
-    theme_initialized: bool,
+    settings: AppSettings,
+    applied_settings: Option<AppSettings>,
+    options_dialog: Option<OptionsDialog>,
+    export_cnx: Option<ExportCnxDialog>,
+    show_columns_dialog: bool,
+    edit_text_target: Option<egui::Id>,
+    pending_text_cmd: Option<(egui::Id, TextCmd)>,
+    menu_was_open: bool,
+    accounts: HashMap<String, AccountList>,
+    accounts_loading: HashSet<String>,
+    accounts_error: Option<String>,
+    /// Users list shows roles instead of users.
+    show_roles: bool,
 }
 
 impl NavicraftApp {
@@ -325,7 +387,7 @@ impl NavicraftApp {
         let connections = models::load_connections();
         let selected_conn_id = connections.first().map(|c| c.id.clone());
 
-        Self {
+        let mut app = Self {
             connections,
             active: HashMap::new(),
             expanded_conns: HashSet::new(),
@@ -376,8 +438,39 @@ impl NavicraftApp {
             screenshot_frames: 0,
             screenshot_requested: false,
             screenshot_saved: false,
-            theme_initialized: false,
+            settings: {
+                let mut st = settings::load();
+                // `--theme dark|light` overrides the saved theme for this run.
+                let args: Vec<String> = std::env::args().collect();
+                if let Some(pos) = args.iter().position(|a| a == "--theme") {
+                    match args.get(pos + 1).map(|s| s.as_str()) {
+                        Some("dark") | Some("oscuro") => st.dark = true,
+                        Some("light") | Some("claro") => st.dark = false,
+                        _ => {}
+                    }
+                }
+                st
+            },
+            applied_settings: None,
+            options_dialog: None,
+            export_cnx: None,
+            show_columns_dialog: false,
+            edit_text_target: None,
+            pending_text_cmd: None,
+            menu_was_open: false,
+            accounts: HashMap::new(),
+            accounts_loading: HashSet::new(),
+            accounts_error: None,
+            show_roles: false,
+        };
+        // `--show-options` opens Herramientas → Opciones at start (used for previews).
+        if std::env::args().any(|a| a == "--show-options") {
+            app.options_dialog = Some(OptionsDialog {
+                snapshot: app.settings.clone(),
+                pct_edit: app.settings.scale_pct.clamp(100, 300),
+            });
         }
+        app
     }
 
     fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -791,6 +884,17 @@ impl NavicraftApp {
                     FileTarget::Transfer => {
                         if let Some(t) = app.transfer_dialog.as_mut() {
                             t.file_path = text;
+                        }
+                    }
+                    FileTarget::OpenSql => app.open_sql_file(&text),
+                    FileTarget::CnxImport => app.import_cnx_file(&text),
+                    FileTarget::CnxExport => {
+                        if let Some(d) = app.export_cnx.as_mut() {
+                            d.path = if text.to_ascii_lowercase().ends_with(".ncx") {
+                                text
+                            } else {
+                                format!("{text}.ncx")
+                            };
                         }
                     }
                 }
@@ -1224,6 +1328,7 @@ impl NavicraftApp {
             AfterJob::Objects(cid, db) => self.start_load_objects(ctx, &cid, &db),
             AfterJob::Databases(cid) => self.reload_databases(ctx, &cid),
             AfterJob::DataTab(tab_id) => self.fetch_table_data_for_tab(ctx, tab_id),
+            AfterJob::Accounts(cid) => self.load_accounts(ctx, &cid),
         }
     }
 
@@ -1609,6 +1714,17 @@ impl NavicraftApp {
     }
 
     fn handle_obj_action(&mut self, ctx: &egui::Context, action: ObjAction) {
+        let action = match action {
+            ObjAction::NewAccount(_)
+            | ObjAction::EditAccount(_)
+            | ObjAction::DropAccount(_)
+            | ObjAction::AccountPrivs(_)
+            | ObjAction::RefreshAccounts => {
+                self.handle_account_action(ctx, action);
+                return;
+            }
+            other => other,
+        };
         let (Some(cid), Some(dbn)) = (self.selected_conn_id.clone(), self.selected_db.clone()) else {
             return;
         };
@@ -1616,6 +1732,11 @@ impl NavicraftApp {
         let pg = dialect == Dialect::Pg;
         let fq = |t: &str| dialect.table(&dbn, t);
         match action {
+            ObjAction::NewAccount(_)
+            | ObjAction::EditAccount(_)
+            | ObjAction::DropAccount(_)
+            | ObjAction::AccountPrivs(_)
+            | ObjAction::RefreshAccounts => {}
             ObjAction::CopyTables(list) => {
                 let list = if list.is_empty() {
                     self.current_db_objects()
@@ -2007,6 +2128,9 @@ impl NavicraftApp {
     }
 
     fn current_object_count(&self) -> usize {
+        if self.active_kind == ObjectKind::User {
+            return self.visible_accounts().len();
+        }
         let Some(objs) = self.current_db_objects() else {
             return 0;
         };
@@ -2023,42 +2147,234 @@ impl NavicraftApp {
 
     fn ui_menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         Frame::none()
-            .fill(theme::BG_TOOLBAR)
+            .fill(theme::BG_TOOLBAR())
             .inner_margin(Margin::symmetric(6.0, 2.0))
             .show(ui, |ui| {
                 egui::menu::bar(ui, |ui| {
                     ui.menu_button("Archivo", |ui| {
-                        if ui.button("Nueva Conexión...").clicked() {
-                            self.open_new_connection_dialog();
-                            ui.close_menu();
+                        self.menu_was_open = true;
+                        ui.set_min_width(250.0);
+                        ui.menu_button("Nueva conexión", |ui| {
+                            self.menu_was_open = true;
+                            for (label, engine, kind, port) in [
+                                ("MySQL...", DbEngine::MySql, ServerKind::MySql, 3306u16),
+                                ("MariaDB...", DbEngine::MySql, ServerKind::MariaDb, 3306),
+                                ("PostgreSQL...", DbEngine::Postgres, ServerKind::Postgres, 5432),
+                            ] {
+                                if menu_item(ui, true, label, "") {
+                                    let cfg = ConnectionConfig {
+                                        engine,
+                                        server_kind: kind,
+                                        port,
+                                        username: if engine == DbEngine::Postgres { "postgres".into() } else { "root".into() },
+                                        ..ConnectionConfig::default()
+                                    };
+                                    self.editing_conn_index = None;
+                                    self.connection_dialog = Some(ConnectionDialog::new(cfg, false));
+                                }
+                            }
+                        });
+                        let has_db = self.selected_conn_id.is_some() && self.selected_db.is_some();
+                        ui.menu_button("Nuevo", |ui| {
+                            self.menu_was_open = true;
+                            if menu_item(ui, true, "Consulta", "Ctrl+Q") {
+                                self.open_new_query_tab(None);
+                            }
+                            ui.separator();
+                            if menu_item(ui, has_db, "Tabla", "Ctrl+N") {
+                                self.handle_obj_action(ctx, ObjAction::NewTable);
+                            }
+                            if menu_item(ui, has_db, "Vista", "") {
+                                self.handle_obj_action(ctx, ObjAction::NewObject("VIEW"));
+                            }
+                            if menu_item(ui, has_db, "Función", "") {
+                                self.handle_obj_action(ctx, ObjAction::NewObject("FUNCTION"));
+                            }
+                            if menu_item(ui, has_db, "Procedimiento", "") {
+                                self.handle_obj_action(ctx, ObjAction::NewObject("PROCEDURE"));
+                            }
+                            if menu_item(ui, has_db, "Evento", "") {
+                                self.handle_obj_action(ctx, ObjAction::NewObject("EVENT"));
+                            }
+                        });
+                        ui.separator();
+                        ui.menu_button("Abrir archivo externo", |ui| {
+                            self.menu_was_open = true;
+                            if menu_item(ui, true, "Consulta (archivo SQL)...", "") {
+                                let start = self.settings.recent_files.first().cloned().unwrap_or_default();
+                                self.pick_file(
+                                    ctx,
+                                    PickRequest::open(
+                                        FileTarget::OpenSql,
+                                        "Abrir archivo SQL",
+                                        vec![("Archivos SQL", &["sql", "txt"][..]), ("Todos", &["*"][..])],
+                                        &start,
+                                    ),
+                                );
+                            }
+                        });
+                        ui.menu_button("Abrir Reciente", |ui| {
+                            self.menu_was_open = true;
+                            ui.set_min_width(220.0);
+                            if self.settings.recent_files.is_empty() {
+                                ui.add_enabled(false, egui::Button::new("(Sin archivos recientes)"));
+                            } else {
+                                let list = self.settings.recent_files.clone();
+                                let mut open: Option<String> = None;
+                                for p in &list {
+                                    let name = std::path::Path::new(p)
+                                        .file_name()
+                                        .map(|f| f.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| p.clone());
+                                    if ui.button(name).on_hover_text(p.as_str()).clicked() {
+                                        open = Some(p.clone());
+                                        ui.close_menu();
+                                    }
+                                }
+                                ui.separator();
+                                if menu_item(ui, true, "Borrar lista", "") {
+                                    self.settings.recent_files.clear();
+                                    let _ = settings::save(&self.settings);
+                                }
+                                if let Some(p) = open {
+                                    self.open_sql_file(&p);
+                                }
+                            }
+                        });
+                        ui.separator();
+                        if menu_item(ui, true, "Importar Conexiones...", "") {
+                            self.pick_file(
+                                ctx,
+                                PickRequest::open(
+                                    FileTarget::CnxImport,
+                                    "Importar Conexiones",
+                                    vec![("Conexiones (*.ncx)", &["ncx"][..])],
+                                    "",
+                                ),
+                            );
                         }
-                        if ui.button("Nueva Consulta").clicked() {
-                            self.open_new_query_tab(None);
-                            ui.close_menu();
+                        if menu_item(ui, !self.connections.is_empty(), "Exportar Conexiones...", "") {
+                            let sel_id = self.selected_conn_id.clone();
+                            self.export_cnx = Some(ExportCnxDialog {
+                                selected: self
+                                    .connections
+                                    .iter()
+                                    .map(|c| sel_id.as_deref().map_or(true, |s| s == c.id))
+                                    .collect(),
+                                search: String::new(),
+                                path: dirs::home_dir()
+                                    .map(|h| h.join("conexiones.ncx").display().to_string())
+                                    .unwrap_or_else(|| "conexiones.ncx".into()),
+                                with_passwords: false,
+                            });
                         }
                         ui.separator();
-                        if ui.button("Salir").clicked() {
+                        ui.add_enabled(false, egui::Button::new("Administrar Cloud..."))
+                            .on_disabled_hover_text("No disponible en esta versión");
+                        ui.separator();
+                        if menu_item(ui, self.tabs.len() > 1, "Cerrar todo", "Ctrl+Shift+W") {
+                            self.close_all_tabs();
+                        }
+                        if menu_item(ui, self.active_tab_idx > 0, "Cerrar pestaña", "Ctrl+W") {
+                            self.close_active_tab();
+                        }
+                        if menu_item(ui, true, "Salir", "") {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
                     ui.menu_button("Editar", |ui| {
+                        self.menu_was_open = true;
+                        ui.set_min_width(200.0);
+                        let text = self.edit_text_target;
+                        let sel_obj = self.selected_object.clone().filter(|_| self.active_tab_idx == 0);
+                        let can_copy = text.is_some() || sel_obj.is_some();
+                        let can_paste = text.is_some() || (self.table_clip.is_some() && self.selected_db.is_some());
+                        if menu_item(ui, can_copy, "Copiar", "Ctrl+C") {
+                            if let Some(id) = text {
+                                self.pending_text_cmd = Some((id, TextCmd::Copy));
+                            } else if let Some(name) = sel_obj {
+                                ctx.copy_text(name.clone());
+                                if self.active_kind == ObjectKind::Table {
+                                    self.handle_obj_action(ctx, ObjAction::CopyTables(vec![name]));
+                                }
+                            }
+                        }
+                        if menu_item(ui, can_paste, "Pegar", "Ctrl+V") {
+                            if let Some(id) = text {
+                                self.pending_text_cmd = Some((id, TextCmd::Paste));
+                            } else {
+                                self.handle_obj_action(ctx, ObjAction::Paste(true));
+                            }
+                        }
+                        ui.separator();
+                        if menu_item(ui, text.is_some(), "Seleccionar todo", "Ctrl+A") {
+                            if let Some(id) = text {
+                                self.pending_text_cmd = Some((id, TextCmd::SelectAll));
+                            }
+                        }
+                        ui.separator();
                         let has_sel = self.selected_conn_id.is_some();
-                        if ui
-                            .add_enabled(has_sel, egui::Button::new("Propiedades de Conexión..."))
-                            .clicked()
-                        {
+                        if menu_item(ui, has_sel, "Propiedades de Conexión...", "") {
                             if let Some(cid) = self.selected_conn_id.clone() {
                                 if let Some(idx) = self.connections.iter().position(|c| c.id == cid) {
                                     self.open_edit_connection_dialog(idx);
                                 }
                             }
-                            ui.close_menu();
                         }
                     });
                     ui.menu_button("Ver", |ui| {
-                        ui.checkbox(&mut self.show_sidebar, "Panel de Conexiones");
-                        ui.checkbox(&mut self.show_inspector, "Panel de Detalles");
-                        ui.checkbox(&mut self.grid_compact_view, "Vista compacta");
+                        self.menu_was_open = true;
+                        ui.set_min_width(250.0);
+                        ui.menu_button("Panel de navegación", |ui| {
+                            self.menu_was_open = true;
+                            ui.checkbox(&mut self.show_sidebar, "Mostrar panel de navegación");
+                        });
+                        ui.menu_button("Panel de información", |ui| {
+                            self.menu_was_open = true;
+                            ui.checkbox(&mut self.show_inspector, "Mostrar panel de información");
+                        });
+                        ui.separator();
+                        let mut detail = !self.grid_compact_view;
+                        if ui.checkbox(&mut detail, "Detalle").changed() {
+                            self.grid_compact_view = !detail;
+                        }
+                        let mut er = false;
+                        ui.add_enabled(false, egui::Checkbox::new(&mut er, "Diagrama ER"))
+                            .on_disabled_hover_text("No disponible en esta versión");
+                        ui.separator();
+                        if ui
+                            .checkbox(&mut self.settings.show_hidden, "Mostrar elementos ocultos")
+                            .on_hover_text("Muestra las bases de datos del sistema (information_schema, mysql, sys...)")
+                            .changed()
+                        {
+                            let _ = settings::save(&self.settings);
+                        }
+                        ui.menu_button("Clasificar", |ui| {
+                            self.menu_was_open = true;
+                            ui.set_min_width(200.0);
+                            for (i, name) in OBJ_COLUMNS.iter().enumerate() {
+                                let mark = if self.obj_sort.0 == i { "✔  " } else { "     " };
+                                if menu_item(ui, true, &format!("{mark}{name}"), "") {
+                                    self.obj_sort.0 = i;
+                                }
+                            }
+                            ui.separator();
+                            let asc = if !self.obj_sort.1 { "✔  " } else { "     " };
+                            let desc = if self.obj_sort.1 { "✔  " } else { "     " };
+                            if menu_item(ui, true, &format!("{asc}Ascendente"), "") {
+                                self.obj_sort.1 = false;
+                            }
+                            if menu_item(ui, true, &format!("{desc}Descendente"), "") {
+                                self.obj_sort.1 = true;
+                            }
+                        });
+                        if menu_item(ui, true, "Elegir Columnas...", "") {
+                            self.show_columns_dialog = true;
+                        }
+                        ui.separator();
+                        let mut dock = true;
+                        ui.add_enabled(false, egui::Checkbox::new(&mut dock, "Acoplar lista de objetos"))
+                            .on_disabled_hover_text("La lista de objetos siempre está acoplada");
                     });
                     ui.menu_button("Favoritos", |ui| {
                         if self.connections.is_empty() {
@@ -2111,6 +2427,13 @@ impl NavicraftApp {
                             self.transfer_dialog = Some(dlg);
                             ui.close_menu();
                         }
+                        ui.separator();
+                        if menu_item(ui, true, "Opciones...", "") {
+                            self.options_dialog = Some(OptionsDialog {
+                                snapshot: self.settings.clone(),
+                                pct_edit: self.settings.scale_pct.clamp(100, 300),
+                            });
+                        }
                     });
                     ui.menu_button("Ventanas", |ui| {
                         if ui.button("Ir a Objetos").clicked() {
@@ -2135,7 +2458,7 @@ impl NavicraftApp {
 
     fn ui_toolbar(&mut self, ui: &mut egui::Ui) {
         Frame::none()
-            .fill(theme::BG_TOOLBAR)
+            .fill(theme::BG_TOOLBAR())
             .inner_margin(Margin::symmetric(8.0, 5.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2168,7 +2491,7 @@ impl NavicraftApp {
                             Pos2::new(sep_rect.center().x, sep_rect.top() + 4.0),
                             Pos2::new(sep_rect.center().x, sep_rect.bottom() - 4.0),
                         ],
-                        Stroke::new(1.0, theme::BORDER_LIGHT),
+                        Stroke::new(1.0, theme::BORDER_LIGHT()),
                     );
 
                     let sel_pg = self
@@ -2189,6 +2512,46 @@ impl NavicraftApp {
                         } else {
                             resp.on_hover_text("Disponible próximamente")
                         };
+                        if kind == ObjectKind::User && available {
+                            // Small arrow: the button opens a menu "Usuario / Rol".
+                            let r = resp.rect;
+                            let a = Pos2::new(r.right() - 9.0, r.top() + 17.0);
+                            ui.painter().add(egui::Shape::convex_polygon(
+                                vec![Pos2::new(a.x - 3.5, a.y - 2.0), Pos2::new(a.x + 3.5, a.y - 2.0), Pos2::new(a.x, a.y + 2.5)],
+                                theme::TEXT_MUTED(),
+                                Stroke::NONE,
+                            ));
+                            let pid = ui.make_persistent_id("user_kind_popup");
+                            if resp.clicked() {
+                                ui.memory_mut(|m| m.toggle_popup(pid));
+                            }
+                            let mut pick: Option<bool> = None;
+                            egui::popup::popup_below_widget(
+                                ui,
+                                pid,
+                                &resp,
+                                egui::popup::PopupCloseBehavior::CloseOnClick,
+                                |ui| {
+                                    ui.set_min_width(140.0);
+                                    if ui.button("Usuario").clicked() {
+                                        pick = Some(false);
+                                    }
+                                    if ui.button("Rol").clicked() {
+                                        pick = Some(true);
+                                    }
+                                },
+                            );
+                            if let Some(roles) = pick {
+                                if self.active_kind != kind || self.show_roles != roles {
+                                    self.selected_object = None;
+                                    self.obj_sort = (0, false);
+                                }
+                                self.show_roles = roles;
+                                self.active_kind = kind;
+                                self.active_tab_idx = 0;
+                            }
+                            continue;
+                        }
                         if available && resp.clicked() {
                             if kind == ObjectKind::Backup {
                                 if let (Some(cid), Some(db)) =
@@ -2247,21 +2610,21 @@ impl NavicraftApp {
                 egui::Align2::CENTER_CENTER,
                 label,
                 egui::FontId::proportional(11.5),
-                Color32::from_rgb(168, 168, 168),
+                theme::rgb(168, 168, 168),
             );
             return resp;
         }
 
         if selected {
-            ui.painter().rect_filled(rect, 3.0, theme::TOOLBAR_ACTIVE_BG);
+            ui.painter().rect_filled(rect, 3.0, theme::TOOLBAR_ACTIVE_BG());
             ui.painter().rect_stroke(
                 rect,
                 3.0,
-                Stroke::new(1.0, theme::TOOLBAR_ACTIVE_BORDER),
+                Stroke::new(1.0, theme::TOOLBAR_ACTIVE_BORDER()),
             );
         } else if resp.hovered() {
             ui.painter()
-                .rect_filled(rect, 3.0, Color32::from_rgb(236, 240, 244));
+                .rect_filled(rect, 3.0, theme::rgb(236, 240, 244));
         }
 
         let icon_center = Pos2::new(rect.center().x, rect.top() + 17.0);
@@ -2272,7 +2635,7 @@ impl NavicraftApp {
             egui::Align2::CENTER_CENTER,
             label,
             egui::FontId::proportional(11.5),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         resp
     }
@@ -2298,6 +2661,7 @@ impl NavicraftApp {
                 let conn_list = self.connections.clone();
 
                 let can_paste = self.table_clip.is_some();
+                let show_hidden = self.settings.show_hidden;
                 for (idx, cfg) in conn_list.iter().enumerate() {
                     let id = cfg.id.clone();
                     let conn_pg = self.dialect_of(&id) == Dialect::Pg;
@@ -2312,6 +2676,7 @@ impl NavicraftApp {
                             s.databases
                                 .iter()
                                 .filter(|d| filter.is_empty() || d.to_ascii_lowercase().contains(&filter))
+                                .filter(|d| show_hidden || !is_system_db(d))
                                 .cloned()
                                 .collect()
                         })
@@ -2522,17 +2887,17 @@ impl NavicraftApp {
 
         // Bottom sidebar search box matching picture-1.png
         Frame::none()
-            .fill(theme::BG_HEADER)
-            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+            .fill(theme::BG_HEADER())
+            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
             .inner_margin(Margin::symmetric(6.0, 3.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (s_rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
                     let sc = Pos2::new(s_rect.center().x - 1.0, s_rect.center().y - 1.0);
-                    ui.painter().circle_stroke(sc, 3.8, Stroke::new(1.2, theme::TEXT_MUTED));
+                    ui.painter().circle_stroke(sc, 3.8, Stroke::new(1.2, theme::TEXT_MUTED()));
                     ui.painter().line_segment(
                         [Pos2::new(sc.x + 2.7, sc.y + 2.7), Pos2::new(sc.x + 5.5, sc.y + 5.5)],
-                        Stroke::new(1.3, theme::TEXT_MUTED),
+                        Stroke::new(1.3, theme::TEXT_MUTED()),
                     );
                     ui.add(
                         egui::TextEdit::singleline(&mut self.sidebar_search)
@@ -2548,7 +2913,7 @@ impl NavicraftApp {
         let mut close_tab_idx: Option<usize> = None;
         let mut close_others: Option<usize> = None;
         Frame::none()
-            .fill(theme::BG_HEADER)
+            .fill(theme::BG_HEADER())
             .inner_margin(Margin::symmetric(4.0, 0.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2557,13 +2922,13 @@ impl NavicraftApp {
                         let active = idx == self.active_tab_idx;
                         let title = self.tabs[idx].label();
                         let bg = if active {
-                            theme::BG_PANEL
+                            theme::BG_PANEL()
                         } else {
-                            Color32::from_rgb(236, 236, 236)
+                            theme::rgb(236, 236, 236)
                         };
                         Frame::none()
                             .fill(bg)
-                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+                            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
                             .rounding(Rounding {
                                 nw: 3.0,
                                 ne: 3.0,
@@ -2575,7 +2940,7 @@ impl NavicraftApp {
                                 ui.horizontal(|ui| {
                                     let text_resp = ui.add(
                                         egui::Label::new(
-                                            RichText::new(title).size(12.0).color(theme::TEXT_PRIMARY),
+                                            RichText::new(title).size(12.0).color(theme::TEXT_PRIMARY()),
                                         )
                                         .sense(Sense::click()),
                                     );
@@ -2623,8 +2988,8 @@ impl NavicraftApp {
         }
 
         Frame::none()
-            .fill(theme::BG_PANEL)
-            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT))
+            .fill(theme::BG_PANEL())
+            .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
             .show(ui, |ui| {
                 let idx = self.active_tab_idx.min(self.tabs.len().saturating_sub(1));
                 match idx {
@@ -2639,6 +3004,8 @@ impl NavicraftApp {
                             self.ui_sql_query_tab(ui, ctx, tab_id);
                         } else if matches!(self.tabs[idx], WorkspaceTab::ObjectEditor { .. }) {
                             self.ui_object_editor_tab(ui, ctx, tab_id);
+                        } else if matches!(self.tabs[idx], WorkspaceTab::Account { .. }) {
+                            self.ui_account_tab(ui, ctx, tab_id);
                         }
                     }
                 }
@@ -2666,7 +3033,7 @@ impl NavicraftApp {
 
         // Action bar (picture-1 style), specific to each kind of object
         Frame::none()
-            .fill(theme::BG_PANEL)
+            .fill(theme::BG_PANEL())
             .inner_margin(Margin::symmetric(8.0, 5.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -2751,27 +3118,66 @@ impl NavicraftApp {
                                 action = Some(ObjAction::DropQuery(s()));
                             }
                         }
-                        _ => {
-                            ui.label(
-                                RichText::new("Usuarios del servidor (solo lectura)")
-                                    .size(12.0)
-                                    .color(theme::TEXT_MUTED),
-                            );
+                        ObjectKind::User => {
+                            let ok = self.accounts_conn().is_some();
+                            let roles_ok = self
+                                .accounts_conn()
+                                .and_then(|c| self.accounts.get(&c))
+                                .is_some_and(|l| l.roles_supported);
+                            let sel_acc = sel.clone().filter(|_| ok);
+                            let has = sel_acc.is_some();
+                            if !self.show_roles {
+                                if action_button(ui, has, 1, "Editar Usuario").clicked() {
+                                    action = Some(ObjAction::EditAccount(s()));
+                                }
+                                if action_button(ui, ok, 2, "Nuevo Usuario").clicked() {
+                                    action = Some(ObjAction::NewAccount(false));
+                                }
+                                if action_button(ui, has, 3, "Eliminar Usuario").clicked() {
+                                    action = Some(ObjAction::DropAccount(s()));
+                                }
+                            } else {
+                                if action_button(ui, has, 1, "Editar Rol").clicked() {
+                                    action = Some(ObjAction::EditAccount(s()));
+                                }
+                                if action_button(ui, ok && roles_ok, 2, "Nuevo Rol").clicked() {
+                                    action = Some(ObjAction::NewAccount(true));
+                                }
+                                if action_button(ui, has, 3, "Eliminar Rol").clicked() {
+                                    action = Some(ObjAction::DropAccount(s()));
+                                }
+                            }
+                            if action_button(ui, has, 10, "Gestión de privilegios").clicked() {
+                                action = Some(ObjAction::AccountPrivs(s()));
+                            }
+                            ui.separator();
+                            let mut roles = self.show_roles;
+                            if ui.selectable_label(!roles, "Usuarios").clicked() {
+                                roles = false;
+                            }
+                            if ui.add_enabled(roles_ok || !ok, egui::SelectableLabel::new(roles, "Roles")).clicked() {
+                                roles = true;
+                            }
+                            if roles != self.show_roles {
+                                self.show_roles = roles;
+                                self.selected_object = None;
+                            }
                         }
+                        _ => {}
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (search_rect, search_resp) =
                             ui.allocate_exact_size(Vec2::new(22.0, 20.0), Sense::click());
                         if search_resp.hovered() || self.show_object_search {
-                            ui.painter().rect_filled(search_rect, 2.0, theme::SELECTION_BG);
+                            ui.painter().rect_filled(search_rect, 2.0, theme::SELECTION_BG());
                         }
                         let sc = Pos2::new(search_rect.center().x - 1.5, search_rect.center().y - 1.5);
                         ui.painter()
-                            .circle_stroke(sc, 4.5, Stroke::new(1.5, theme::ACCENT_BLUE));
+                            .circle_stroke(sc, 4.5, Stroke::new(1.5, theme::ACCENT_BLUE()));
                         ui.painter().line_segment(
                             [Pos2::new(sc.x + 3.2, sc.y + 3.2), Pos2::new(sc.x + 6.5, sc.y + 6.5)],
-                            Stroke::new(1.6, theme::ACCENT_BLUE),
+                            Stroke::new(1.6, theme::ACCENT_BLUE()),
                         );
                         if search_resp.clicked() {
                             self.show_object_search = !self.show_object_search;
@@ -2789,13 +3195,25 @@ impl NavicraftApp {
 
         ui.separator();
 
+        if kind == ObjectKind::User && self.accounts_conn().is_none() {
+            ui.add_space(12.0);
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                let msg = if self.pg_selected() {
+                    "La gestión de usuarios y roles está disponible para MySQL y MariaDB."
+                } else {
+                    "Abre una conexión (doble clic en el árbol) para ver sus usuarios y roles."
+                };
+                ui.label(RichText::new(msg).color(theme::TEXT_MUTED()));
+            });
+        }
         if !has_db && kind != ObjectKind::User {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 ui.label(
                     RichText::new("Abre una base de datos (doble clic en el árbol) para ver sus objetos.")
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             });
         }
@@ -2806,7 +3224,11 @@ impl NavicraftApp {
                     action = Some(a);
                 }
             }
-            ObjectKind::User => self.ui_users_grid(ui),
+            ObjectKind::User => {
+                if let Some(a) = self.ui_users_grid(ui, ctx) {
+                    action = Some(a);
+                }
+            }
             _ => {
                 if let Some(a) = self.ui_generic_objects(ui, kind) {
                     action = Some(a);
@@ -2936,9 +3358,9 @@ impl NavicraftApp {
                         Sense::click(),
                     );
                     if selected {
-                        ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG);
+                        ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG());
                     } else if resp.hovered() {
-                        ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(245, 249, 253));
+                        ui.painter().rect_filled(rect, 0.0, theme::rgb(245, 249, 253));
                     }
                     let ic = Pos2::new(rect.left() + 12.0, rect.center().y);
                     if *sub == "PROCEDURE" {
@@ -2955,7 +3377,7 @@ impl NavicraftApp {
                             egui::Align2::LEFT_CENTER,
                             cells[i].as_str(),
                             egui::FontId::proportional(12.0),
-                            theme::TEXT_PRIMARY,
+                            theme::TEXT_PRIMARY(),
                         );
                         cx += w;
                     }
@@ -3035,8 +3457,8 @@ impl NavicraftApp {
             .unwrap_or(false);
         let mut new_sort = self.obj_sort;
 
-        let col_widths = [210.0, 130.0, 150.0, 125.0, 100.0, 95.0, 180.0];
-        let headers = [
+        let all_widths = [210.0, 130.0, 150.0, 125.0, 100.0, 95.0, 180.0];
+        let all_headers = [
             "Nombre",
             "Valor de Auto Increm",
             "Fecha Modificada",
@@ -3045,6 +3467,11 @@ impl NavicraftApp {
             "Filas",
             "Comentario",
         ];
+        let vis: Vec<usize> = (0..7).filter(|&i| i == 0 || self.settings.visible_cols[i]).collect();
+        let col_widths: Vec<f32> = vis.iter().map(|&i| all_widths[i]).collect();
+        let headers: Vec<&str> = vis.iter().map(|&i| all_headers[i]).collect();
+        let disp_sort = vis.iter().position(|&i| i == sort_col).unwrap_or(usize::MAX);
+        let mut disp_new_sort = (disp_sort, sort_desc);
 
         ScrollArea::both()
             .id_salt("objects_table_grid")
@@ -3057,7 +3484,12 @@ impl NavicraftApp {
                     Vec2::new(total_w.max(ui.available_width()), header_h),
                     Sense::click(),
                 );
-                sortable_header(ui, hdr_rect, &hdr_resp, &col_widths, &headers, (sort_col, sort_desc), &mut new_sort);
+                sortable_header(ui, hdr_rect, &hdr_resp, &col_widths, &headers, (disp_sort, sort_desc), &mut disp_new_sort);
+                if disp_new_sort != (disp_sort, sort_desc) {
+                    if let Some(&orig) = vis.get(disp_new_sort.0) {
+                        new_sort = (orig, disp_new_sort.1);
+                    }
+                }
 
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
                 for item in &items {
@@ -3067,15 +3499,15 @@ impl NavicraftApp {
                         Sense::click(),
                     );
                     if selected {
-                        ui.painter().rect_filled(row_rect, 0.0, theme::SELECTION_BG);
+                        ui.painter().rect_filled(row_rect, 0.0, theme::SELECTION_BG());
                         ui.painter().rect_stroke(
                             Rect::from_min_size(row_rect.min, Vec2::new(col_widths[0], row_h)),
                             0.0,
-                            Stroke::new(1.0, theme::SELECTION_BORDER),
+                            Stroke::new(1.0, theme::SELECTION_BORDER()),
                         );
                     } else if row_resp.hovered() {
                         ui.painter()
-                            .rect_filled(row_rect, 0.0, Color32::from_rgb(245, 249, 253));
+                            .rect_filled(row_rect, 0.0, theme::rgb(245, 249, 253));
                     }
 
                     let mut cx = row_rect.left();
@@ -3104,9 +3536,9 @@ impl NavicraftApp {
                         ui.painter().text(
                             Pos2::new(cx + pad, row_rect.center().y),
                             egui::Align2::LEFT_CENTER,
-                            vals[i],
+                            vals[vis[i]],
                             egui::FontId::proportional(12.0),
-                            theme::TEXT_PRIMARY,
+                            theme::TEXT_PRIMARY(),
                         );
                         cx += w;
                     }
@@ -3146,26 +3578,418 @@ impl NavicraftApp {
         action
     }
 
-    fn ui_users_grid(&self, ui: &mut egui::Ui) {
-        let items = self
-            .current_db_objects()
-            .map(|o| o.users.clone())
-            .unwrap_or_default();
-        self.ui_simple_object_grid(
-            ui,
-            &["Usuario", "Host", "Plugin", "Bloqueado"],
-            &items
-                .iter()
-                .map(|u| {
-                    vec![
-                        u.user.clone(),
-                        u.host.clone(),
-                        u.plugin.clone(),
-                        u.account_locked.clone(),
-                    ]
-                })
-                .collect::<Vec<_>>(),
+    /// Connection whose users are shown: the selected one, if open and MySQL/MariaDB.
+    fn accounts_conn(&self) -> Option<String> {
+        let cid = self.selected_conn_id.clone()?;
+        (self.active.contains_key(&cid) && self.dialect_of(&cid) != Dialect::Pg).then_some(cid)
+    }
+
+    fn pg_selected(&self) -> bool {
+        self.selected_conn_id
+            .as_deref()
+            .is_some_and(|c| self.dialect_of(c) == Dialect::Pg)
+    }
+
+    fn visible_accounts(&self) -> Vec<Account> {
+        let Some(cid) = self.accounts_conn() else { return Vec::new() };
+        let filter = self.object_search.trim().to_ascii_lowercase();
+        self.accounts
+            .get(&cid)
+            .map(|l| {
+                l.accounts
+                    .iter()
+                    .filter(|a| a.is_role == self.show_roles)
+                    .filter(|a| filter.is_empty() || a.label().to_ascii_lowercase().contains(&filter))
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn load_accounts(&mut self, ctx: &egui::Context, conn_id: &str) {
+        let Some(pool) = self.pool_of(conn_id) else { return };
+        if pool.is_pg() || !self.accounts_loading.insert(conn_id.to_string()) {
+            return;
+        }
+        let cid = conn_id.to_string();
+        self.spawn_task(
+            ctx,
+            move || users::list_accounts(&pool),
+            move |app, _ctx, res| {
+                app.accounts_loading.remove(&cid);
+                match res {
+                    Ok(list) => {
+                        app.accounts_error = None;
+                        // Keep open editors' account lists current.
+                        for t in app.tabs.iter_mut() {
+                            if let WorkspaceTab::Account { ed, .. } = t {
+                                if ed.conn_id == cid {
+                                    ed.all_accounts = list.accounts.clone();
+                                }
+                            }
+                        }
+                        app.accounts.insert(cid, list);
+                    }
+                    Err(e) => {
+                        app.accounts.insert(cid, AccountList::default());
+                        app.accounts_error = Some(e);
+                    }
+                }
+            },
         );
+    }
+
+    fn find_account(&self, conn_id: &str, label: &str) -> Option<Account> {
+        self.accounts
+            .get(conn_id)?
+            .accounts
+            .iter()
+            .find(|a| a.label() == label && a.is_role == self.show_roles)
+            .or_else(|| self.accounts.get(conn_id)?.accounts.iter().find(|a| a.label() == label))
+            .cloned()
+    }
+
+    fn handle_account_action(&mut self, ctx: &egui::Context, action: ObjAction) {
+        let Some(cid) = self.accounts_conn() else {
+            self.set_status("Abre una conexión MySQL / MariaDB.", true);
+            return;
+        };
+        match action {
+            ObjAction::RefreshAccounts => self.load_accounts(ctx, &cid),
+            ObjAction::NewAccount(role) => self.open_account_editor(ctx, &cid, None, role, AcctTab::General),
+            ObjAction::EditAccount(l) | ObjAction::AccountPrivs(l) if self.find_account(&cid, &l).is_none() => {
+                self.set_status(format!("No se encontró la cuenta {l}."), true);
+            }
+            ObjAction::EditAccount(l) => {
+                let acc = self.find_account(&cid, &l);
+                let role = acc.as_ref().is_some_and(|a| a.is_role);
+                self.open_account_editor(ctx, &cid, acc, role, AcctTab::General);
+            }
+            ObjAction::AccountPrivs(l) => {
+                let acc = self.find_account(&cid, &l);
+                let role = acc.as_ref().is_some_and(|a| a.is_role);
+                self.open_account_editor(ctx, &cid, acc, role, AcctTab::ServerPrivs);
+            }
+            ObjAction::DropAccount(l) => {
+                let Some(acc) = self.find_account(&cid, &l) else { return };
+                let what = if acc.is_role { "el rol" } else { "el usuario" };
+                self.confirm = Some(ConfirmModal {
+                    title: if acc.is_role { "Eliminar Rol".into() } else { "Eliminar Usuario".into() },
+                    message: format!("¿Seguro que quieres eliminar {what} «{}»? Esta acción no se puede deshacer.", acc.label()),
+                    action: ConfirmAction::Sql {
+                        conn_id: cid.clone(),
+                        db: None,
+                        stmts: vec![users::drop_sql(&acc)],
+                        ok_msg: format!("Cuenta {} eliminada.", acc.label()),
+                        after: AfterJob::Accounts(cid),
+                    },
+                });
+                self.selected_object = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn open_account_editor(
+        &mut self,
+        ctx: &egui::Context,
+        conn_id: &str,
+        acc: Option<Account>,
+        role: bool,
+        start: AcctTab,
+    ) {
+        // Focus an editor already open for the same account.
+        if let Some(a) = &acc {
+            if let Some(pos) = self.tabs.iter().position(|t| {
+                matches!(t, WorkspaceTab::Account { ed, .. } if ed.conn_id == conn_id && ed.account.as_ref() == Some(a))
+            }) {
+                self.active_tab_idx = pos;
+                if let WorkspaceTab::Account { ed, .. } = &mut self.tabs[pos] {
+                    ed.sub_tab = start;
+                }
+                return;
+            }
+        }
+        let list = self.accounts.get(conn_id).cloned().unwrap_or_default();
+        let flavor = list.flavor.unwrap_or_else(|| {
+            let mariadb = self
+                .connections
+                .iter()
+                .find(|c| c.id == conn_id)
+                .is_some_and(|c| c.server_kind == ServerKind::MariaDb);
+            if mariadb { Flavor::MariaDb } else { Flavor::MySql }
+        });
+        let conn_name = self
+            .connections
+            .iter()
+            .find(|c| c.id == conn_id)
+            .map(|c| c.display_name().to_string())
+            .unwrap_or_default();
+        let databases = self.active.get(conn_id).map(|s| s.databases.clone()).unwrap_or_default();
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        let edit = if role { AccountDetails::new_role(flavor) } else { AccountDetails::new_user() };
+        let loading = acc.is_some();
+        let ed = AccountEditor {
+            conn_id: conn_id.to_string(),
+            conn_name,
+            flavor,
+            roles_supported: list.roles_supported,
+            account: acc,
+            orig: None,
+            edit,
+            password: String::new(),
+            confirm: String::new(),
+            all_accounts: list.accounts,
+            databases,
+            sub_tab: start,
+            obj_sel: None,
+            add_db: String::new(),
+            add_table: String::new(),
+            loading,
+            saving: false,
+            error: None,
+        };
+        self.tabs.push(WorkspaceTab::Account { id, ed: Box::new(ed) });
+        self.active_tab_idx = self.tabs.len() - 1;
+        if loading {
+            self.reload_account_tab(ctx, id);
+        }
+    }
+
+    fn account_editor(&mut self, tab_id: usize) -> Option<&mut AccountEditor> {
+        self.tabs.iter_mut().find_map(|t| match t {
+            WorkspaceTab::Account { id, ed } if *id == tab_id => Some(ed.as_mut()),
+            _ => None,
+        })
+    }
+
+    /// (Re)reads the details of the account of an editor tab.
+    fn reload_account_tab(&mut self, ctx: &egui::Context, tab_id: usize) {
+        let Some(ed) = self.account_editor(tab_id) else { return };
+        let Some(acc) = ed.account.clone() else { return };
+        let (cid, flavor) = (ed.conn_id.clone(), ed.flavor);
+        ed.loading = true;
+        ed.error = None;
+        let Some(pool) = self.pool_of(&cid) else {
+            if let Some(ed) = self.account_editor(tab_id) {
+                ed.loading = false;
+                ed.error = Some("La conexión no está abierta.".into());
+            }
+            return;
+        };
+        self.spawn_task(
+            ctx,
+            move || users::fetch_details(&pool, &acc, flavor),
+            move |app, _ctx, res| {
+                if let Some(ed) = app.account_editor(tab_id) {
+                    ed.loading = false;
+                    match res {
+                        Ok(d) => {
+                            ed.edit = d.clone();
+                            ed.orig = Some(d);
+                            ed.password.clear();
+                            ed.confirm.clear();
+                            ed.obj_sel = None;
+                        }
+                        Err(e) => ed.error = Some(e),
+                    }
+                }
+            },
+        );
+    }
+
+    fn save_account_tab(&mut self, ctx: &egui::Context, tab_id: usize) {
+        let Some(ed) = self.account_editor(tab_id) else { return };
+        if ed.saving || ed.loading {
+            return;
+        }
+        let stmts = match ed.sql() {
+            Ok(v) if v.is_empty() => return,
+            Ok(v) => v,
+            Err(e) => {
+                ed.error = Some(e);
+                return;
+            }
+        };
+        ed.saving = true;
+        ed.error = None;
+        let cid = ed.conn_id.clone();
+        let new_acc = Account {
+            name: ed.edit.name.clone(),
+            host: ed.edit.host.clone(),
+            is_role: ed.edit.is_role,
+            plugin: ed.edit.plugin.clone(),
+            locked: ed.account.as_ref().is_some_and(|a| a.locked),
+        };
+        let Some(pool) = self.pool_of(&cid) else {
+            if let Some(ed) = self.account_editor(tab_id) {
+                ed.saving = false;
+                ed.error = Some("La conexión no está abierta.".into());
+            }
+            return;
+        };
+        self.spawn_task(
+            ctx,
+            move || db::run_statements(&pool, None, &stmts),
+            move |app, ctx, res| {
+                let label = new_acc.label();
+                if let Some(ed) = app.account_editor(tab_id) {
+                    ed.saving = false;
+                    match res {
+                        Ok(()) => {
+                            ed.account = Some(new_acc);
+                            app.set_status(format!("Cuenta {label} guardada."), false);
+                            app.reload_account_tab(ctx, tab_id);
+                            app.load_accounts(ctx, &cid);
+                        }
+                        Err(e) => {
+                            ed.error = Some(e.clone());
+                            app.set_status(e, true);
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    fn ui_account_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab_id: usize) {
+        let Some(ed) = self.account_editor(tab_id) else { return };
+        match ed.ui(ui, tab_id) {
+            Some(EditorAction::Save) => self.save_account_tab(ctx, tab_id),
+            Some(EditorAction::Reload) => self.reload_account_tab(ctx, tab_id),
+            None => {}
+        }
+    }
+
+    /// Users or roles of the selected connection, with right-click actions.
+    fn ui_users_grid(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) -> Option<ObjAction> {
+        let cid = self.accounts_conn()?;
+        if !self.accounts.contains_key(&cid) {
+            self.load_accounts(ctx, &cid);
+        }
+        if self.accounts_loading.contains(&cid) && !self.accounts.contains_key(&cid) {
+            ui.add_space(12.0);
+            ui.spinner();
+            return None;
+        }
+        if let Some(e) = &self.accounts_error {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.label(RichText::new(e.as_str()).color(theme::rgb(168, 34, 34)));
+            });
+        }
+        let mut action = None;
+        let items = self.visible_accounts();
+        let roles = self.show_roles;
+        let (headers, widths): (Vec<&str>, Vec<f32>) = if roles {
+            (vec!["Nombre"], vec![320.0])
+        } else {
+            (vec!["Nombre", "Usuario", "Host", "Plugin", "Bloqueada"], vec![260.0, 150.0, 150.0, 190.0, 90.0])
+        };
+        let total_w: f32 = widths.iter().sum();
+        ScrollArea::both()
+            .id_salt("accounts_grid")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let (hdr, hresp) =
+                    ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), 24.0), Sense::click());
+                let mut dummy = (usize::MAX, false);
+                sortable_header(ui, hdr, &hresp, &widths, &headers, (usize::MAX, false), &mut dummy);
+                let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
+                for a in &items {
+                    let label = a.label();
+                    let selected = self.selected_object.as_deref() == Some(label.as_str());
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), row_h), Sense::click());
+                    if selected {
+                        ui.painter().rect_filled(r, 0.0, theme::SELECTION_BG());
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 0.0, theme::rgb(245, 249, 253));
+                    }
+                    let ic = Pos2::new(r.left() + 12.0, r.center().y);
+                    if a.is_role {
+                        icons::draw_role_icon(ui.painter(), ic);
+                    } else {
+                        icons::draw_user_icon(ui.painter(), ic);
+                    }
+                    let vals: Vec<String> = if roles {
+                        vec![label.clone()]
+                    } else {
+                        vec![
+                            label.clone(),
+                            a.name.clone(),
+                            a.host.clone(),
+                            a.plugin.clone(),
+                            if a.locked { "Sí".into() } else { "No".into() },
+                        ]
+                    };
+                    let mut x = r.left();
+                    for (i, w) in widths.iter().enumerate() {
+                        let pad = if i == 0 { 26.0 } else { 6.0 };
+                        ui.painter().text(
+                            Pos2::new(x + pad, r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &vals[i],
+                            egui::FontId::proportional(12.0),
+                            theme::TEXT_PRIMARY(),
+                        );
+                        x += w;
+                    }
+                    if resp.clicked() || resp.secondary_clicked() {
+                        self.selected_object = Some(label.clone());
+                    }
+                    if resp.double_clicked() {
+                        action = Some(ObjAction::EditAccount(label.clone()));
+                    }
+                    resp.context_menu(|ui| {
+                        ui.set_min_width(200.0);
+                        let (e, n, d) = if roles {
+                            ("Editar Rol", "Nuevo Rol", "Eliminar Rol")
+                        } else {
+                            ("Editar Usuario", "Nuevo Usuario", "Eliminar Usuario")
+                        };
+                        if menu_item(ui, true, e, "") {
+                            action = Some(ObjAction::EditAccount(label.clone()));
+                        }
+                        if menu_item(ui, true, n, "") {
+                            action = Some(ObjAction::NewAccount(roles));
+                        }
+                        if menu_item(ui, true, d, "Supr") {
+                            action = Some(ObjAction::DropAccount(label.clone()));
+                        }
+                        ui.separator();
+                        if menu_item(ui, true, "Gestión de privilegios", "") {
+                            action = Some(ObjAction::AccountPrivs(label.clone()));
+                        }
+                        if menu_item(ui, true, "Copiar nombre", "") {
+                            ui.ctx().copy_text(label.clone());
+                        }
+                        ui.separator();
+                        if menu_item(ui, true, "Actualizar", "F5") {
+                            action = Some(ObjAction::RefreshAccounts);
+                        }
+                    });
+                }
+                let rest_h = ui.available_height().max(60.0);
+                let (_, rest) = ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), rest_h), Sense::click());
+                if rest.clicked() {
+                    self.selected_object = None;
+                }
+                rest.context_menu(|ui| {
+                    ui.set_min_width(180.0);
+                    let n = if roles { "Nuevo Rol" } else { "Nuevo Usuario" };
+                    if menu_item(ui, true, n, "") {
+                        action = Some(ObjAction::NewAccount(roles));
+                    }
+                    if menu_item(ui, true, "Actualizar", "F5") {
+                        action = Some(ObjAction::RefreshAccounts);
+                    }
+                });
+            });
+        action
     }
 
     fn ui_simple_object_grid(&self, ui: &mut egui::Ui, headers: &[&str], rows: &[Vec<String>]) {
@@ -3220,7 +4044,7 @@ impl NavicraftApp {
 
             // Toolbar (picture-7 style)
             Frame::none()
-                .fill(theme::BG_PANEL)
+                .fill(theme::BG_PANEL())
                 .inner_margin(Margin::symmetric(8.0, 5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -3249,7 +4073,7 @@ impl NavicraftApp {
 
             if *show_filter || !where_clause.is_empty() || !order_by.is_empty() {
                 Frame::none()
-                    .fill(theme::BG_HEADER)
+                    .fill(theme::BG_HEADER())
                     .inner_margin(Margin::symmetric(8.0, 4.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
@@ -3293,7 +4117,7 @@ impl NavicraftApp {
                 ui.set_min_size(Vec2::new(body_w, body_h));
                 if let Some(err) = error.as_ref() {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(err.as_str()).color(Color32::from_rgb(168, 34, 34)));
+                    ui.label(RichText::new(err.as_str()).color(theme::rgb(168, 34, 34)));
                 } else if let Some(g) = grid.as_mut() {
                     for act in g.show(ui, tab_id, table, order_by, &mut clipboard) {
                         match act {
@@ -3331,7 +4155,7 @@ impl NavicraftApp {
 
             // Bottom bar: + − ✓ ✕ ⟳ and paging
             Frame::none()
-                .fill(theme::BG_HEADER)
+                .fill(theme::BG_HEADER())
                 .inner_margin(Margin::symmetric(8.0, 4.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -3415,7 +4239,7 @@ impl NavicraftApp {
                                     *page + 1
                                 ),
                             };
-                            ui.label(RichText::new(text).size(12.0).color(theme::TEXT_MUTED));
+                            ui.label(RichText::new(text).size(12.0).color(theme::TEXT_MUTED()));
                         });
                     });
                 });
@@ -3472,7 +4296,7 @@ impl NavicraftApp {
             }
             if let Some(err) = error.as_ref() {
                 ui.add_space(6.0);
-                ui.label(RichText::new(err.as_str()).color(Color32::from_rgb(168, 34, 34)));
+                ui.label(RichText::new(err.as_str()).color(theme::rgb(168, 34, 34)));
             }
             let Some(ed) = edit.as_mut() else {
                 return;
@@ -3481,7 +4305,7 @@ impl NavicraftApp {
             let has_sel = ed.sel.is_some();
 
             Frame::none()
-                .fill(theme::BG_PANEL)
+                .fill(theme::BG_PANEL())
                 .inner_margin(Margin::symmetric(8.0, 5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -3518,7 +4342,7 @@ impl NavicraftApp {
                 });
 
             Frame::none()
-                .fill(theme::BG_HEADER)
+                .fill(theme::BG_HEADER())
                 .inner_margin(Margin::symmetric(8.0, 4.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -3546,7 +4370,7 @@ impl NavicraftApp {
                             ui.label(
                                 RichText::new("● cambios sin guardar")
                                     .size(11.5)
-                                    .color(Color32::from_rgb(196, 120, 20)),
+                                    .color(theme::rgb(196, 120, 20)),
                             );
                         }
                     });
@@ -3624,7 +4448,7 @@ impl NavicraftApp {
         }) = self.tabs.iter_mut().find(|t| t.key_id() == tab_id)
         {
             Frame::none()
-                .fill(theme::BG_HEADER)
+                .fill(theme::BG_HEADER())
                 .inner_margin(Margin::symmetric(8.0, 5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -3636,7 +4460,7 @@ impl NavicraftApp {
                                 } else {
                                     "▶ Ejecutar"
                                 })
-                                .fill(theme::ACCENT_BLUE),
+                                .fill(theme::ACCENT_BLUE()),
                             )
                             .clicked()
                         {
@@ -3732,12 +4556,12 @@ impl NavicraftApp {
             ui.separator();
             if let Some(res) = result {
                 let color = if res.is_error {
-                    Color32::from_rgb(168, 34, 34)
+                    theme::rgb(168, 34, 34)
                 } else {
-                    Color32::from_rgb(24, 112, 48)
+                    theme::rgb(24, 112, 48)
                 };
                 Frame::none()
-                    .fill(theme::BG_HEADER)
+                    .fill(theme::BG_HEADER())
                     .inner_margin(Margin::symmetric(8.0, 4.0))
                     .show(ui, |ui| {
                         ui.label(RichText::new(&res.message).size(12.0).color(color));
@@ -3750,7 +4574,7 @@ impl NavicraftApp {
                     ui.add_space(8.0);
                     ui.label(
                         RichText::new("Escribe tu consulta SQL y pulsa ▶ Ejecutar (o Ctrl+Enter).")
-                            .color(theme::TEXT_MUTED)
+                            .color(theme::TEXT_MUTED())
                             .size(12.0),
                     );
                 });
@@ -3783,7 +4607,7 @@ impl NavicraftApp {
                 ui.label(
                     RichText::new(format!("Versión: {}", state.conn.server_version))
                         .size(11.5)
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             }
         }
@@ -3806,7 +4630,7 @@ impl NavicraftApp {
 
     fn ui_status_bar(&mut self, ui: &mut egui::Ui) {
         Frame::none()
-            .fill(theme::BG_HEADER)
+            .fill(theme::BG_HEADER())
             .inner_margin(Margin::symmetric(8.0, 3.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -3818,9 +4642,9 @@ impl NavicraftApp {
                     if !self.status_message.is_empty() {
                         ui.separator();
                         let color = if self.status_is_error {
-                            Color32::from_rgb(168, 34, 34)
+                            theme::rgb(168, 34, 34)
                         } else {
-                            theme::TEXT_MUTED
+                            theme::TEXT_MUTED()
                         };
                         ui.label(RichText::new(&self.status_message).size(11.5).color(color));
                     }
@@ -4077,7 +4901,7 @@ impl NavicraftApp {
                                         None => "Se ejecutará en la conexión (sin base de datos activa).".to_string(),
                                     })
                                     .size(11.5)
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::TEXT_MUTED()),
                                 );
                                 ui.end_row();
                             }
@@ -4373,6 +5197,496 @@ impl NavicraftApp {
         }
     }
 
+    /// Applies theme and DPI settings when they change (live, no restart needed).
+    fn apply_settings(&mut self, ctx: &egui::Context) {
+        if self.applied_settings.as_ref() == Some(&self.settings) {
+            return;
+        }
+        let (zoom, font) = self.settings.zoom_and_font();
+        theme::set_dark(self.settings.dark);
+        theme::apply_desktop_theme(ctx, font);
+        if (ctx.zoom_factor() - zoom).abs() > 0.001 {
+            ctx.set_zoom_factor(zoom);
+        }
+        self.applied_settings = Some(self.settings.clone());
+    }
+
+    /// Remembers the text field the Editar menu acts on, and runs a queued text command.
+    fn track_text_focus(&mut self, ctx: &egui::Context) {
+        if let Some((id, cmd)) = self.pending_text_cmd.take() {
+            ctx.memory_mut(|m| m.request_focus(id));
+            let ev = match cmd {
+                TextCmd::Copy => Some(egui::Event::Copy),
+                TextCmd::SelectAll => Some(egui::Event::Key {
+                    key: Key::A,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::COMMAND,
+                }),
+                TextCmd::Paste => arboard::Clipboard::new()
+                    .ok()
+                    .and_then(|mut c| c.get_text().ok())
+                    .map(egui::Event::Paste),
+            };
+            if let Some(ev) = ev {
+                ctx.input_mut(|i| i.events.push(ev));
+            }
+        }
+        let focused = ctx
+            .memory(|m| m.focused())
+            .filter(|id| egui::TextEdit::load_state(ctx, *id).is_some());
+        if focused.is_some() {
+            self.edit_text_target = focused;
+        } else if !self.menu_was_open && ctx.input(|i| i.pointer.any_pressed()) {
+            self.edit_text_target = None;
+        }
+        self.menu_was_open = false;
+    }
+
+    fn close_active_tab(&mut self) {
+        let idx = self.active_tab_idx;
+        if idx > 0 && idx < self.tabs.len() {
+            self.tabs.remove(idx);
+            self.active_tab_idx = idx.min(self.tabs.len() - 1);
+        }
+    }
+
+    fn close_all_tabs(&mut self) {
+        self.tabs.truncate(1);
+        self.active_tab_idx = 0;
+    }
+
+    /// Opens a .sql file in a new query tab and adds it to "Abrir Reciente".
+    fn open_sql_file(&mut self, path: &str) {
+        match std::fs::read(path) {
+            Ok(bytes) => {
+                let sql = String::from_utf8_lossy(&bytes).to_string();
+                self.open_new_query_tab(Some(sql));
+                let name = std::path::Path::new(path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_else(|| path.to_string());
+                if let Some(WorkspaceTab::SqlQuery { title, .. }) = self.tabs.last_mut() {
+                    *title = name.clone();
+                }
+                self.settings.add_recent(path);
+                let _ = settings::save(&self.settings);
+                self.set_status(format!("Archivo abierto: {name}"), false);
+            }
+            Err(e) => {
+                self.settings.recent_files.retain(|p| p != path);
+                let _ = settings::save(&self.settings);
+                self.set_status(format!("No se pudo abrir {path}: {e}"), true);
+            }
+        }
+    }
+
+    fn import_cnx_file(&mut self, path: &str) {
+        let text = match std::fs::read(path) {
+            Ok(b) => String::from_utf8_lossy(&b).to_string(),
+            Err(e) => {
+                self.set_status(format!("No se pudo leer {path}: {e}"), true);
+                return;
+            }
+        };
+        match crate::cnx::import(&text) {
+            Ok(res) => {
+                let (mut added, mut replaced) = (0, 0);
+                for mut c in res.conns {
+                    if let Some(old) = self
+                        .connections
+                        .iter_mut()
+                        .find(|o| o.display_name().eq_ignore_ascii_case(c.display_name()))
+                    {
+                        c.id = old.id.clone();
+                        *old = c;
+                        replaced += 1;
+                    } else {
+                        self.connections.push(c);
+                        added += 1;
+                    }
+                }
+                let mut msg = format!("Conexiones importadas: {added} nuevas, {replaced} actualizadas");
+                if res.skipped > 0 {
+                    msg.push_str(&format!(", {} omitidas (tipo no soportado)", res.skipped));
+                }
+                if res.bad_passwords > 0 {
+                    msg.push_str(&format!(", {} sin contraseña (no se pudo descifrar)", res.bad_passwords));
+                }
+                match models::save_connections(&self.connections) {
+                    Ok(()) => self.set_status(msg, false),
+                    Err(e) => self.set_status(e, true),
+                }
+            }
+            Err(e) => self.set_status(e, true),
+        }
+    }
+
+    fn export_cnx_file(&mut self, path: &str, ids: &[String], with_passwords: bool) -> bool {
+        let mut path = path.trim().to_string();
+        if path.is_empty() {
+            self.set_status("Indica el archivo de destino.", true);
+            return false;
+        }
+        if !path.to_ascii_lowercase().ends_with(".ncx") {
+            path.push_str(".ncx");
+        }
+        let list: Vec<ConnectionConfig> = self
+            .connections
+            .iter()
+            .filter(|c| ids.contains(&c.id))
+            .cloned()
+            .collect();
+        let xml = crate::cnx::export(&list, with_passwords);
+        match std::fs::write(&path, xml) {
+            Ok(()) => {
+                self.set_status(format!("{} conexiones exportadas a {path}", list.len()), false);
+                true
+            }
+            Err(e) => {
+                self.set_status(format!("No se pudo guardar {path}: {e}"), true);
+                false
+            }
+        }
+    }
+
+    fn ui_export_cnx_dialog(&mut self, ctx: &egui::Context) {
+        if self.export_cnx.is_none() {
+            return;
+        }
+        let mut close = false;
+        let mut go = false;
+        let mut browse = false;
+        if self.server_logos.is_none() {
+            self.server_logos = Some(icons::ServerLogos::new(ctx));
+        }
+        let logos = self.server_logos.clone();
+        let Some(dlg) = self.export_cnx.as_mut() else { return };
+        egui::Window::new("Exportar Conexiones")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(400.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label("Conexiones:");
+                Frame::none()
+                    .fill(theme::BG_PANEL())
+                    .stroke(Stroke::new(1.0, theme::BORDER_INPUT()))
+                    .inner_margin(Margin::same(4.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        let filter = dlg.search.trim().to_ascii_lowercase();
+                        ScrollArea::vertical()
+                            .id_salt("export_ncx_list")
+                            .max_height(250.0)
+                            .min_scrolled_height(250.0)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                for (i, c) in self.connections.iter().enumerate() {
+                                    if !filter.is_empty()
+                                        && !c.display_name().to_ascii_lowercase().contains(&filter)
+                                    {
+                                        continue;
+                                    }
+                                    let Some(sel) = dlg.selected.get_mut(i) else { continue };
+                                    ui.horizontal(|ui| {
+                                        ui.checkbox(sel, "");
+                                        let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
+                                        let kind = if c.is_postgres() {
+                                            ServerKind::Postgres
+                                        } else if c.server_kind == ServerKind::MariaDb {
+                                            ServerKind::MariaDb
+                                        } else {
+                                            ServerKind::MySql
+                                        };
+                                        icons::draw_server_icon(ui.painter(), r.center(), true, kind, logos.as_ref());
+                                        ui.label(c.display_name());
+                                    });
+                                }
+                            });
+                        ui.add(
+                            egui::TextEdit::singleline(&mut dlg.search)
+                                .hint_text("Búsqueda")
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Seleccionar todo").clicked() {
+                        dlg.selected.iter_mut().for_each(|s| *s = true);
+                    }
+                    if ui.button("No seleccionar nada").clicked() {
+                        dlg.selected.iter_mut().for_each(|s| *s = false);
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label("Exportar a:");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut dlg.path).desired_width(340.0));
+                    if ui.button("...").clicked() {
+                        browse = true;
+                    }
+                });
+                ui.checkbox(&mut dlg.with_passwords, "Exportar Contraseña")
+                    .on_hover_text("Incluye las contraseñas y frases de paso guardadas (cifradas) en el archivo");
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.add_space((ui.available_width() - 180.0) / 2.0);
+                    let any = dlg.selected.iter().any(|s| *s);
+                    if ui
+                        .add_enabled(any && !dlg.path.trim().is_empty(), egui::Button::new("Aceptar").min_size(Vec2::new(84.0, 26.0)))
+                        .clicked()
+                    {
+                        go = true;
+                    }
+                    if ui.add(egui::Button::new("Cancelar").min_size(Vec2::new(84.0, 26.0))).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if browse {
+            let start = self.export_cnx.as_ref().map(|d| d.path.clone()).unwrap_or_default();
+            self.pick_file(
+                ctx,
+                PickRequest::save(
+                    FileTarget::CnxExport,
+                    "Exportar Conexiones",
+                    vec![("Conexiones (*.ncx)", &["ncx"][..])],
+                    &start,
+                ),
+            );
+        }
+        if go {
+            let d = self.export_cnx.as_ref().unwrap();
+            let ids: Vec<String> = self
+                .connections
+                .iter()
+                .zip(d.selected.iter())
+                .filter(|(_, s)| **s)
+                .map(|(c, _)| c.id.clone())
+                .collect();
+            let (path, pw) = (d.path.clone(), d.with_passwords);
+            if self.export_cnx_file(&path, &ids, pw) {
+                self.export_cnx = None;
+            }
+        } else if close {
+            self.export_cnx = None;
+        }
+    }
+
+    fn ui_columns_dialog(&mut self, ctx: &egui::Context) {
+        if !self.show_columns_dialog {
+            return;
+        }
+        let mut open = true;
+        let mut changed = false;
+        egui::Window::new("Elegir Columnas")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(280.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label("Columnas visibles en la lista de objetos:");
+                ui.add_space(4.0);
+                let mut name = true;
+                ui.add_enabled(false, egui::Checkbox::new(&mut name, OBJ_COLUMNS[0]));
+                for i in 1..OBJ_COLUMNS.len() {
+                    changed |= ui.checkbox(&mut self.settings.visible_cols[i], OBJ_COLUMNS[i]).changed();
+                }
+                ui.add_space(6.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Cerrar").clicked() {
+                        self.show_columns_dialog = false;
+                    }
+                    if ui.button("Mostrar todas").clicked() {
+                        self.settings.visible_cols = [true; 7];
+                        changed = true;
+                    }
+                });
+            });
+        if !open {
+            self.show_columns_dialog = false;
+        }
+        if changed {
+            let _ = settings::save(&self.settings);
+        }
+    }
+
+    /// Herramientas → Opciones: only "General" (Tema) and "DPI alto" are active.
+    fn ui_options_dialog(&mut self, ctx: &egui::Context) {
+        let Some((snapshot, mut pct_edit)) =
+            self.options_dialog.as_ref().map(|d| (d.snapshot.clone(), d.pct_edit))
+        else {
+            return;
+        };
+        let mut result: Option<bool> = None;
+        let mut open = true;
+        egui::Window::new("Opciones")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(640.0, 400.0))
+            .frame(
+                Frame::window(&ctx.style())
+                    .inner_margin(Margin::ZERO)
+                    .fill(theme::BG_WINDOW()),
+            )
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                let total = Vec2::new(640.0, 400.0);
+                let footer_h = 44.0;
+                let body_h = total.y - footer_h;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    // Left: categories (only "General" is active).
+                    Frame::none()
+                        .fill(theme::BG_PANEL())
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+                        .show(ui, |ui| ui.vertical(|ui| {
+                            ui.set_min_size(Vec2::new(170.0, body_h));
+                            ui.set_max_width(170.0);
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            let items = [
+                                "General",
+                                "Pestañas",
+                                "Finalización de código",
+                                "Editor",
+                                "Registros",
+                                "Recuperación automática",
+                                "Conectividad",
+                                "Entorno",
+                                "Avanzado",
+                            ];
+                            for (i, it) in items.iter().enumerate() {
+                                let (rect, resp) =
+                                    ui.allocate_exact_size(Vec2::new(170.0, 24.0), Sense::hover());
+                                let color = if i == 0 {
+                                    ui.painter().rect_filled(rect, 0.0, theme::ACCENT_BLUE());
+                                    Color32::WHITE
+                                } else {
+                                    theme::rgb(170, 170, 170)
+                                };
+                                ui.painter().text(
+                                    Pos2::new(rect.left() + 8.0, rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    *it,
+                                    egui::FontId::proportional(13.0),
+                                    color,
+                                );
+                                if i > 0 {
+                                    resp.on_hover_text("No disponible en esta versión");
+                                }
+                            }
+                        }));
+                    // Right: settings.
+                    Frame::none().inner_margin(Margin::symmetric(18.0, 14.0)).show(ui, |ui| ui.vertical(|ui| {
+                        ui.set_min_size(Vec2::new(total.x - 170.0 - 36.0, body_h - 28.0));
+                        ui.set_max_size(Vec2::new(total.x - 170.0 - 36.0, body_h - 28.0));
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        let label_w = 150.0;
+                        ui.label(RichText::new("General").strong());
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label("Tema:"); });
+                            ComboBox::from_id_salt("opt_theme")
+                                .width(170.0)
+                                .selected_text(if self.settings.dark { "Oscuro" } else { "Claro" })
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.settings.dark, false, "Claro");
+                                    ui.selectable_value(&mut self.settings.dark, true, "Oscuro");
+                                });
+                        });
+                        ui.add_space(14.0);
+                        ui.label(RichText::new("DPI alto").strong());
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label("Método de escala:"); });
+                            let cur = SCALE_METHODS[(self.settings.scale_method as usize).min(2)];
+                            ComboBox::from_id_salt("opt_scale_method")
+                                .width(170.0)
+                                .selected_text(cur)
+                                .show_ui(ui, |ui| {
+                                    for (i, m) in SCALE_METHODS.iter().enumerate() {
+                                        ui.selectable_value(&mut self.settings.scale_method, i as u8, *m);
+                                    }
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label("Factor de escala:"); });
+                            let enabled = self.settings.scale_method != 0;
+                            ui.spacing_mut().slider_width = 200.0;
+                            ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_LIGHT();
+                            let r = ui.add_enabled(
+                                enabled,
+                                egui::Slider::new(&mut pct_edit, 100..=300)
+                                    .step_by(25.0)
+                                    .show_value(false),
+                            );
+                            // Applied when the slider is released, so it doesn't jump under the pointer.
+                            if !r.dragged() && pct_edit != self.settings.scale_pct {
+                                self.settings.scale_pct = pct_edit;
+                            }
+                            ui.label(format!("{pct_edit}%"));
+                        });
+                        ui.label(
+                            RichText::new("Los cambios se aplican al instante.")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED()),
+                        );
+                        ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
+                            if ui.button("Predeterminado").clicked() {
+                                let d = AppSettings::default();
+                                self.settings.dark = d.dark;
+                                self.settings.scale_method = d.scale_method;
+                                self.settings.scale_pct = d.scale_pct;
+                                pct_edit = d.scale_pct;
+                            }
+                        });
+                    }));
+                });
+                // Footer with the dialog buttons.
+                Frame::none()
+                    .fill(theme::BG_HEADER())
+                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+                    .inner_margin(Margin::symmetric(12.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(total.x - 24.0);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.add_sized([86.0, 26.0], egui::Button::new("Cancelar")).clicked() {
+                                result = Some(false);
+                            }
+                            if ui.add_sized([86.0, 26.0], egui::Button::new("Aceptar")).clicked() {
+                                result = Some(true);
+                            }
+                        });
+                    });
+            });
+        if !open {
+            result = Some(false);
+        }
+        if let Some(d) = self.options_dialog.as_mut() {
+            d.pct_edit = pct_edit;
+        }
+        match result {
+            Some(true) => {
+                self.options_dialog = None;
+                match settings::save(&self.settings) {
+                    Ok(()) => self.set_status("Opciones guardadas.", false),
+                    Err(e) => self.set_status(e, true),
+                }
+            }
+            Some(false) => {
+                self.options_dialog = None;
+                self.settings.dark = snapshot.dark;
+                self.settings.scale_method = snapshot.scale_method;
+                self.settings.scale_pct = snapshot.scale_pct;
+            }
+            None => {}
+        }
+    }
+
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if self.connection_dialog.is_some()
             || self.prompt.is_some()
@@ -4380,10 +5694,16 @@ impl NavicraftApp {
             || self.import_wizard.is_some()
             || self.export_wizard.is_some()
             || self.transfer_dialog.is_some()
+            || self.options_dialog.is_some()
+            || self.export_cnx.is_some()
         {
             return;
         }
         let typing = ctx.wants_keyboard_input();
+        if ctx.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(Key::W)) {
+            self.close_all_tabs();
+            return;
+        }
         let (f5, ctrl_s, ctrl_q, ctrl_w, ctrl_n, ctrl_d, del, f2) = ctx.input(|i| {
             let ctrl = i.modifiers.command;
             (
@@ -4415,11 +5735,15 @@ impl NavicraftApp {
                 WorkspaceTab::TableDesign { .. } => self.save_design_tab(ctx, tab_id),
                 WorkspaceTab::SqlQuery { .. } => self.save_query_tab(tab_id, false),
                 WorkspaceTab::ObjectEditor { .. } => self.save_object_editor(ctx, tab_id),
+                WorkspaceTab::Account { .. } => self.save_account_tab(ctx, tab_id),
                 _ => {}
             }
         }
         if f5 {
             match self.tabs[idx] {
+                WorkspaceTab::Objects if self.active_kind == ObjectKind::User => {
+                    self.handle_obj_action(ctx, ObjAction::RefreshAccounts)
+                }
                 WorkspaceTab::Objects => self.handle_obj_action(ctx, ObjAction::Refresh),
                 WorkspaceTab::TableData { .. } => {
                     let dirty = matches!(&self.tabs[idx], WorkspaceTab::TableData { grid: Some(g), .. } if g.is_dirty());
@@ -4431,6 +5755,16 @@ impl NavicraftApp {
                 }
                 WorkspaceTab::TableDesign { .. } => self.fetch_design_for_tab(ctx, tab_id),
                 WorkspaceTab::SqlQuery { .. } | WorkspaceTab::ObjectEditor { .. } => {}
+                WorkspaceTab::Account { .. } => self.reload_account_tab(ctx, tab_id),
+            }
+        }
+        if on_objects && !typing && self.active_kind == ObjectKind::User {
+            if let Some(l) = self.selected_object.clone() {
+                if del {
+                    self.handle_obj_action(ctx, ObjAction::DropAccount(l));
+                } else if ctrl_d {
+                    self.handle_obj_action(ctx, ObjAction::EditAccount(l));
+                }
             }
         }
         if on_objects && !typing && self.active_kind == ObjectKind::Table {
@@ -4556,7 +5890,7 @@ impl NavicraftApp {
         {
             let dirty = text.trim() != orig_ddl.trim();
             Frame::none()
-                .fill(theme::BG_PANEL)
+                .fill(theme::BG_PANEL())
                 .inner_margin(Margin::symmetric(8.0, 5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -4578,7 +5912,7 @@ impl NavicraftApp {
                             "EVENT" => "Edita la sentencia CREATE EVENT completa y pulsa Guardar (Ctrl+S).",
                             _ => "Edita la sentencia CREATE completa (sin DELIMITER) y pulsa Guardar (Ctrl+S).",
                         };
-                        ui.label(RichText::new(hint).size(11.5).color(theme::TEXT_MUTED));
+                        ui.label(RichText::new(hint).size(11.5).color(theme::TEXT_MUTED()));
                         if *saving {
                             ui.spinner();
                         }
@@ -4586,10 +5920,10 @@ impl NavicraftApp {
                 });
             if let Some(e) = error.as_ref() {
                 Frame::none()
-                    .fill(Color32::from_rgb(253, 236, 236))
+                    .fill(theme::rgb(253, 236, 236))
                     .inner_margin(Margin::symmetric(8.0, 4.0))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(e.as_str()).size(12.0).color(Color32::from_rgb(168, 34, 34)));
+                        ui.label(RichText::new(e.as_str()).size(12.0).color(theme::rgb(168, 34, 34)));
                     });
             }
             ui.separator();
@@ -4736,15 +6070,13 @@ impl NavicraftApp {
 
 impl eframe::App for NavicraftApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if !self.theme_initialized {
-            theme::apply_light_desktop_theme(ctx);
-            self.theme_initialized = true;
-        }
+        self.apply_settings(ctx);
+        self.track_text_focus(ctx);
 
         self.process_bg_events(ctx);
 
         egui::TopBottomPanel::top("menu_panel")
-            .frame(Frame::none().fill(theme::BG_TOOLBAR))
+            .frame(Frame::none().fill(theme::BG_TOOLBAR()))
             .show(ctx, |ui| {
                 self.ui_menu_bar(ui, ctx);
             });
@@ -4752,8 +6084,8 @@ impl eframe::App for NavicraftApp {
         egui::TopBottomPanel::top("toolbar_panel")
             .frame(
                 Frame::none()
-                    .fill(theme::BG_TOOLBAR)
-                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT)),
+                    .fill(theme::BG_TOOLBAR())
+                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT())),
             )
             .show(ctx, |ui| {
                 self.ui_toolbar(ui);
@@ -4762,8 +6094,8 @@ impl eframe::App for NavicraftApp {
         egui::TopBottomPanel::bottom("status_panel")
             .frame(
                 Frame::none()
-                    .fill(theme::BG_HEADER)
-                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT)),
+                    .fill(theme::BG_HEADER())
+                    .stroke(Stroke::new(1.0, theme::BORDER_LIGHT())),
             )
             .show(ctx, |ui| {
                 self.ui_status_bar(ui);
@@ -4776,8 +6108,8 @@ impl eframe::App for NavicraftApp {
                 .max_width(380.0)
                 .frame(
                     Frame::none()
-                        .fill(theme::BG_PANEL)
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT)),
+                        .fill(theme::BG_PANEL())
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT())),
                 )
                 .show(ctx, |ui| {
                     self.ui_sidebar(ui, ctx);
@@ -4790,9 +6122,9 @@ impl eframe::App for NavicraftApp {
                 .min_width(170.0)
                 .frame(
                     Frame::none()
-                        .fill(theme::BG_HEADER)
+                        .fill(theme::BG_HEADER())
                         .inner_margin(Margin::same(8.0))
-                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT)),
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT())),
                 )
                 .show(ctx, |ui| {
                     self.ui_inspector_panel(ui);
@@ -4800,12 +6132,15 @@ impl eframe::App for NavicraftApp {
         }
 
         egui::CentralPanel::default()
-            .frame(Frame::none().fill(theme::BG_WINDOW))
+            .frame(Frame::none().fill(theme::BG_WINDOW()))
             .show(ctx, |ui| {
                 self.ui_central_panel(ui, ctx);
             });
 
         self.ui_modals(ctx);
+        self.ui_options_dialog(ctx);
+        self.ui_columns_dialog(ctx);
+        self.ui_export_cnx_dialog(ctx);
         if let Some(a) = self.tree_action.take() {
             self.handle_tree_action(ctx, a);
         }
@@ -4815,36 +6150,36 @@ impl eframe::App for NavicraftApp {
 }
 
 /// Flat action-bar button with a small painted icon (0 open, 1 design, 2 new, 3 delete, 4 import, 5 export).
-fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egui::Response {
+pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egui::Response {
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let text_color = if enabled { theme::TEXT_PRIMARY } else { Color32::from_rgb(160, 160, 160) };
+    let text_color = if enabled { theme::TEXT_PRIMARY() } else { theme::rgb(160, 160, 160) };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, text_color);
     let size = Vec2::new(18.0 + galley.size().x + 4.0, 22.0_f32.max(galley.size().y + 4.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     let p = ui.painter();
     if enabled && resp.hovered() {
-        p.rect_filled(rect, 2.0, theme::SELECTION_BG);
+        p.rect_filled(rect, 2.0, theme::SELECTION_BG());
     }
     let ic = Pos2::new(rect.left() + 9.0, rect.center().y);
-    let grey = Color32::from_rgb(170, 170, 170);
+    let grey = theme::rgb(170, 170, 170);
     let col = |c: Color32| if enabled { c } else { grey };
     let s = |c: Color32| Stroke::new(1.3, col(c));
     match kind {
         0 => {
             let r = Rect::from_center_size(ic, Vec2::new(13.0, 10.0));
-            p.rect_stroke(r, 1.0, s(Color32::from_rgb(120, 120, 120)));
-            p.line_segment([Pos2::new(r.left(), r.top() + 3.0), Pos2::new(r.right(), r.top() + 3.0)], s(Color32::from_rgb(120, 120, 120)));
+            p.rect_stroke(r, 1.0, s(theme::rgb(120, 120, 120)));
+            p.line_segment([Pos2::new(r.left(), r.top() + 3.0), Pos2::new(r.right(), r.top() + 3.0)], s(theme::rgb(120, 120, 120)));
         }
         1 => {
             let a = Pos2::new(ic.x - 5.0, ic.y + 5.0);
             let b = Pos2::new(ic.x + 5.0, ic.y - 5.0);
-            p.line_segment([a, b], Stroke::new(2.2, col(Color32::from_rgb(120, 120, 120))));
-            p.line_segment([Pos2::new(a.x - 1.0, a.y + 1.0), Pos2::new(a.x + 1.0, a.y - 1.0)], s(Color32::from_rgb(60, 60, 60)));
+            p.line_segment([a, b], Stroke::new(2.2, col(theme::rgb(120, 120, 120))));
+            p.line_segment([Pos2::new(a.x - 1.0, a.y + 1.0), Pos2::new(a.x + 1.0, a.y - 1.0)], s(theme::rgb(60, 60, 60)));
         }
         14 => {
             // Play
-            let c = col(Color32::from_rgb(46, 160, 90));
+            let c = col(theme::rgb(46, 160, 90));
             p.add(egui::Shape::convex_polygon(
                 vec![
                     Pos2::new(ic.x - 4.0, ic.y - 5.5),
@@ -4857,7 +6192,7 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
         }
         6 => {
             // Funnel
-            let c = col(Color32::from_rgb(70, 110, 160));
+            let c = col(theme::rgb(70, 110, 160));
             let pts = vec![
                 Pos2::new(ic.x - 6.0, ic.y - 5.0),
                 Pos2::new(ic.x + 6.0, ic.y - 5.0),
@@ -4870,7 +6205,7 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
         }
         7 => {
             // Sort: lines + arrow
-            let c = col(Color32::from_rgb(70, 110, 160));
+            let c = col(theme::rgb(70, 110, 160));
             for (i, w) in [4.0_f32, 7.0, 10.0].iter().enumerate() {
                 let y = ic.y - 4.0 + i as f32 * 4.0;
                 p.line_segment([Pos2::new(ic.x - 1.0, y), Pos2::new(ic.x - 1.0 + w, y)], Stroke::new(1.3, c));
@@ -4881,7 +6216,7 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
         }
         8 => {
             // Floppy disk
-            let c = col(Color32::from_rgb(50, 110, 190));
+            let c = col(theme::rgb(50, 110, 190));
             let r = Rect::from_center_size(ic, Vec2::new(12.0, 12.0));
             p.rect_filled(r, 1.5, c);
             p.rect_filled(
@@ -4897,20 +6232,20 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
         }
         9 => {
             // Insert: plus with a bar
-            let c = Color32::from_rgb(60, 170, 70);
-            p.line_segment([Pos2::new(ic.x - 6.0, ic.y - 5.0), Pos2::new(ic.x + 6.0, ic.y - 5.0)], s(Color32::from_rgb(120, 120, 120)));
+            let c = theme::rgb(60, 170, 70);
+            p.line_segment([Pos2::new(ic.x - 6.0, ic.y - 5.0), Pos2::new(ic.x + 6.0, ic.y - 5.0)], s(theme::rgb(120, 120, 120)));
             p.line_segment([Pos2::new(ic.x - 3.5, ic.y + 1.5), Pos2::new(ic.x + 3.5, ic.y + 1.5)], Stroke::new(1.6, col(c)));
             p.line_segment([Pos2::new(ic.x, ic.y - 2.0), Pos2::new(ic.x, ic.y + 5.0)], Stroke::new(1.6, col(c)));
         }
         10 => {
             // Key
-            let c = col(Color32::from_rgb(214, 160, 30));
+            let c = col(theme::rgb(214, 160, 30));
             p.circle_stroke(Pos2::new(ic.x - 3.0, ic.y), 3.2, Stroke::new(1.6, c));
             p.line_segment([Pos2::new(ic.x, ic.y), Pos2::new(ic.x + 6.0, ic.y)], Stroke::new(1.6, c));
             p.line_segment([Pos2::new(ic.x + 4.5, ic.y), Pos2::new(ic.x + 4.5, ic.y + 3.0)], Stroke::new(1.6, c));
         }
         11 | 12 => {
-            let c = col(Color32::from_rgb(70, 110, 160));
+            let c = col(theme::rgb(70, 110, 160));
             let dir = if kind == 11 { -1.0 } else { 1.0 };
             let tip = Pos2::new(ic.x, ic.y + 5.0 * dir);
             p.line_segment([Pos2::new(ic.x, ic.y - 5.0 * dir), tip], Stroke::new(1.6, c));
@@ -4919,7 +6254,7 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
         }
         13 => {
             // Undo arrow
-            let c = col(Color32::from_rgb(150, 90, 60));
+            let c = col(theme::rgb(150, 90, 60));
             p.add(egui::Shape::line(
                 vec![
                     Pos2::new(ic.x - 5.0, ic.y - 2.0),
@@ -4934,7 +6269,7 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
             p.line_segment([Pos2::new(ic.x - 5.0, ic.y - 2.0), Pos2::new(ic.x - 2.0, ic.y + 1.0)], Stroke::new(1.5, c));
         }
         2 | 3 => {
-            let c = if kind == 2 { Color32::from_rgb(60, 170, 70) } else { Color32::from_rgb(150, 150, 150) };
+            let c = if kind == 2 { theme::rgb(60, 170, 70) } else { theme::rgb(150, 150, 150) };
             p.circle_stroke(ic, 6.0, s(c));
             p.line_segment([Pos2::new(ic.x - 3.0, ic.y), Pos2::new(ic.x + 3.0, ic.y)], s(c));
             if kind == 2 {
@@ -4943,8 +6278,8 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
         }
         _ => {
             let doc = Rect::from_center_size(Pos2::new(ic.x + 1.0, ic.y), Vec2::new(10.0, 13.0));
-            p.rect_stroke(doc, 1.0, s(Color32::from_rgb(90, 90, 90)));
-            let arrow = if kind == 4 { Color32::from_rgb(60, 170, 70) } else { Color32::from_rgb(235, 140, 40) };
+            p.rect_stroke(doc, 1.0, s(theme::rgb(90, 90, 90)));
+            let arrow = if kind == 4 { theme::rgb(60, 170, 70) } else { theme::rgb(235, 140, 40) };
             let (from, to) = if kind == 4 {
                 (Pos2::new(ic.x + 3.0, ic.y + 3.0), Pos2::new(ic.x - 4.0, ic.y + 3.0))
             } else {
@@ -4963,16 +6298,16 @@ fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egu
 fn draw_status_toggle_icon(ui: &mut egui::Ui, active: bool, kind: u8) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, 18.0), Sense::click());
     if active {
-        ui.painter().rect_filled(rect, 2.0, theme::TOOLBAR_ACTIVE_BG);
+        ui.painter().rect_filled(rect, 2.0, theme::TOOLBAR_ACTIVE_BG());
         ui.painter()
-            .rect_stroke(rect, 2.0, Stroke::new(1.0_f32, theme::TOOLBAR_ACTIVE_BORDER));
+            .rect_stroke(rect, 2.0, Stroke::new(1.0_f32, theme::TOOLBAR_ACTIVE_BORDER()));
     } else if resp.hovered() {
         ui.painter()
-            .rect_filled(rect, 2.0, Color32::from_rgb(230, 236, 244));
+            .rect_filled(rect, 2.0, theme::rgb(230, 236, 244));
     }
 
     let c = rect.center();
-    let fg = Color32::from_rgb(76, 92, 112);
+    let fg = theme::rgb(76, 92, 112);
     let inner = egui::Rect::from_center_size(c, Vec2::new(12.0, 10.0));
     match kind {
         0 => {
@@ -5062,6 +6397,14 @@ fn default_file_path(file_name: &str) -> String {
         .unwrap_or_else(|| file_name.to_string())
 }
 
+/// System schemas hidden when "Mostrar elementos ocultos" is off.
+fn is_system_db(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        "information_schema" | "performance_schema" | "mysql" | "sys" | "pg_catalog" | "pg_toast"
+    )
+}
+
 /// Context-menu entry with an optional shortcut hint; closes the menu when clicked.
 fn menu_item(ui: &mut egui::Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
     let mut b = egui::Button::new(text);
@@ -5090,13 +6433,13 @@ fn small_icon_button(ui: &mut egui::Ui, kind: u8, enabled: bool, tooltip: &str) 
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(24.0, 22.0), sense);
     let p = ui.painter();
     if enabled && resp.hovered() {
-        p.rect_filled(rect, 3.0, theme::SELECTION_BG);
+        p.rect_filled(rect, 3.0, theme::SELECTION_BG());
     }
     let c = rect.center();
     let color = if enabled {
-        Color32::from_rgb(80, 92, 108)
+        theme::rgb(80, 92, 108)
     } else {
-        Color32::from_rgb(190, 190, 190)
+        theme::rgb(190, 190, 190)
     };
     let st = Stroke::new(1.8, color);
     let tri = |p: &egui::Painter, x: f32, left: bool| {
@@ -5177,9 +6520,9 @@ fn tree_row(
 ) -> (egui::Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
     if selected {
-        ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG);
+        ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG());
     } else if resp.hovered() {
-        ui.painter().rect_filled(rect, 0.0, Color32::from_rgb(242, 246, 250));
+        ui.painter().rect_filled(rect, 0.0, theme::rgb(242, 246, 250));
     }
     let indent = depth as f32 * 16.0;
     let ax = rect.left() + 8.0 + indent;
@@ -5199,7 +6542,7 @@ fn tree_row(
             ]
         };
         ui.painter()
-            .add(egui::Shape::convex_polygon(pts, theme::TEXT_MUTED, Stroke::NONE));
+            .add(egui::Shape::convex_polygon(pts, theme::TEXT_MUTED(), Stroke::NONE));
     }
     icon(ui.painter(), Pos2::new(ax + 16.0, cy));
     ui.painter().with_clip_rect(rect).text(
@@ -5207,7 +6550,7 @@ fn tree_row(
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(12.5),
-        theme::TEXT_PRIMARY,
+        theme::TEXT_PRIMARY(),
     );
     let arrow_hit = has_arrow
         && resp.clicked()
@@ -5221,9 +6564,9 @@ fn tree_row(
 /// Database cylinder: green when opened, grey otherwise.
 fn draw_db_icon(painter: &egui::Painter, center: Pos2, open: bool) {
     let (body, top) = if open {
-        (Color32::from_rgb(46, 160, 90), Color32::from_rgb(110, 205, 140))
+        (theme::rgb(46, 160, 90), theme::rgb(110, 205, 140))
     } else {
-        (Color32::from_rgb(138, 146, 154), Color32::from_rgb(176, 184, 192))
+        (theme::rgb(138, 146, 154), theme::rgb(176, 184, 192))
     };
     let r = Rect::from_center_size(center, Vec2::new(11.0, 13.0));
     painter.rect_filled(r, 3.0, body);
@@ -5531,21 +6874,21 @@ fn sortable_header(
     new_sort: &mut (usize, bool),
 ) {
     let p = ui.painter();
-    p.rect_filled(hdr, 0.0, theme::BG_HEADER);
-    p.line_segment([hdr.left_bottom(), hdr.right_bottom()], Stroke::new(1.0, theme::BORDER_LIGHT));
+    p.rect_filled(hdr, 0.0, theme::BG_HEADER());
+    p.line_segment([hdr.left_bottom(), hdr.right_bottom()], Stroke::new(1.0, theme::BORDER_LIGHT()));
     let hover_x = resp.hover_pos().map(|h| h.x);
     let mut x = hdr.left();
     for (i, w) in widths.iter().enumerate() {
         let cell = Rect::from_min_size(Pos2::new(x, hdr.top()), Vec2::new(*w, hdr.height()));
         if hover_x.map(|hx| hx >= cell.left() && hx < cell.right()).unwrap_or(false) {
-            p.rect_filled(cell, 0.0, Color32::from_rgb(236, 240, 245));
+            p.rect_filled(cell, 0.0, theme::rgb(236, 240, 245));
         }
         p.with_clip_rect(cell.shrink(1.0)).text(
             Pos2::new(x + 6.0, hdr.center().y),
             egui::Align2::LEFT_CENTER,
             headers.get(i).copied().unwrap_or(""),
             egui::FontId::proportional(12.0),
-            theme::TEXT_PRIMARY,
+            theme::TEXT_PRIMARY(),
         );
         if current.0 == i {
             let tc = Pos2::new(x + w - 12.0, hdr.center().y);
@@ -5562,12 +6905,12 @@ fn sortable_header(
                     Pos2::new(tc.x, tc.y - 2.5),
                 ]
             };
-            p.add(egui::Shape::convex_polygon(pts, theme::ACCENT_BLUE, Stroke::NONE));
+            p.add(egui::Shape::convex_polygon(pts, theme::ACCENT_BLUE(), Stroke::NONE));
         }
         x += w;
         p.line_segment(
             [Pos2::new(x, hdr.top() + 2.0), Pos2::new(x, hdr.bottom() - 2.0)],
-            Stroke::new(1.0, theme::BORDER_LIGHT),
+            Stroke::new(1.0, theme::BORDER_LIGHT()),
         );
         if resp.clicked() {
             if let Some(pos) = resp.interact_pointer_pos() {

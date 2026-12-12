@@ -696,7 +696,7 @@ impl DesignEdit {
                             let selected = self.sel == Some(i);
                             let marker = ui.selectable_label(
                                 selected,
-                                RichText::new(format!("{:>2}", i + 1)).size(11.0).color(theme::TEXT_MUTED),
+                                RichText::new(format!("{:>2}", i + 1)).size(11.0).color(theme::TEXT_MUTED()),
                             );
                             if marker.clicked() || marker.secondary_clicked() {
                                 self.sel = Some(i);
@@ -798,7 +798,7 @@ impl DesignEdit {
                     ui.label("");
                     ui.label(
                         RichText::new("Columna generada: edítala desde una consulta SQL.")
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     ui.end_row();
                 }
@@ -807,7 +807,7 @@ impl DesignEdit {
             ui.label(
                 RichText::new("Selecciona un campo para ver sus propiedades. Clic derecho para más acciones.")
                     .size(11.5)
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         }
     }
@@ -838,7 +838,7 @@ impl DesignEdit {
                     if pk.is_empty() { "(ninguna)".to_string() } else { pk.join(", ") }
                 ))
                 .size(11.5)
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
             );
         });
         ui.separator();
@@ -857,7 +857,7 @@ impl DesignEdit {
                         for (i, ix) in self.idx.iter_mut().enumerate() {
                             let marker = ui.selectable_label(
                                 self.sel_idx == Some(i),
-                                RichText::new(format!("{:>2}", i + 1)).size(11.0).color(theme::TEXT_MUTED),
+                                RichText::new(format!("{:>2}", i + 1)).size(11.0).color(theme::TEXT_MUTED()),
                             );
                             if marker.clicked() || marker.secondary_clicked() {
                                 self.sel_idx = Some(i);

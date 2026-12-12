@@ -443,6 +443,7 @@ fn rasterize(size: usize, cover: impl Fn(f32, f32) -> bool) -> egui::ColorImage 
     }
 }
 
+#[derive(Clone)]
 pub struct ServerLogos {
     dolphin: egui::TextureHandle,
     seal: egui::TextureHandle,
@@ -548,5 +549,34 @@ pub fn draw_procedure_icon(painter: &Painter, center: Pos2) {
         "P",
         FontId::proportional(12.5),
         Color32::from_rgb(140, 70, 190),
+    );
+}
+
+/// Small person icon (users list, editor tabs).
+pub fn draw_user_icon(painter: &Painter, center: Pos2) {
+    painter.circle_filled(Pos2::new(center.x, center.y - 3.2), 3.4, Color32::from_rgb(240, 180, 110));
+    painter.circle_filled(Pos2::new(center.x, center.y - 4.6), 3.4, Color32::from_rgb(150, 90, 50));
+    painter.circle_filled(Pos2::new(center.x, center.y - 2.8), 2.9, Color32::from_rgb(246, 196, 140));
+    let body = Rect::from_center_size(Pos2::new(center.x, center.y + 4.2), Vec2::new(11.0, 6.0));
+    painter.rect_filled(body, 3.0, Color32::from_rgb(232, 168, 40));
+}
+
+/// Two people: role icon.
+pub fn draw_role_icon(painter: &Painter, center: Pos2) {
+    let back = Pos2::new(center.x + 3.5, center.y - 1.0);
+    painter.circle_filled(Pos2::new(back.x, back.y - 3.0), 2.8, Color32::from_rgb(110, 70, 40));
+    painter.circle_filled(Pos2::new(back.x, back.y - 2.2), 2.4, Color32::from_rgb(246, 196, 140));
+    painter.rect_filled(
+        Rect::from_center_size(Pos2::new(back.x, back.y + 4.0), Vec2::new(9.0, 5.0)),
+        2.5,
+        Color32::from_rgb(52, 140, 220),
+    );
+    let front = Pos2::new(center.x - 3.0, center.y + 0.5);
+    painter.circle_filled(Pos2::new(front.x, front.y - 3.2), 2.9, Color32::from_rgb(150, 90, 50));
+    painter.circle_filled(Pos2::new(front.x, front.y - 2.3), 2.5, Color32::from_rgb(246, 196, 140));
+    painter.rect_filled(
+        Rect::from_center_size(Pos2::new(front.x, front.y + 4.0), Vec2::new(9.5, 5.0)),
+        2.5,
+        Color32::from_rgb(232, 168, 40),
     );
 }

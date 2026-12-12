@@ -1,30 +1,66 @@
 # navicraft
 
-Gestor de bases de datos SQL de escritorio para Linux, similar a Navicat. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH.
+Gestor de bases de datos SQL de escritorio, similar a Navicat. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH. Funciona en Linux (su plataforma principal), Windows y macOS.
 
 Es una aplicación creada con [Craft Anything](https://github.com/) a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.
 
-## Captura
+## Capturas
 
-![Explorador de tablas de navicraft](shots/navicraft.png)
+| Tema claro | Tema oscuro |
+|---|---|
+| ![Ventana principal, tema claro](shots/main-light.png) | ![Ventana principal, tema oscuro](shots/main-dark.png) |
+| ![Herramientas → Opciones, tema claro](shots/options-light.png) | ![Herramientas → Opciones, tema oscuro](shots/options-dark.png) |
+
+## Descargas
+
+Cada versión publicada en [Releases](https://github.com/braytac/navicraft/releases) incluye:
+
+| Sistema | Archivo |
+|---|---|
+| Ubuntu 22.04 o posterior (y distribuciones con glibc 2.35 o superior) | `navicraft-<versión>-x86_64-ubuntu22.04.AppImage` |
+| Arch Linux (y distribuciones con glibc reciente) | `navicraft-<versión>-x86_64-archlinux.AppImage` |
+| Windows 10/11 (64 bits), portable | `navicraft-<versión>-windows-x64-portable.zip` |
+| macOS | `navicraft-<versión>.dmg` |
+
+En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
 ## Características
 
-- Conexión a servidores MySQL, MariaDB y PostgreSQL, con soporte de túnel SSH (usa `~/.ssh/config`, claves privadas y `known_hosts`).
-- El tipo de servidor (MariaDB, MySQL o PostgreSQL) se detecta solo en la primera conexión o al probar la conexión, y se guarda con su icono.
-- Explorador de bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas.
-- Visualización y edición de datos en rejilla, con orden ASC/DESC al hacer clic en el encabezado de una columna.
-- Editor de diseño de tablas (genera el SQL de MySQL o de PostgreSQL).
+### Conexiones
+- Servidores MySQL, MariaDB y PostgreSQL. El tipo de servidor se detecta solo en la primera conexión y se muestra con su icono.
+- Túnel SSH con contraseña, clave pública o ambas, usando la configuración del sistema (`~/.ssh/config`, claves privadas y `known_hosts`).
+- SSL, juego de caracteres, tiempo de espera y filtro de bases de datos por conexión.
+- **Importar y exportar conexiones** en archivos `.ncx` (XML `<Connections Ver="1.5">`). Al exportar se eligen las conexiones y, con la casilla «Exportar Contraseña», si se incluyen las contraseñas cifradas; sin ella el archivo no lleva ninguna contraseña ni frase de paso.
+
+### Exploración y datos
+- Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas, con búsqueda.
+- Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*).
+- Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
+- Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL.
+- Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*).
+- Editores de vistas, funciones, procedimientos y eventos.
+
+### Usuarios y roles (MySQL / MariaDB)
+- Lista de usuarios y de roles del servidor (botón *Usuario* → *Usuario* / *Rol*).
+- Crear, editar y eliminar usuarios y roles, en pestañas: *General* (nombre, host, plugin, contraseña), *Avanzado* (límites por hora y requisitos SSL), *Miembros* / *Miembros de* (asignación de roles), *Servidor Permisos* (privilegios globales), *Objeto Permisos* (por base de datos o tabla) y *Vista previa de SQL*. Al guardar solo se aplican los cambios.
+
+### Importación, exportación y transferencia
 - Asistentes de importación y exportación en txt, csv y xlsx.
-- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos) y diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles.
+- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos).
+- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles.
+- Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
+
+### Interfaz
+- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, F5 actualizar…).
+- *Herramientas → Opciones*: **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
-- Interfaz ligera con `egui` / `eframe`.
+- Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
 
-## Requisitos
+## Requisitos para compilar
 
-- Linux (x86_64).
-- GTK 3 (para el selector de archivos).
-- Rust y Cargo (edición 2021 o superior) para compilar desde el código.
+- Rust y Cargo (edición 2021 o superior).
+- Linux: GTK 3 y OpenSSL con sus cabeceras (por ejemplo `libgtk-3-dev libssl-dev pkg-config` en Ubuntu, o `gtk3 openssl` en Arch).
+- Windows y macOS: no hace falta nada más.
 
 ## Compilar y ejecutar
 
@@ -33,13 +69,22 @@ cargo build --release
 ./target/release/navicraft
 ```
 
+Opciones de línea de comandos:
+
+- `--theme claro|oscuro` (o `light|dark`): tema solo para esa ejecución.
+- `--screenshot archivo.png`: dibuja la ventana, guarda una captura y se cierra.
+
 ## Generar AppImage
 
 ```bash
 ./build-appimage.sh
 ```
 
-El script compila la versión release, descarga `appimagetool` en `tools/` si no existe y genera `navicraft-x86_64.AppImage`.
+El script compila la versión release, descarga `appimagetool` en `tools/` si no existe y genera `navicraft-x86_64.AppImage` (o el archivo indicado en la variable `APPIMAGE_OUTPUT`).
+
+## Publicar una versión
+
+Al subir una etiqueta `v*` (por ejemplo `v0.2.1`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
 
 ## Estructura
 
@@ -48,13 +93,17 @@ src/
   main.rs        punto de entrada
   db.rs          acceso a bases de datos (MySQL/MariaDB y despacho a PostgreSQL)
   pg.rs          soporte de PostgreSQL
+  users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
+  cnx.rs         importar y exportar conexiones (.ncx)
+  settings.rs    preferencias (tema, escala, columnas, archivos recientes)
   transfer.rs    copia de tablas entre bases/servidores, importación y exportación
   fileio.rs      lectura y escritura de txt, csv y xlsx
   ssh.rs         túneles SSH
   models.rs      modelos de datos
   icons.rs       iconos de la interfaz
-  ui/            ventanas, rejilla de datos, editor de diseño, asistentes, tema
+  ui/            ventanas, rejilla de datos, editores de diseño y de usuarios, asistentes, tema
 packaging/       archivos para el empaquetado (AppImage, .desktop, icono)
+.github/         flujo de publicación de versiones
 ```
 
 ## Licencia

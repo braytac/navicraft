@@ -1,7 +1,13 @@
+// No console window on Windows.
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod cnx;
 mod db;
+mod settings;
 mod fileio;
 mod pg;
 mod transfer;
+mod users;
 mod icons;
 mod models;
 mod ssh;

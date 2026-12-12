@@ -1,6 +1,6 @@
 [package]
 name = "navicraft"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Lightweight native Linux MySQL, MariaDB & PostgreSQL desktop manager with SSH tunnel support"
@@ -14,9 +14,17 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 dirs = "5"
 postgres = "0.19"
-rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
 calamine = "0.40"
 rust_xlsxwriter = "0.80"
+aes = "0.8"
+arboard = { version = "3", default-features = false }
+
+# Native file dialogs: GTK 3 on Linux, the system dialogs on Windows and macOS.
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = { version = "0.15", default-features = false }
 
 [profile.release]
 opt-level = 2
