@@ -897,7 +897,7 @@ impl TransferDialog {
                 let finished = self.done.is_some() && !self.running;
                 ui.horizontal(|ui| {
                     if self.step == 0 {
-                        ui.menu_button("Guardar Perfil ▾", |ui| {
+                        ui.menu_button("Guardar Perfil ⏷", |ui| {
                             ui.set_min_width(220.0);
                             ui.label("Nombre del perfil:");
                             ui.text_edit_singleline(&mut self.profile_name);
@@ -909,7 +909,7 @@ impl TransferDialog {
                                 ui.close_menu();
                             }
                         });
-                        ui.menu_button("Cargar Perfil ▾", |ui| {
+                        ui.menu_button("Cargar Perfil ⏷", |ui| {
                             ui.set_min_width(220.0);
                             if self.profiles.is_empty() {
                                 ui.label(RichText::new("No hay perfiles guardados").color(theme::TEXT_MUTED()));
@@ -1063,7 +1063,7 @@ impl TransferDialog {
             ui.vertical(|ui| {
                 ui.add_space(70.0);
                 if ui
-                    .add_enabled(!self.to_file && !self.running, egui::Button::new(RichText::new("⇄").size(16.0)))
+                    .add_enabled(!self.to_file && !self.running, egui::Button::new(RichText::new("⬌").size(16.0)))
                     .on_hover_text("Intercambiar fuente y destino")
                     .clicked()
                 {

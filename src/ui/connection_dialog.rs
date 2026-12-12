@@ -631,7 +631,7 @@ impl ConnectionDialog {
                                 let start = ssh::ssh_dir();
                                 self.browse(ctx, 0, start, "Elegir clave privada SSH");
                             }
-                            if ui.button("▾").on_hover_text("Claves encontradas en ~/.ssh").clicked() {
+                            if ui.button("⏷").on_hover_text("Claves encontradas en ~/.ssh").clicked() {
                                 self.ssh_keys = ssh::list_ssh_private_keys();
                                 self.key_picker_dir = ssh::ssh_dir();
                                 self.show_key_picker = true;

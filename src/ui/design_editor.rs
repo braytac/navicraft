@@ -702,17 +702,17 @@ impl DesignEdit {
                                 self.sel = Some(i);
                             }
                             let enabled = !c.generated;
-                            let name_resp = ui.add_enabled(
-                                enabled,
-                                egui::TextEdit::singleline(&mut c.name).desired_width(150.0),
-                            );
+                            let name_resp = ui
+                                .add_enabled_ui(enabled, |ui| {
+                                    ui.add_sized([150.0, 22.0], egui::TextEdit::singleline(&mut c.name))
+                                })
+                                .inner;
                             ui.horizontal(|ui| {
-                                ui.add_enabled(
-                                    enabled,
-                                    egui::TextEdit::singleline(&mut c.col_type).desired_width(120.0),
-                                );
                                 ui.add_enabled_ui(enabled, |ui| {
-                                    ui.menu_button("▾", |ui| {
+                                    ui.add_sized([140.0, 22.0], egui::TextEdit::singleline(&mut c.col_type))
+                                });
+                                ui.add_enabled_ui(enabled, |ui| {
+                                    ui.menu_button("⏷", |ui| {
                                         ui.set_min_width(140.0);
                                         let types: &[&str] = if pg { &COMMON_TYPES_PG } else { &COMMON_TYPES };
                                         for t in types {
@@ -729,16 +729,15 @@ impl DesignEdit {
                                 c.not_null = true;
                             }
                             ui.add_enabled(enabled, egui::Checkbox::without_text(&mut c.auto_inc));
-                            ui.add_enabled(
-                                enabled,
-                                egui::TextEdit::singleline(&mut c.default_val)
-                                    .desired_width(110.0)
-                                    .hint_text("(ninguno)"),
-                            );
-                            ui.add_enabled(
-                                enabled,
-                                egui::TextEdit::singleline(&mut c.comment).desired_width(170.0),
-                            );
+                            ui.add_enabled_ui(enabled, |ui| {
+                                ui.add_sized(
+                                    [150.0, 22.0],
+                                    egui::TextEdit::singleline(&mut c.default_val).hint_text("(ninguno)"),
+                                )
+                            });
+                            ui.add_enabled_ui(enabled, |ui| {
+                                ui.add_sized([200.0, 22.0], egui::TextEdit::singleline(&mut c.comment))
+                            });
                             ui.end_row();
 
                             if name_resp.gained_focus() {
@@ -883,7 +882,7 @@ impl DesignEdit {
                                         .desired_width(240.0)
                                         .hint_text("campo1, campo2"),
                                 );
-                                ui.menu_button("▾", |ui| {
+                                ui.menu_button("⏷", |ui| {
                                     for n in &col_names {
                                         if ui.button(n).clicked() {
                                             if ix.columns.trim().is_empty() {

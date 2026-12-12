@@ -6,10 +6,57 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 
 ## Capturas
 
+Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.
+
+### Tema claro y tema oscuro
+
 | Tema claro | Tema oscuro |
 |---|---|
-| ![Ventana principal, tema claro](shots/main-light.png) | ![Ventana principal, tema oscuro](shots/main-dark.png) |
-| ![Herramientas → Opciones, tema claro](shots/options-light.png) | ![Herramientas → Opciones, tema oscuro](shots/options-dark.png) |
+| ![Lista de tablas, tema claro](shots/compare-light.png) | ![Lista de tablas, tema oscuro](shots/compare-dark.png) |
+
+El tema y la escala se cambian en *Herramientas → Opciones* y se aplican al instante.
+
+### Contenido de una tabla
+
+Rejilla de datos editable con filtro, orden, paginación y valores `NULL` resaltados.
+
+![Contenido de la tabla clientes](shots/demo-data.png)
+
+### Menú contextual de una tabla
+
+Clic derecho sobre una tabla: abrir, diseñar, vaciar, duplicar, copiar y pegar entre bases, asistentes de importación y exportación, volcado SQL, mantenimiento, renombrar…
+
+![Menú contextual sobre la tabla pedidos](shots/demo-context.png)
+
+### Diseño de una tabla existente
+
+Campos con tipo, nulos, clave primaria, autoincremento, valor por defecto y comentario; pestañas de índices, vista previa del SQL y DDL actual.
+
+![Diseño de la tabla productos](shots/demo-design.png)
+
+### Editor SQL
+
+![Consulta SQL con resultados](shots/demo-query.png)
+
+### Usuarios y roles
+
+Lista de usuarios del servidor con sus acciones:
+
+![Lista de usuarios](shots/demo-users.png)
+
+Privilegios por objeto (base de datos o tabla) de un usuario:
+
+![Editor de usuario, pestaña Objeto Permisos](shots/demo-user-edit.png)
+
+Miembros de un rol:
+
+![Editor de rol, pestaña Miembros](shots/demo-role-edit.png)
+
+### Transferencia de datos
+
+Copia de tablas entre bases de datos o servidores, o a un archivo SQL, con opciones avanzadas y perfiles guardados.
+
+![Diálogo Transferencia de datos](shots/demo-transfer.png)
 
 ## Descargas
 
@@ -73,6 +120,7 @@ Opciones de línea de comandos:
 
 - `--theme claro|oscuro` (o `light|dark`): tema solo para esa ejecución.
 - `--screenshot archivo.png`: dibuja la ventana, guarda una captura y se cierra.
+- `--demo <escena>` (con `--screenshot`): se conecta a la primera conexión guardada y abre una pantalla de ejemplo (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). Es lo que se usó para las capturas.
 
 ## Generar AppImage
 

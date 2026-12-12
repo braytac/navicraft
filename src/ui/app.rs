@@ -26,6 +26,9 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 
+#[path = "demo.rs"]
+mod demo;
+
 enum BackgroundEvent {
     Connected {
         conn_id: String,
@@ -379,6 +382,8 @@ pub struct NavicraftApp {
     accounts_error: Option<String>,
     /// Users list shows roles instead of users.
     show_roles: bool,
+    /// `--demo <escena>` driver (README pictures).
+    demo: Option<demo::Demo>,
 }
 
 impl NavicraftApp {
@@ -462,6 +467,7 @@ impl NavicraftApp {
             accounts_loading: HashSet::new(),
             accounts_error: None,
             show_roles: false,
+            demo: demo::Demo::from_args(),
         };
         // `--show-options` opens Herramientas → Opciones at start (used for previews).
         if std::env::args().any(|a| a == "--show-options") {
@@ -3498,6 +3504,11 @@ impl NavicraftApp {
                         Vec2::new(total_w.max(ui.available_width()), row_h),
                         Sense::click(),
                     );
+                    if let Some(d) = self.demo.as_mut() {
+                        if item.name == demo::DEMO_CONTEXT_ROW {
+                            d.target_pos = Some(Pos2::new(row_rect.left() + 70.0, row_rect.center().y));
+                        }
+                    }
                     if selected {
                         ui.painter().rect_filled(row_rect, 0.0, theme::SELECTION_BG());
                         ui.painter().rect_stroke(
@@ -4860,7 +4871,7 @@ impl NavicraftApp {
                                             .hint_text("(predeterminada)"),
                                     );
                                     let cs = m.charset.clone();
-                                    ui.menu_button("▾", |ui| {
+                                    ui.menu_button("⏷", |ui| {
                                         if cs.is_empty() || cs == "binary" {
                                             ui.label("Elige un juego de caracteres");
                                         } else {
@@ -6059,6 +6070,10 @@ impl NavicraftApp {
             return;
         }
 
+        if self.demo.as_ref().is_some_and(|d| !d.done) {
+            ctx.request_repaint();
+            return;
+        }
         self.screenshot_frames += 1;
         if self.screenshot_frames >= 120 && !self.screenshot_requested {
             self.screenshot_requested = true;
@@ -6069,8 +6084,15 @@ impl NavicraftApp {
 }
 
 impl eframe::App for NavicraftApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if let Some(d) = self.demo.as_mut() {
+            raw_input.events.append(&mut d.pending);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.apply_settings(ctx);
+        self.run_demo(ctx);
         self.track_text_focus(ctx);
 
         self.process_bg_events(ctx);
