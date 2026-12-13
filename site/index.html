@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>navicraft — Gestor de bases de datos SQL / SQL database manager</title>
+<style>
+  :root { --bg:#f7f8fa; --fg:#1d2330; --muted:#5b6475; --accent:#2f6fdb; --card:#fff; --line:#e1e5ec; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#14171e; --fg:#e6e9ef; --muted:#9aa3b2; --accent:#6ea8ff; --card:#1c2130; --line:#2c3344; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--fg); line-height:1.6; }
+  header, main, footer { max-width:960px; margin:0 auto; padding:0 20px; }
+  header { padding:40px 20px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+  h1 { margin:0; font-size:2.2rem; }
+  h2 { margin-top:48px; border-bottom:1px solid var(--line); padding-bottom:6px; }
+  a { color:var(--accent); }
+  .lang button { background:var(--card); color:var(--fg); border:1px solid var(--line); padding:6px 14px; border-radius:6px; cursor:pointer; font-size:.9rem; }
+  .lang button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .lead { color:var(--muted); font-size:1.1rem; }
+  .badge { display:inline-block; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:2px 10px; font-size:.85rem; margin:4px 4px 0 0; }
+  .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }
+  figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; }
+  figure img { width:100%; height:auto; border-radius:6px; display:block; }
+  figcaption { color:var(--muted); font-size:.9rem; margin-top:6px; }
+  .downloads { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:16px; }
+  .dl { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; display:flex; flex-direction:column; gap:8px; }
+  .dl h3 { margin:0; font-size:1.1rem; }
+  .dl p { margin:0; color:var(--muted); font-size:.92rem; }
+  .dl a.btn { margin-top:auto; display:inline-block; text-align:center; background:var(--accent); color:#fff; text-decoration:none; padding:8px 12px; border-radius:6px; font-weight:600; }
+  .note { color:var(--muted); font-size:.9rem; }
+  code { background:var(--card); border:1px solid var(--line); padding:1px 5px; border-radius:4px; }
+  footer { color:var(--muted); font-size:.85rem; padding-top:24px; padding-bottom:40px; }
+  [data-lang] { display:none; }
+  body.es [data-lang="es"], body.en [data-lang="en"] { display:revert; }
+  body.es div[data-lang="es"], body.en div[data-lang="en"] { display:block; }
+  body.es span[data-lang="es"], body.en span[data-lang="en"] { display:inline; }
+</style>
+</head>
+<body class="es">
+<header>
+  <div>
+    <h1>navicraft</h1>
+    <div class="lead" data-lang="es">Gestor de bases de datos SQL de escritorio, similar a Navicat.</div>
+    <div class="lead" data-lang="en">Desktop SQL database manager, similar to Navicat.</div>
+  </div>
+  <div class="lang">
+    <button id="btn-es" class="active" onclick="setLang('es')">Español</button>
+    <button id="btn-en" onclick="setLang('en')">English</button>
+  </div>
+</header>
+
+<main>
+  <p>
+    <span class="badge">Rust</span><span class="badge">MySQL</span><span class="badge">MariaDB</span><span class="badge">PostgreSQL</span><span class="badge">SSH</span><span class="badge">Linux · Windows · macOS</span>
+  </p>
+
+  <h2 data-lang="es">Qué es</h2>
+  <h2 data-lang="en">What it is</h2>
+
+  <div data-lang="es">
+    <p>navicraft es un gestor de bases de datos SQL de escritorio. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH. Funciona en Linux (su plataforma principal), Windows y macOS.</p>
+    <p class="note">Es una aplicación creada con Craft Anything a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.</p>
+  </div>
+  <div data-lang="en">
+    <p>navicraft is a desktop SQL database manager. It is written in Rust and is native, with no Electron and no embedded browser. It supports MySQL, MariaDB and PostgreSQL, including access through SSH tunnels. It runs on Linux (its main platform), Windows and macOS.</p>
+    <p class="note">The app was built with Craft Anything from a single prompt. All development was done with the Claude Opus 5.5 model.</p>
+  </div>
+
+  <h2 data-lang="es">Capturas</h2>
+  <h2 data-lang="en">Screenshots</h2>
+  <p class="note" data-lang="es">Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.</p>
+  <p class="note" data-lang="en">The screenshots use a sample database ("tienda") with invented data.</p>
+
+  <div class="shots">
+    <figure><img src="shots/compare-light.png" alt="Lista de tablas, tema claro / Table list, light theme"><figcaption data-lang="es">Tema claro</figcaption><figcaption data-lang="en">Light theme</figcaption></figure>
+    <figure><img src="shots/compare-dark.png" alt="Lista de tablas, tema oscuro / Table list, dark theme"><figcaption data-lang="es">Tema oscuro</figcaption><figcaption data-lang="en">Dark theme</figcaption></figure>
+    <figure><img src="shots/demo-data.png" alt="Contenido de la tabla clientes / Table data"><figcaption data-lang="es">Contenido de una tabla: rejilla editable con filtro, orden y paginación</figcaption><figcaption data-lang="en">Table data: editable grid with filter, sorting and pagination</figcaption></figure>
+    <figure><img src="shots/demo-context.png" alt="Menú contextual / Context menu"><figcaption data-lang="es">Menú contextual de una tabla</figcaption><figcaption data-lang="en">Table context menu</figcaption></figure>
+    <figure><img src="shots/demo-design.png" alt="Diseño de tabla / Table design"><figcaption data-lang="es">Diseño de una tabla existente</figcaption><figcaption data-lang="en">Existing table design</figcaption></figure>
+    <figure><img src="shots/demo-query.png" alt="Editor SQL / SQL editor"><figcaption data-lang="es">Editor SQL con resultados</figcaption><figcaption data-lang="en">SQL editor with results</figcaption></figure>
+    <figure><img src="shots/demo-users.png" alt="Lista de usuarios / User list"><figcaption data-lang="es">Usuarios del servidor</figcaption><figcaption data-lang="en">Server users</figcaption></figure>
+    <figure><img src="shots/demo-user-edit.png" alt="Privilegios de usuario / User privileges"><figcaption data-lang="es">Privilegios por objeto</figcaption><figcaption data-lang="en">Privileges per object</figcaption></figure>
+    <figure><img src="shots/demo-role-edit.png" alt="Miembros de un rol / Role members"><figcaption data-lang="es">Miembros de un rol</figcaption><figcaption data-lang="en">Role members</figcaption></figure>
+    <figure><img src="shots/demo-transfer.png" alt="Transferencia de datos / Data transfer"><figcaption data-lang="es">Transferencia de datos entre bases o servidores</figcaption><figcaption data-lang="en">Data transfer between databases or servers</figcaption></figure>
+  </div>
+
+  <h2 data-lang="es">Descargar</h2>
+  <h2 data-lang="en">Download</h2>
+  <p class="note" data-lang="es">Versión <strong>v0.2.1</strong> (última publicada en Releases).</p>
+  <p class="note" data-lang="en">Version <strong>v0.2.1</strong> (latest published release).</p>
+
+  <div class="downloads">
+    <div class="dl">
+      <h3>Linux · Ubuntu 22.04+</h3>
+      <p data-lang="es">AppImage para Ubuntu 22.04 o posterior (glibc 2.35+).</p>
+      <p data-lang="en">AppImage for Ubuntu 22.04 or later (glibc 2.35+).</p>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
+    </div>
+    <div class="dl">
+      <h3>Linux · Arch Linux</h3>
+      <p data-lang="es">AppImage compilado para Arch Linux (glibc reciente).</p>
+      <p data-lang="en">AppImage built for Arch Linux (recent glibc).</p>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1-x86_64-archlinux.AppImage">AppImage · Arch</a>
+    </div>
+    <div class="dl">
+      <h3>Windows 10/11 (64 bits)</h3>
+      <p data-lang="es">Versión portable en ZIP.</p>
+      <p data-lang="en">Portable ZIP version.</p>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1-windows-x64-portable.zip">ZIP · Windows</a>
+    </div>
+    <div class="dl">
+      <h3>macOS (Apple Silicon)</h3>
+      <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
+      <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1.dmg">DMG · macOS</a>
+    </div>
+  </div>
+  <p class="note" data-lang="es">En Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. Todas las versiones están en <a href="https://github.com/braytac/navicraft/releases">Releases</a>.</p>
+  <p class="note" data-lang="en">On Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. All versions are on the <a href="https://github.com/braytac/navicraft/releases">Releases</a> page.</p>
+</main>
+
+<footer>
+  <div data-lang="es">Código fuente y licencias (MIT / Apache-2.0): <a href="https://github.com/braytac/navicraft">github.com/braytac/navicraft</a></div>
+  <div data-lang="en">Source code and licenses (MIT / Apache-2.0): <a href="https://github.com/braytac/navicraft">github.com/braytac/navicraft</a></div>
+</footer>
+
+<script>
+  function setLang(l) {
+    document.body.className = l;
+    document.documentElement.lang = l;
+    document.getElementById('btn-es').classList.toggle('active', l === 'es');
+    document.getElementById('btn-en').classList.toggle('active', l === 'en');
+  }
+</script>
+</body>
+</html>
