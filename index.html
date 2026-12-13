@@ -32,10 +32,8 @@
   .note { color:var(--muted); font-size:.9rem; }
   code { background:var(--card); border:1px solid var(--line); padding:1px 5px; border-radius:4px; }
   footer { color:var(--muted); font-size:.85rem; padding-top:24px; padding-bottom:40px; }
-  [data-lang] { display:none; }
-  body.es [data-lang="es"], body.en [data-lang="en"] { display:revert; }
-  body.es div[data-lang="es"], body.en div[data-lang="en"] { display:block; }
-  body.es span[data-lang="es"], body.en span[data-lang="en"] { display:inline; }
+  body.es [data-lang="en"] { display:none !important; }
+  body.en [data-lang="es"] { display:none !important; }
 </style>
 </head>
 <body class="es">
