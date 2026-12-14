@@ -4,6 +4,13 @@ Gestor de bases de datos SQL de escritorio, similar a Navicat. Está escrito en 
 
 Es una aplicación creada con [Craft Anything](https://github.com/) a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.
 
+## Destacado
+
+- **Detección automática del tipo de servidor.** Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.
+- **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
+- **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
+- **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, y Ctrl+C copia solo lo seleccionado.
+
 ## Capturas
 
 Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.
@@ -76,13 +83,18 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 ### Conexiones
 - Servidores MySQL, MariaDB y PostgreSQL. El tipo de servidor se detecta solo en la primera conexión y se muestra con su icono.
 - Túnel SSH con contraseña, clave pública o ambas, usando la configuración del sistema (`~/.ssh/config`, claves privadas y `known_hosts`).
+- «Confiar host» añade la clave del servidor a `known_hosts` también en Windows y macOS (con `ssh-keyscan` o, si este falla, con el propio `ssh`).
+- La prueba de conexión colorea el diagrama de la pestaña SSH (cliente, servidor SSH y base de datos): cables verdes donde hubo comunicación y una cruz roja en la etapa que falló.
 - SSL, juego de caracteres, tiempo de espera y filtro de bases de datos por conexión.
 - **Importar y exportar conexiones** en archivos `.ncx` (XML `<Connections Ver="1.5">`). Al exportar se eligen las conexiones y, con la casilla «Exportar Contraseña», si se incluyen las contraseñas cifradas; sin ella el archivo no lleva ninguna contraseña ni frase de paso.
 
 ### Exploración y datos
 - Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas, con búsqueda.
 - Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*).
+- En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
+- Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
+- Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
 - Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL.
 - Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*).
 - Editores de vistas, funciones, procedimientos y eventos.
@@ -93,7 +105,7 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
 ### Importación, exportación y transferencia
 - Asistentes de importación y exportación en txt, csv y xlsx.
-- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos).
+- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
 - Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles.
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
@@ -102,6 +114,16 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 - *Herramientas → Opciones*: **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
+
+## Dónde se guarda la configuración
+
+Conexiones, preferencias, consultas guardadas y perfiles de transferencia se guardan en la carpeta habitual de cada sistema:
+
+| Sistema | Carpeta |
+|---|---|
+| Linux | `~/.config/navicraft` (o `$XDG_CONFIG_HOME/navicraft`) |
+| macOS | `~/Library/Application Support/navicraft` |
+| Windows | `%APPDATA%\navicraft` |
 
 ## Requisitos para compilar
 
@@ -143,7 +165,7 @@ src/
   pg.rs          soporte de PostgreSQL
   users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
   cnx.rs         importar y exportar conexiones (.ncx)
-  settings.rs    preferencias (tema, escala, columnas, archivos recientes)
+  settings.rs    preferencias (tema, escala, columnas, archivos recientes) y carpeta de configuración
   transfer.rs    copia de tablas entre bases/servidores, importación y exportación
   fileio.rs      lectura y escritura de txt, csv y xlsx
   ssh.rs         túneles SSH
