@@ -77,6 +77,8 @@ enum ConfirmAction {
         ok_msg: String,
         after: AfterJob,
     },
+    /// Several tables at once (MySQL needs them ordered by foreign keys).
+    DropTables { conn_id: String, db: String, tables: Vec<String>, ok_msg: String },
     RemoveConnection(String),
     RemoveQuery { conn_id: String, db: String, name: String },
 }
@@ -1386,6 +1388,26 @@ impl NavicraftApp {
         );
     }
 
+    fn drop_tables_job(&mut self, ctx: &egui::Context, conn_id: &str, db: String, tables: Vec<String>, ok_msg: String) {
+        let Some(pool) = self.pool_of(conn_id) else {
+            self.set_status("La conexión no está abierta.", true);
+            return;
+        };
+        self.set_status("Ejecutando...", false);
+        let after = AfterJob::Objects(conn_id.to_string(), db.clone());
+        self.spawn_task(
+            ctx,
+            move || db::drop_tables(&pool, &db, &tables),
+            move |app, ctx, res| match res {
+                Ok(()) => {
+                    app.set_status(ok_msg, false);
+                    app.after_job(ctx, after);
+                }
+                Err(e) => app.set_status(e, true),
+            },
+        );
+    }
+
     fn reload_databases(&mut self, ctx: &egui::Context, conn_id: &str) {
         let Some(pool) = self.pool_of(conn_id) else {
             return;
@@ -1921,18 +1943,15 @@ impl NavicraftApp {
                         format!("Se eliminaron {n} tablas."),
                     )
                 };
-                // One statement: MySQL and PostgreSQL then accept foreign keys
-                // between the tables dropped together, whatever their order.
-                let targets: Vec<String> = list.iter().map(|t| fq(t)).collect();
+                // One DROP TABLE for all, ordered by their foreign keys (db::drop_tables).
                 self.confirm = Some(ConfirmModal {
                     title,
                     message,
-                    action: ConfirmAction::Sql {
+                    action: ConfirmAction::DropTables {
                         conn_id: cid.clone(),
-                        db: None,
-                        stmts: vec![format!("DROP TABLE {}", targets.join(", "))],
+                        db: dbn.clone(),
+                        tables: list,
                         ok_msg,
-                        after: AfterJob::Objects(cid.clone(), dbn.clone()),
                     },
                 });
             }
@@ -5101,6 +5120,9 @@ impl NavicraftApp {
                             ok_msg,
                             after,
                         } => self.run_sql_job(ctx, &conn_id, db, stmts, ok_msg, after),
+                        ConfirmAction::DropTables { conn_id, db, tables, ok_msg } => {
+                            self.drop_tables_job(ctx, &conn_id, db, tables, ok_msg)
+                        }
                         ConfirmAction::RemoveQuery { conn_id, db, name } => {
                             match models::remove_saved_query(&conn_id, &db, &name) {
                                 Ok(()) => {

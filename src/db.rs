@@ -895,6 +895,75 @@ pub fn run_statements(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result
     Ok(())
 }
 
+/// Drops several tables of `db` in one `DROP TABLE`. PostgreSQL accepts
+/// foreign keys between tables dropped together in any order; MySQL and
+/// MariaDB drop them in the order written, so children go before the tables
+/// they reference.
+pub fn drop_tables(b: &Backend, db: &str, tables: &[String]) -> Result<(), String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(_) => {
+            let list: Vec<String> = tables.iter().map(|t| Dialect::Pg.table(db, t)).collect();
+            return run_statements(b, Some(db), &[format!("DROP TABLE {}", list.join(", "))]);
+        }
+    };
+    let mut conn = pool
+        .get_conn()
+        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+    let edges: Vec<(String, String)> = conn
+        .exec(
+            "SELECT TABLE_NAME, REFERENCED_TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS \
+             WHERE CONSTRAINT_SCHEMA = ? AND UNIQUE_CONSTRAINT_SCHEMA = ?",
+            (db, db),
+        )
+        .map_err(|e| format!("No se pudieron leer las claves foráneas: {e}"))?;
+    let list: Vec<String> = children_first(tables, &edges)
+        .iter()
+        .map(|t| Dialect::My.table(db, t))
+        .collect();
+    let st = format!("DROP TABLE {}", list.join(", "));
+    conn.query_drop(&st).map_err(|e| format!("{e}\n\nSQL: {st}"))
+}
+
+/// `tables` ordered so that a table comes before every table it references
+/// (`edges` are (child, parent) pairs). Cycles keep their original order.
+fn children_first(tables: &[String], edges: &[(String, String)]) -> Vec<String> {
+    let mut rest: Vec<String> = tables.to_vec();
+    let mut out = Vec::with_capacity(rest.len());
+    while !rest.is_empty() {
+        // Tables no other remaining table references can go now.
+        let (free, blocked): (Vec<String>, Vec<String>) = rest.iter().cloned().partition(|t| {
+            !edges.iter().any(|(c, p)| p == t && c != t && rest.contains(c))
+        });
+        if free.is_empty() {
+            out.extend(blocked);
+            break;
+        }
+        out.extend(free);
+        rest = blocked;
+    }
+    out
+}
+
+#[cfg(test)]
+mod drop_order_tests {
+    use super::children_first;
+
+    #[test]
+    fn children_before_parents() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let e = |v: &[(&str, &str)]| v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+        let edges = e(&[("pedidos", "clientes"), ("lineas", "pedidos"), ("x", "x"), ("otra", "clientes")]);
+        assert_eq!(
+            children_first(&s(&["clientes", "pedidos", "lineas", "x"]), &edges),
+            s(&["lineas", "x", "pedidos", "clientes"])
+        );
+        // A cycle cannot be ordered: left as given.
+        let cyc = e(&[("a", "b"), ("b", "a")]);
+        assert_eq!(children_first(&s(&["a", "b", "c"]), &cyc), s(&["c", "a", "b"]));
+    }
+}
+
 /// Returns (charset, collation) of a database.
 pub fn database_charset(b: &Backend, db: &str) -> Result<(String, String), String> {
     let pool = match b {
