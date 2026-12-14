@@ -864,7 +864,8 @@ impl TransferDialog {
     pub fn show(&mut self, ctx: &egui::Context, conns: &[ConnInfo]) -> TransferOut {
         let mut out = TransferOut::None;
         let mut open = true;
-        let size = Vec2::new(660.0, 470.0);
+        // 66 px more than before for the source -> target band.
+        let size = Vec2::new(660.0, 536.0);
         egui::Window::new("Transferencia de datos")
             .id(egui::Id::new("transfer_dialog"))
             .open(&mut open)
@@ -873,7 +874,10 @@ impl TransferDialog {
             .fixed_size(size)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                let body_h = size.y - 44.0;
+                // Source and target stay in sight on every step, up to «Iniciar».
+                self.ui_route(ui, conns);
+                ui.separator();
+                let body_h = size.y - 44.0 - 66.0;
                 ui.allocate_ui(Vec2::new(size.x, body_h), |ui| {
                     ui.set_min_size(Vec2::new(size.x, body_h));
                     ui.vertical(|ui| match self.step {
@@ -976,6 +980,65 @@ impl TransferDialog {
         out
     }
 
+    /// "source -> target" band under the title bar: connection and database
+    /// names on top, server type, host and port below.
+    fn ui_route(&self, ui: &mut egui::Ui, conns: &[ConnInfo]) {
+        let src = conns.iter().find(|c| c.id == self.src_conn);
+        let dst = conns.iter().find(|c| c.id == self.dst_conn);
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 58.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, 4.0, theme::BG_HEADER());
+        let name_font = egui::FontId::proportional(13.0);
+        let host_font = egui::FontId::proportional(11.0);
+        let half = rect.width() / 2.0;
+        let place = |x: f32, glyph: Color32, title: String, sub: String| {
+            let c = Pos2::new(x + 24.0, rect.center().y);
+            draw_db_glyph(p, c, glyph);
+            let clip = Rect::from_min_max(Pos2::new(x, rect.top()), Pos2::new(x + half - 34.0, rect.bottom()));
+            let pc = p.with_clip_rect(clip);
+            let tx = c.x + 22.0;
+            pc.text(Pos2::new(tx, c.y - 8.0), egui::Align2::LEFT_CENTER, title, name_font.clone(), theme::TEXT_PRIMARY());
+            pc.text(Pos2::new(tx, c.y + 10.0), egui::Align2::LEFT_CENTER, sub, host_font.clone(), theme::TEXT_MUTED());
+        };
+        let db = |d: &str| if d.trim().is_empty() { "(sin base de datos)".to_string() } else { d.trim().to_string() };
+        let server = |label: &str, c: Option<&ConnInfo>| {
+            c.map(|c| {
+                let k = if c.kind.is_empty() { String::new() } else { format!("{} · ", c.kind) };
+                format!("{label}: {k}{}:{}", c.host, c.port)
+            })
+            .unwrap_or_else(|| format!("{label}: -"))
+        };
+        place(
+            rect.left() + 6.0,
+            theme::rgb(46, 160, 90),
+            format!("{} / {}", src.map(|c| c.name.as_str()).unwrap_or("-"), db(&self.src_db)),
+            server("Origen", src),
+        );
+        let (dst_title, dst_sub) = if self.to_file {
+            let f = std::path::Path::new(&self.file_path)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Archivo SQL".into());
+            (f, format!("Destino: archivo {}", self.file_path))
+        } else {
+            (
+                format!("{} / {}", dst.map(|c| c.name.as_str()).unwrap_or("-"), db(&self.dst_db)),
+                server("Destino", dst),
+            )
+        };
+        place(rect.center().x + 22.0, theme::rgb(52, 120, 200), dst_title, dst_sub);
+        // Arrow between the two
+        let ax = rect.center().x;
+        let y = rect.center().y;
+        let col = theme::TEXT_MUTED();
+        p.line_segment([Pos2::new(ax - 16.0, y), Pos2::new(ax + 8.0, y)], Stroke::new(2.0, col));
+        p.add(egui::Shape::convex_polygon(
+            vec![Pos2::new(ax + 14.0, y), Pos2::new(ax + 6.0, y - 5.0), Pos2::new(ax + 6.0, y + 5.0)],
+            col,
+            Stroke::NONE,
+        ));
+    }
+
     fn ready(&self, conns: &[ConnInfo]) -> bool {
         let src_ok = conns.iter().any(|c| c.id == self.src_conn && c.connected) && !self.src_db.is_empty();
         let dst_ok = if self.to_file {
@@ -989,44 +1052,6 @@ impl TransferDialog {
     fn ui_general(&mut self, ui: &mut egui::Ui, conns: &[ConnInfo], out: &mut TransferOut) {
         let src = conns.iter().find(|c| c.id == self.src_conn).cloned();
         let dst = conns.iter().find(|c| c.id == self.dst_conn).cloned();
-        // Header: source -> target
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.0), Sense::hover());
-        let p = ui.painter();
-        let left = Pos2::new(rect.left() + 30.0, rect.center().y);
-        let right = Pos2::new(rect.center().x + 50.0, rect.center().y);
-        draw_db_glyph(p, left, theme::rgb(46, 160, 90));
-        let font = egui::FontId::proportional(12.5);
-        p.text(
-            Pos2::new(left.x + 22.0, left.y),
-            egui::Align2::LEFT_CENTER,
-            format!("{} / {}", src.as_ref().map(|c| c.name.as_str()).unwrap_or("-"), self.src_db),
-            font.clone(),
-            theme::TEXT_PRIMARY(),
-        );
-        let ax = rect.center().x + 6.0;
-        p.line_segment([Pos2::new(ax - 26.0, left.y), Pos2::new(ax + 10.0, left.y)], Stroke::new(2.0, theme::TEXT_MUTED()));
-        p.add(egui::Shape::convex_polygon(
-            vec![Pos2::new(ax + 16.0, left.y), Pos2::new(ax + 8.0, left.y - 5.0), Pos2::new(ax + 8.0, left.y + 5.0)],
-            theme::TEXT_MUTED(),
-            Stroke::NONE,
-        ));
-        draw_db_glyph(p, right, theme::rgb(52, 120, 200));
-        let dst_label = if self.to_file {
-            std::path::Path::new(&self.file_path)
-                .file_name()
-                .map(|f| f.to_string_lossy().to_string())
-                .unwrap_or_else(|| "Archivo SQL".into())
-        } else {
-            format!("{} / {}", dst.as_ref().map(|c| c.name.as_str()).unwrap_or("-"), self.dst_db)
-        };
-        p.with_clip_rect(rect).text(
-            Pos2::new(right.x + 22.0, right.y),
-            egui::Align2::LEFT_CENTER,
-            dst_label,
-            font,
-            theme::TEXT_PRIMARY(),
-        );
-        ui.separator();
 
         let col_w = (ui.available_width() - 50.0) / 2.0;
         ui.horizontal_top(|ui| {
