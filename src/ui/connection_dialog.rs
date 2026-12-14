@@ -58,9 +58,11 @@ pub struct ConnectionDialog {
     known_host_status: KnownHostStatus,
     show_key_picker: bool,
     key_picker_dir: PathBuf,
-    test_rx: Option<Receiver<Result<String, String>>>,
+    test_rx: Option<Receiver<Result<String, db::TestFailure>>>,
     test_in_progress: bool,
     test_status: Option<Result<String, String>>,
+    /// Outcome of the last connection test, drawn on the diagrams.
+    test_outcome: Option<TestOutcome>,
     /// File chosen in the system dialog: (0 = SSH key, 1 = SSL CA, path).
     file_rx: Option<Receiver<(u8, Option<PathBuf>)>>,
 }
@@ -89,6 +91,7 @@ impl ConnectionDialog {
             test_rx: None,
             test_in_progress: false,
             test_status: None,
+            test_outcome: None,
             file_rx: None,
         };
         if dlg.draft.is_postgres() {
@@ -182,7 +185,12 @@ impl ConnectionDialog {
         }
         if let Some(rx) = &self.test_rx {
             if let Ok(res) = rx.try_recv() {
-                self.test_status = Some(match res {
+                self.test_outcome = Some(match &res {
+                    Ok(_) => TestOutcome::Ok,
+                    Err(f) if f.at_ssh => TestOutcome::SshFailed,
+                    Err(_) => TestOutcome::DbFailed,
+                });
+                self.test_status = Some(match res.map_err(|f| f.msg) {
                     Ok(ok) => {
                         // Remember which server family answered (MySQL / MariaDB).
                         self.draft.server_kind = ServerKind::from_version(&ok);
@@ -328,6 +336,7 @@ impl ConnectionDialog {
                         self.sync_numeric_fields();
                         self.test_in_progress = true;
                         self.test_status = None;
+                        self.test_outcome = None;
                         let cfg = self.draft.clone();
                         let (tx, rx) = mpsc::channel();
                         self.test_rx = Some(rx);
@@ -384,14 +393,20 @@ impl ConnectionDialog {
         let right_x = cx + 72.0;
         let icon_y = rect.top() + 20.0;
 
-        icons::draw_diagram_client_icon(&painter, egui::Pos2::new(left_x, icon_y));
-        icons::draw_diagram_db_icon(&painter, egui::Pos2::new(right_x, icon_y));
-        painter.line_segment(
-            [
-                egui::Pos2::new(left_x + 24.0, icon_y),
-                egui::Pos2::new(right_x - 24.0, icon_y),
-            ],
-            Stroke::new(1.4, theme::rgb(200, 200, 200)),
+        // Without the tunnel the test goes straight to the database.
+        let outcome = self.test_outcome.filter(|_| !self.draft.ssh.enabled);
+        let (client_c, link, db_c) = match outcome {
+            None => (None, Link::Idle, None),
+            Some(TestOutcome::Ok) => (Some(OK_GREEN), Link::Ok, Some(OK_GREEN)),
+            Some(_) => (Some(OK_GREEN), Link::Broken, Some(FAIL_RED)),
+        };
+        icons::draw_diagram_client_icon_tinted(&painter, egui::Pos2::new(left_x, icon_y), client_c);
+        icons::draw_diagram_db_icon_tinted(&painter, egui::Pos2::new(right_x, icon_y), db_c);
+        draw_link(
+            &painter,
+            egui::Pos2::new(left_x + 24.0, icon_y),
+            egui::Pos2::new(right_x - 24.0, icon_y),
+            link,
         );
         painter.text(
             egui::Pos2::new(left_x, icon_y + 24.0),
@@ -497,24 +512,51 @@ impl ConnectionDialog {
         let right_x = cx + 130.0;
         let icon_y = rect.top() + 20.0;
 
-        icons::draw_diagram_client_icon(&painter, egui::Pos2::new(left_x, icon_y));
-        icons::draw_diagram_ssh_server_icon(&painter, egui::Pos2::new(mid_x, icon_y));
-        icons::draw_diagram_db_icon(&painter, egui::Pos2::new(right_x, icon_y));
+        // Colours from the last connection test: where the chain broke.
+        let outcome = self.test_outcome.filter(|_| self.draft.ssh.enabled);
+        let (client_c, ssh_c, db_c, link1, link2) = match outcome {
+            None => (None, None, None, Link::Idle, Link::Idle),
+            Some(TestOutcome::Ok) => (
+                Some(OK_GREEN),
+                Some(OK_GREEN),
+                Some(OK_GREEN),
+                Link::Ok,
+                Link::Ok,
+            ),
+            // SSH server not reached: nothing beyond it was tried.
+            Some(TestOutcome::SshFailed) => (
+                Some(OK_GREEN),
+                Some(FAIL_RED),
+                Some(FAIL_RED),
+                Link::Broken,
+                Link::Idle,
+            ),
+            Some(TestOutcome::DbFailed) => (
+                Some(OK_GREEN),
+                Some(OK_GREEN),
+                Some(FAIL_RED),
+                Link::Ok,
+                Link::Broken,
+            ),
+        };
+        icons::draw_diagram_client_icon_tinted(&painter, egui::Pos2::new(left_x, icon_y), client_c);
+        icons::draw_diagram_ssh_server_icon_tinted(&painter, egui::Pos2::new(mid_x, icon_y), ssh_c);
+        icons::draw_diagram_db_icon_tinted(&painter, egui::Pos2::new(right_x, icon_y), db_c);
 
-        painter.line_segment(
-            [
-                egui::Pos2::new(left_x + 24.0, icon_y),
-                egui::Pos2::new(mid_x - 20.0, icon_y),
-            ],
-            Stroke::new(1.4, theme::rgb(190, 190, 190)),
+        draw_link(
+            &painter,
+            egui::Pos2::new(left_x + 24.0, icon_y),
+            egui::Pos2::new(mid_x - 20.0, icon_y),
+            link1,
         );
-        icons::draw_lock_icon(&painter, egui::Pos2::new((left_x + mid_x) * 0.5, icon_y - 11.0));
-        painter.line_segment(
-            [
-                egui::Pos2::new(mid_x + 20.0, icon_y),
-                egui::Pos2::new(right_x - 24.0, icon_y),
-            ],
-            Stroke::new(1.4, theme::rgb(190, 190, 190)),
+        if link1 != Link::Broken {
+            icons::draw_lock_icon(&painter, egui::Pos2::new((left_x + mid_x) * 0.5, icon_y - 11.0));
+        }
+        draw_link(
+            &painter,
+            egui::Pos2::new(mid_x + 20.0, icon_y),
+            egui::Pos2::new(right_x - 24.0, icon_y),
+            link2,
         );
 
         painter.text(
@@ -905,6 +947,51 @@ impl ConnectionDialog {
             });
         if !open {
             self.show_key_picker = false;
+        }
+    }
+}
+
+/// Result of the last "Prueba de conexión", shown on the tab diagrams.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TestOutcome {
+    Ok,
+    SshFailed,
+    DbFailed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Link {
+    /// Not tested (or not reached): the usual grey cable.
+    Idle,
+    Ok,
+    /// Communication failed here: red cable crossed out.
+    Broken,
+}
+
+const OK_GREEN: Color32 = Color32::from_rgb(34, 150, 70);
+const FAIL_RED: Color32 = Color32::from_rgb(208, 48, 48);
+
+/// Cable between two diagram icons: grey, green, or red with a cross in the middle.
+fn draw_link(painter: &egui::Painter, a: egui::Pos2, b: egui::Pos2, link: Link) {
+    match link {
+        Link::Idle => {
+            painter.line_segment([a, b], Stroke::new(1.4, theme::rgb(190, 190, 190)));
+        }
+        Link::Ok => {
+            painter.line_segment([a, b], Stroke::new(2.2, OK_GREEN));
+        }
+        Link::Broken => {
+            let stroke = Stroke::new(1.6, FAIL_RED);
+            let m = egui::Pos2::new((a.x + b.x) * 0.5, (a.y + b.y) * 0.5);
+            // Dashed red cable, interrupted by the cross.
+            let gap = 9.0;
+            for (from, to) in [(a, egui::Pos2::new(m.x - gap, m.y)), (egui::Pos2::new(m.x + gap, m.y), b)] {
+                painter.extend(egui::Shape::dashed_line(&[from, to], stroke, 4.0, 3.0));
+            }
+            let r = 6.0;
+            let x = Stroke::new(2.6, FAIL_RED);
+            painter.line_segment([egui::Pos2::new(m.x - r, m.y - r), egui::Pos2::new(m.x + r, m.y + r)], x);
+            painter.line_segment([egui::Pos2::new(m.x - r, m.y + r), egui::Pos2::new(m.x + r, m.y - r)], x);
         }
     }
 }

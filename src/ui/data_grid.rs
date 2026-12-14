@@ -4,7 +4,8 @@
 use crate::db::{Dialect, RowOp};
 use crate::models::TableDataPage;
 use crate::ui::{columns, theme};
-use egui::{Key, Pos2, Rect, ScrollArea, Sense, Stroke, Vec2};
+use egui::{Key, Modifiers, Pos2, Rect, ScrollArea, Sense, Stroke, Vec2};
+use std::collections::BTreeSet;
 
 pub struct GridRow {
     pub orig: Vec<Option<String>>,
@@ -36,8 +37,22 @@ pub struct DataGrid {
     col_widths: Vec<f32>,
     /// Widths fitted to the titles and the loaded values, computed on the first frame.
     auto_widths: Option<Vec<f32>>,
+    /// Cursor (active cell): row and column.
     pub sel_row: Option<usize>,
     pub sel_col: Option<usize>,
+    /// Start of a Shift range (cell, row or column selection).
+    anchor: (usize, usize),
+    /// Selected cells as (row, column). Empty means just the cursor.
+    selected: BTreeSet<(usize, usize)>,
+    /// Bring the cursor into view on the next frame.
+    scroll_to_cursor: bool,
+    /// Last scroll offsets and viewport sizes, for keyboard scrolling.
+    v_offset: f32,
+    view_h: f32,
+    h_offset: f32,
+    view_w: f32,
+    /// No widget had the keyboard at the end of the last frame.
+    focus_was_free: bool,
     editing: Option<EditState>,
     /// PostgreSQL quoting instead of MySQL.
     pub pg: bool,
@@ -125,6 +140,14 @@ impl DataGrid {
             auto_widths: None,
             sel_row: None,
             sel_col: None,
+            anchor: (0, 0),
+            selected: BTreeSet::new(),
+            scroll_to_cursor: false,
+            v_offset: 0.0,
+            view_h: 0.0,
+            h_offset: 0.0,
+            view_w: 0.0,
+            focus_was_free: true,
             editing: None,
             pg: false,
         }
@@ -143,22 +166,205 @@ impl DataGrid {
             is_new: true,
             removed: false,
         });
-        self.sel_row = Some(self.rows.len() - 1);
-        self.sel_col = Some(0);
+        self.set_cursor(self.rows.len() - 1, 0, false);
     }
 
-    /// Marks the selected row for removal (new rows are simply dropped).
+    /// Marks the selected rows for removal, or restores them (new rows are simply dropped).
     pub fn remove_selected(&mut self) {
-        let Some(r) = self.sel_row else { return };
-        if r >= self.rows.len() {
+        let rows = self.selected_rows();
+        self.remove_rows(&rows);
+    }
+
+    fn remove_rows(&mut self, rows: &[usize]) {
+        let rows: Vec<usize> = rows.iter().copied().filter(|r| *r < self.rows.len()).collect();
+        if rows.is_empty() {
             return;
         }
-        if self.rows[r].is_new {
-            self.rows.remove(r);
-            self.sel_row = None;
-        } else {
-            self.rows[r].removed = !self.rows[r].removed;
+        // Restore when all are already marked, otherwise mark them all.
+        let restore = rows.iter().all(|r| self.rows[*r].removed || self.rows[*r].is_new);
+        let mut dropped = false;
+        for &r in rows.iter().rev() {
+            if self.rows[r].is_new {
+                self.rows.remove(r);
+                dropped = true;
+            } else {
+                self.rows[r].removed = !restore;
+            }
         }
+        if dropped {
+            self.clear_selection();
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.sel_row = None;
+        self.sel_col = None;
+        self.selected.clear();
+        self.anchor = (0, 0);
+    }
+
+    /// Rows with a selected cell (or the cursor's row), ascending.
+    fn selected_rows(&self) -> Vec<usize> {
+        let mut rows: BTreeSet<usize> = self.selected.iter().map(|(r, _)| *r).collect();
+        if let Some(r) = self.sel_row {
+            rows.insert(r);
+        }
+        rows.into_iter().collect()
+    }
+
+    fn is_selected(&self, r: usize, c: usize) -> bool {
+        self.selected.contains(&(r, c)) || (self.sel_row == Some(r) && self.sel_col == Some(c))
+    }
+
+    fn row_fully_selected(&self, r: usize) -> bool {
+        let n = self.columns.len();
+        n > 0 && self.selected.range((r, 0)..=(r, n - 1)).count() == n
+    }
+
+    fn cells_between(a: (usize, usize), b: (usize, usize)) -> impl Iterator<Item = (usize, usize)> {
+        let (r0, r1) = (a.0.min(b.0), a.0.max(b.0));
+        let (c0, c1) = (a.1.min(b.1), a.1.max(b.1));
+        (r0..=r1).flat_map(move |r| (c0..=c1).map(move |c| (r, c)))
+    }
+
+    /// Moves the cursor to (r, c). With `extend` the selection becomes the
+    /// rectangle from the anchor to it (Shift); otherwise just that cell.
+    fn set_cursor(&mut self, r: usize, c: usize, extend: bool) {
+        if self.rows.is_empty() || self.columns.is_empty() {
+            return;
+        }
+        let r = r.min(self.rows.len() - 1);
+        let c = c.min(self.columns.len() - 1);
+        if extend {
+            self.selected = Self::cells_between(self.anchor, (r, c)).collect();
+        } else {
+            self.anchor = (r, c);
+            self.selected = BTreeSet::from([(r, c)]);
+        }
+        self.sel_row = Some(r);
+        self.sel_col = Some(c);
+        self.scroll_to_cursor = true;
+    }
+
+    /// Click on a cell: plain selects it, Shift the range from the anchor,
+    /// Ctrl adds or removes it.
+    fn click_cell(&mut self, r: usize, c: usize, mods: Modifiers) {
+        if mods.shift {
+            let range: Vec<_> = Self::cells_between(self.anchor, (r, c)).collect();
+            if !mods.command {
+                self.selected.clear();
+            }
+            self.selected.extend(range);
+        } else if mods.command {
+            if !self.selected.remove(&(r, c)) {
+                self.selected.insert((r, c));
+            }
+            self.anchor = (r, c);
+        } else {
+            self.anchor = (r, c);
+            self.selected = BTreeSet::from([(r, c)]);
+        }
+        self.sel_row = Some(r);
+        self.sel_col = Some(c);
+    }
+
+    /// Click on a row number: the whole row; Shift a range of rows, Ctrl adds / removes it.
+    fn click_row(&mut self, r: usize, mods: Modifiers) {
+        let n = self.columns.len();
+        if n == 0 {
+            return;
+        }
+        let rows: Vec<usize> = if mods.shift {
+            (self.anchor.0.min(r)..=self.anchor.0.max(r)).collect()
+        } else {
+            vec![r]
+        };
+        if mods.command && !mods.shift && self.row_fully_selected(r) {
+            for c in 0..n {
+                self.selected.remove(&(r, c));
+            }
+        } else {
+            if !mods.command {
+                self.selected.clear();
+            }
+            for rr in rows {
+                self.selected.extend((0..n).map(|c| (rr, c)));
+            }
+        }
+        if !mods.shift {
+            self.anchor = (r, 0);
+        }
+        self.sel_row = Some(r);
+        self.sel_col = Some(self.sel_col.unwrap_or(0).min(n - 1));
+    }
+
+    /// Ctrl / Shift + click on a column title: the whole column(s).
+    fn click_column(&mut self, c: usize, mods: Modifiers) {
+        let n = self.rows.len();
+        if n == 0 {
+            return;
+        }
+        let cols: Vec<usize> = if mods.shift {
+            (self.anchor.1.min(c)..=self.anchor.1.max(c)).collect()
+        } else {
+            vec![c]
+        };
+        let full = (0..n).all(|r| self.selected.contains(&(r, c)));
+        if mods.command && !mods.shift && full {
+            for r in 0..n {
+                self.selected.remove(&(r, c));
+            }
+        } else {
+            if !mods.command {
+                self.selected.clear();
+            }
+            for cc in cols {
+                self.selected.extend((0..n).map(|r| (r, cc)));
+            }
+        }
+        if !mods.shift {
+            self.anchor = (0, c);
+        }
+        self.sel_col = Some(c);
+        self.sel_row = Some(self.sel_row.unwrap_or(0).min(n - 1));
+    }
+
+    fn select_all(&mut self) {
+        let (nr, nc) = (self.rows.len(), self.columns.len());
+        if nr == 0 || nc == 0 {
+            return;
+        }
+        self.selected = Self::cells_between((0, 0), (nr - 1, nc - 1)).collect();
+        if self.sel_row.is_none() {
+            self.sel_row = Some(0);
+            self.sel_col = Some(0);
+        }
+    }
+
+    /// Text of the selected cells: the cells of a row separated by a space,
+    /// one line per row. Just the cursor's cell when nothing else is selected.
+    fn selection_text(&self) -> Option<String> {
+        let cells: Vec<(usize, usize)> = if self.selected.is_empty() {
+            vec![(self.sel_row?, self.sel_col?)]
+        } else {
+            self.selected.iter().copied().collect()
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let mut cur_row = usize::MAX;
+        for (r, c) in cells {
+            let Some(v) = self.rows.get(r).and_then(|row| row.cur.get(c)) else { continue };
+            let v = v.clone().unwrap_or_else(|| "NULL".to_string());
+            if r == cur_row {
+                if let Some(l) = lines.last_mut() {
+                    l.push(' ');
+                    l.push_str(&v);
+                }
+            } else {
+                lines.push(v);
+                cur_row = r;
+            }
+        }
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     pub fn discard(&mut self) {
@@ -169,6 +375,7 @@ impl DataGrid {
             r.touched.iter_mut().for_each(|t| *t = false);
         }
         self.editing = None;
+        self.clear_selection();
     }
 
     fn set_cell(&mut self, r: usize, c: usize, val: Option<String>) {
@@ -275,10 +482,131 @@ impl DataGrid {
     }
 
     pub fn selection_label(&self) -> String {
+        if self.selected.len() > 1 {
+            let rows = self.selected_rows();
+            if rows.iter().all(|r| self.row_fully_selected(*r)) {
+                return match rows.len() {
+                    1 => "1 fila seleccionada".to_string(),
+                    n => format!("{n} filas seleccionadas"),
+                };
+            }
+            return format!("{} celdas seleccionadas", self.selected.len());
+        }
         match self.sel_row {
             Some(_) => "1 fila seleccionada".to_string(),
             None => String::new(),
         }
+    }
+
+    /// Keyboard of the grid when it has it (no text field focused, not editing):
+    /// arrows, Shift+arrows, Ctrl+arrows, Home / End, Ctrl+Home / Ctrl+End,
+    /// page keys, Tab / Shift+Tab, F2 or Enter to edit, Escape, Ctrl+A,
+    /// Ctrl+C and Ctrl+V. Returns the cell to start editing.
+    fn handle_keys(&mut self, ui: &egui::Ui, row_pitch: f32, clipboard: &mut Option<String>) -> Option<(usize, usize)> {
+        let (nr, nc) = (self.rows.len(), self.columns.len());
+        if nr == 0 || nc == 0 {
+            return None;
+        }
+        let (mods, keys, copy, paste) = ui.input(|i| {
+            let keys: Vec<Key> = [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+                Key::Home,
+                Key::End,
+                Key::PageUp,
+                Key::PageDown,
+                Key::Tab,
+                Key::F2,
+                Key::Enter,
+                Key::Escape,
+                Key::A,
+            ]
+            .into_iter()
+            .filter(|k| i.key_pressed(*k))
+            .collect();
+            let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+            let paste = i.events.iter().find_map(|e| match e {
+                egui::Event::Paste(t) => Some(t.clone()),
+                _ => None,
+            });
+            (i.modifiers, keys, copy, paste)
+        });
+        let ctrl = mods.command;
+        let shift = mods.shift;
+        let (r, c) = match (self.sel_row, self.sel_col) {
+            (Some(r), Some(c)) => (r.min(nr - 1), c.min(nc - 1)),
+            (Some(r), None) => (r.min(nr - 1), 0),
+            _ => {
+                // First key on a grid without a cursor: start at the first cell.
+                if keys.iter().any(|k| !matches!(k, Key::Escape | Key::A)) {
+                    self.set_cursor(0, 0, false);
+                }
+                return None;
+            }
+        };
+        let page = ((self.view_h / row_pitch).floor() as usize).max(1);
+        let mut edit = None;
+        for key in keys {
+            match key {
+                Key::ArrowUp => self.set_cursor(if ctrl { 0 } else { r.saturating_sub(1) }, c, shift),
+                Key::ArrowDown => self.set_cursor(if ctrl { nr - 1 } else { r + 1 }, c, shift),
+                Key::ArrowLeft => self.set_cursor(r, if ctrl { 0 } else { c.saturating_sub(1) }, shift),
+                Key::ArrowRight => self.set_cursor(r, if ctrl { nc - 1 } else { c + 1 }, shift),
+                Key::Home if ctrl => self.set_cursor(0, 0, shift),
+                Key::End if ctrl => self.set_cursor(nr - 1, nc - 1, shift),
+                Key::Home => self.set_cursor(r, 0, shift),
+                Key::End => self.set_cursor(r, nc - 1, shift),
+                Key::PageUp => self.set_cursor(r.saturating_sub(page), c, shift),
+                Key::PageDown => self.set_cursor(r + page, c, shift),
+                Key::Tab => {
+                    let (r2, c2) = step_cell(r, c, nr, nc, !shift);
+                    self.set_cursor(r2, c2, false);
+                }
+                Key::F2 | Key::Enter if !ctrl => edit = Some((r, c)),
+                Key::Escape => self.set_cursor(r, c, false),
+                Key::A if ctrl => self.select_all(),
+                _ => {}
+            }
+        }
+        if copy {
+            if let Some(t) = self.selection_text() {
+                ui.ctx().copy_text(t.clone());
+                *clipboard = Some(t);
+            }
+        }
+        if let Some(t) = paste {
+            // A single value pasted into the cursor's cell.
+            let t = t.trim_end_matches(['\r', '\n']).to_string();
+            self.set_cell(r, c, Some(t));
+        }
+        edit
+    }
+
+    /// Scroll offsets that bring the cursor's cell into view.
+    fn cursor_scroll(&self, row_pitch: f32, num_w: f32) -> (Option<f32>, Option<f32>) {
+        let (Some(r), Some(c)) = (self.sel_row, self.sel_col) else {
+            return (None, None);
+        };
+        let top = r as f32 * row_pitch;
+        let v = if top < self.v_offset {
+            Some(top)
+        } else if self.view_h > 0.0 && top + row_pitch > self.v_offset + self.view_h {
+            Some(top + row_pitch - self.view_h)
+        } else {
+            None
+        };
+        let left = num_w + self.col_widths[..c.min(self.col_widths.len())].iter().sum::<f32>();
+        let right = left + self.col_widths.get(c).copied().unwrap_or(0.0);
+        let h = if left - num_w < self.h_offset {
+            Some(left - num_w)
+        } else if self.view_w > 0.0 && right > self.h_offset + self.view_w {
+            Some(right - self.view_w)
+        } else {
+            None
+        };
+        (v, h)
     }
 
     pub fn show(
@@ -288,6 +616,7 @@ impl DataGrid {
         table: &str,
         current_order: &str,
         clipboard: &mut Option<String>,
+        keyboard: bool,
     ) -> Vec<GridAction> {
         let mut actions = Vec::new();
         let pg = self.pg;
@@ -322,16 +651,45 @@ impl DataGrid {
         self.col_widths = columns::widths(ui, cols_id, self.auto_widths.as_deref().unwrap_or(&[]));
         let total_w: f32 = num_w + self.col_widths.iter().sum::<f32>();
         let n_rows = self.rows.len();
+        let row_pitch = row_h + ui.spacing().item_spacing.y;
+        // Cells must not take the keyboard focus (egui would move it around
+        // with the arrows and Tab): the grid handles those keys itself.
+        let cell_sense = Sense { click: true, drag: false, focusable: false };
 
         // Requests collected while drawing, applied afterwards.
         let mut start_edit: Option<(usize, usize)> = None;
         let mut set_req: Option<(usize, usize, Option<String>)> = None;
         let mut remove_req: Option<usize> = None;
+        // After an edit closed with Tab / arrows: where the cursor goes.
+        let mut move_req: Option<(usize, usize)> = None;
+        let mut copy_req = false;
 
-        ScrollArea::horizontal()
+        if keyboard && self.editing.is_none() {
+            let focused = ui.ctx().memory(|m| m.focused());
+            let tab = ui.input(|i| i.key_pressed(Key::Tab));
+            if tab && self.focus_was_free && focused.is_some() && self.sel_row.is_some() {
+                // egui gave Tab to the first focusable widget: keep it in the grid.
+                ui.ctx().memory_mut(|m| m.stop_text_input());
+            }
+            // Only when nothing had the keyboard last frame either: the Enter
+            // that closes the WHERE box must not also open a cell editor.
+            if self.focus_was_free && ui.ctx().memory(|m| m.focused()).is_none() {
+                start_edit = self.handle_keys(ui, row_pitch, clipboard);
+            }
+        }
+        let (v_scroll, h_scroll) = if std::mem::take(&mut self.scroll_to_cursor) {
+            self.cursor_scroll(row_pitch, num_w)
+        } else {
+            (None, None)
+        };
+
+        let mut h_area = ScrollArea::horizontal()
             .id_salt(("grid_h", id_salt))
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+            .auto_shrink([false, false]);
+        if let Some(x) = h_scroll {
+            h_area = h_area.horizontal_scroll_offset(x.max(0.0));
+        }
+        let h_out = h_area.show(ui, |ui| {
                 let width = total_w.max(ui.available_width());
                 // Header
                 let (hdr, _) = ui.allocate_exact_size(Vec2::new(width, hdr_h), Sense::hover());
@@ -341,9 +699,10 @@ impl DataGrid {
                     Stroke::new(1.0, theme::BORDER_LIGHT()),
                 );
                 let mut x = hdr.left() + num_w;
+                let mut col_click: Option<(usize, Modifiers)> = None;
                 for (c, w) in self.col_widths.iter().enumerate() {
                     let cell = Rect::from_min_size(Pos2::new(x, hdr.top()), Vec2::new(*w, hdr_h));
-                    let resp = ui.interact(cell, ui.id().with(("hdr", id_salt, c)), Sense::click());
+                    let resp = ui.interact(cell, ui.id().with(("hdr", id_salt, c)), cell_sense);
                     if resp.hovered() {
                         ui.painter().rect_filled(cell, 0.0, theme::rgb(236, 240, 245));
                     }
@@ -394,11 +753,17 @@ impl DataGrid {
                         Stroke::new(1.0, theme::BORDER_LIGHT()),
                     );
                     if resp.clicked() {
-                        actions.push(GridAction::SetOrder(if current_order == asc {
-                            desc.clone()
+                        let mods = ui.input(|i| i.modifiers);
+                        if mods.command || mods.shift {
+                            // Ctrl / Shift + click selects the column instead of sorting.
+                            col_click = Some((c, mods));
                         } else {
-                            asc.clone()
-                        }));
+                            actions.push(GridAction::SetOrder(if current_order == asc {
+                                desc.clone()
+                            } else {
+                                asc.clone()
+                            }));
+                        }
                     }
                     resp.context_menu(|ui| {
                         ui.set_min_width(200.0);
@@ -422,6 +787,9 @@ impl DataGrid {
                     });
                     x += w;
                 }
+                if let Some((c, mods)) = col_click {
+                    self.click_column(c, mods);
+                }
                 columns::resize_handles(
                     ui,
                     cols_id,
@@ -431,22 +799,24 @@ impl DataGrid {
                     &mut self.col_widths,
                 );
 
-                ScrollArea::vertical()
+                let mut v_area = ScrollArea::vertical()
                     .id_salt(("grid_v", id_salt))
-                    .auto_shrink([false, false])
-                    .show_rows(ui, row_h, n_rows, |ui, range| {
+                    .auto_shrink([false, false]);
+                if let Some(y) = v_scroll {
+                    v_area = v_area.vertical_scroll_offset(y.max(0.0));
+                }
+                v_area.show_rows(ui, row_h, n_rows, |ui, range| {
                         for r in range {
                             let (rect, _) =
                                 ui.allocate_exact_size(Vec2::new(width, row_h), Sense::hover());
                             let removed = self.rows[r].removed;
                             let is_new = self.rows[r].is_new;
                             let row_selected = self.sel_row == Some(r);
+                            let row_full = self.row_fully_selected(r);
                             let bg = if removed {
                                 theme::rgb(253, 226, 226)
                             } else if is_new {
                                 theme::rgb(230, 247, 232)
-                            } else if row_selected {
-                                theme::SELECTION_BG()
                             } else if r % 2 == 1 {
                                 theme::rgb(248, 250, 252)
                             } else {
@@ -457,7 +827,11 @@ impl DataGrid {
                             // Row number / marker cell
                             let num_rect =
                                 Rect::from_min_size(rect.min, Vec2::new(num_w, row_h));
-                            ui.painter().rect_filled(num_rect, 0.0, theme::BG_HEADER());
+                            ui.painter().rect_filled(
+                                num_rect,
+                                0.0,
+                                if row_full { theme::SELECTION_BG() } else { theme::BG_HEADER() },
+                            );
                             if row_selected {
                                 let tc = Pos2::new(num_rect.right() - 9.0, num_rect.center().y);
                                 ui.painter().add(egui::Shape::convex_polygon(
@@ -482,11 +856,12 @@ impl DataGrid {
                             let num_resp = ui.interact(
                                 num_rect,
                                 ui.id().with(("rownum", id_salt, r)),
-                                Sense::click(),
+                                cell_sense,
                             );
-                            if num_resp.clicked() || num_resp.secondary_clicked() {
-                                self.sel_row = Some(r);
-                                self.sel_col = None;
+                            if num_resp.clicked() {
+                                self.click_row(r, ui.input(|i| i.modifiers));
+                            } else if num_resp.secondary_clicked() && !row_full {
+                                self.click_row(r, Modifiers::NONE);
                             }
                             num_resp.context_menu(|ui| {
                                 ui.set_min_width(220.0);
@@ -502,6 +877,10 @@ impl DataGrid {
                                     ui.close_menu();
                                 }
                                 ui.separator();
+                                if ui.add(egui::Button::new("Copiar").shortcut_text("Ctrl+C")).clicked() {
+                                    copy_req = true;
+                                    ui.close_menu();
+                                }
                                 if ui.button("Copiar fila (tabulaciones)").clicked() {
                                     ui.ctx().copy_text(self.row_as_tsv(r));
                                     ui.close_menu();
@@ -533,7 +912,7 @@ impl DataGrid {
                                     let row = &self.rows[r];
                                     !row.is_new && row.cur[c] != row.orig[c]
                                 };
-                                let cell_selected = row_selected && self.sel_col == Some(c);
+                                let cursor_cell = row_selected && self.sel_col == Some(c);
                                 if modified {
                                     ui.painter().rect_filled(
                                         cell,
@@ -541,7 +920,10 @@ impl DataGrid {
                                         theme::rgb(255, 243, 196),
                                     );
                                 }
-                                if cell_selected {
+                                if self.is_selected(r, c) && !removed {
+                                    ui.painter().rect_filled(cell, 0.0, theme::SELECTION_BG());
+                                }
+                                if cursor_cell {
                                     ui.painter().rect_stroke(
                                         cell.shrink(0.5),
                                         0.0,
@@ -587,11 +969,18 @@ impl DataGrid {
                                 let resp = ui.interact(
                                     cell,
                                     ui.id().with(("cell", id_salt, r, c)),
-                                    Sense::click(),
+                                    cell_sense,
                                 );
-                                if resp.clicked() || resp.secondary_clicked() {
-                                    self.sel_row = Some(r);
-                                    self.sel_col = Some(c);
+                                if resp.clicked() {
+                                    self.click_cell(r, c, ui.input(|i| i.modifiers));
+                                } else if resp.secondary_clicked() {
+                                    // A right click inside the selection keeps it (to copy it).
+                                    if self.is_selected(r, c) {
+                                        self.sel_row = Some(r);
+                                        self.sel_col = Some(c);
+                                    } else {
+                                        self.click_cell(r, c, Modifiers::NONE);
+                                    }
                                 }
                                 if resp.double_clicked() {
                                     start_edit = Some((r, c));
@@ -648,9 +1037,8 @@ impl DataGrid {
                                         .add(egui::Button::new("Copiar").shortcut_text("Ctrl+C"))
                                         .clicked()
                                     {
-                                        let t = value.clone().unwrap_or_else(|| "NULL".into());
-                                        ui.ctx().copy_text(t.clone());
-                                        *clipboard = Some(t);
+                                        // The whole selection (cells separated by a space).
+                                        copy_req = true;
                                         ui.close_menu();
                                     }
                                     ui.menu_button("Copiar como", |ui| {
@@ -783,12 +1171,38 @@ impl DataGrid {
                                         cell,
                                         egui::TextEdit::singleline(&mut ed.text)
                                             .id(ui.id().with(("editor", id_salt)))
-                                            .margin(Vec2::new(4.0, 2.0)),
+                                            .margin(Vec2::new(4.0, 2.0))
+                                            // Tab stays here: it ends the edit and moves to the next cell.
+                                            .lock_focus(true),
                                     );
+                                    let nav = if resp.has_focus() && ed.focused_once {
+                                        ui.input(|i| {
+                                            let (nr, nc) = (self.rows.len(), self.columns.len());
+                                            if i.key_pressed(Key::Tab) {
+                                                Some(step_cell(ed.row, ed.col, nr, nc, !i.modifiers.shift))
+                                            } else if i.key_pressed(Key::ArrowUp) {
+                                                Some((ed.row.saturating_sub(1), ed.col))
+                                            } else if i.key_pressed(Key::ArrowDown) {
+                                                Some(((ed.row + 1).min(nr - 1), ed.col))
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                    } else {
+                                        None
+                                    };
                                     if !ed.focused_once {
                                         resp.request_focus();
                                         ed.focused_once = true;
                                         self.editing = Some(ed);
+                                    } else if let Some(to) = nav {
+                                        // Tab / Shift+Tab / ↑ / ↓: keep the value and move.
+                                        let new_val = Some(ed.text.clone());
+                                        if self.rows[ed.row].cur[ed.col] != new_val {
+                                            set_req = Some((ed.row, ed.col, new_val));
+                                        }
+                                        ui.memory_mut(|m| m.surrender_focus(resp.id));
+                                        move_req = Some(to);
                                     } else if resp.lost_focus() {
                                         let cancelled = ui.input(|i| i.key_pressed(Key::Escape));
                                         if !cancelled {
@@ -805,18 +1219,40 @@ impl DataGrid {
                                 }
                             }
                         }
-                    });
+                    })
             });
+        let v_out = h_out.inner;
+        self.v_offset = v_out.state.offset.y;
+        self.view_h = v_out.inner_rect.height();
+        self.h_offset = h_out.state.offset.x;
+        self.view_w = h_out.inner_rect.width();
 
         if let Some((r, c, v)) = set_req {
             self.set_cell(r, c, v);
         }
+        if let Some((r, c)) = move_req {
+            self.set_cursor(r, c, false);
+        }
+        if copy_req {
+            if let Some(t) = self.selection_text() {
+                ui.ctx().copy_text(t.clone());
+                *clipboard = Some(t);
+            }
+        }
         if let Some(r) = remove_req {
-            self.sel_row = Some(r);
-            self.remove_selected();
+            // On a row of the selection it applies to all selected rows.
+            let rows = self.selected_rows();
+            if rows.contains(&r) {
+                self.remove_rows(&rows);
+            } else {
+                self.remove_rows(&[r]);
+            }
         }
         if let Some((r, c)) = start_edit {
             if !self.readonly[c] && !self.rows[r].removed {
+                if !self.is_selected(r, c) {
+                    self.set_cursor(r, c, false);
+                }
                 self.sel_row = Some(r);
                 self.sel_col = Some(c);
                 self.editing = Some(EditState {
@@ -831,7 +1267,27 @@ impl DataGrid {
                 ));
             }
         }
+        self.focus_was_free = ui.ctx().memory(|m| m.focused()).is_none();
         actions
+    }
+}
+
+/// Next (or previous) cell in reading order, wrapping to the next / previous row.
+fn step_cell(r: usize, c: usize, nr: usize, nc: usize, forward: bool) -> (usize, usize) {
+    if forward {
+        if c + 1 < nc {
+            (r, c + 1)
+        } else if r + 1 < nr {
+            (r + 1, 0)
+        } else {
+            (r, c)
+        }
+    } else if c > 0 {
+        (r, c - 1)
+    } else if r > 0 {
+        (r - 1, nc - 1)
+    } else {
+        (r, c)
     }
 }
 
@@ -840,5 +1296,68 @@ fn dialect_table(pg: bool, table: &str) -> String {
         Dialect::Pg.table("", table)
     } else {
         q(false, table)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid() -> DataGrid {
+        let v = |s: &str| Some(s.to_string());
+        DataGrid::from_page(TableDataPage {
+            columns: vec!["id".into(), "name".into(), "city".into()],
+            readonly: vec![false; 3],
+            pk_cols: vec![0],
+            rows: vec![
+                vec![v("1"), v("ana"), v("Lima")],
+                vec![v("2"), v("bob"), None],
+                vec![v("3"), v("eva"), v("Quito")],
+            ],
+            total_rows: 3,
+        })
+    }
+
+    #[test]
+    fn copy_selected_cells_space_separated() {
+        let mut g = grid();
+        g.set_cursor(0, 1, false);
+        g.set_cursor(1, 2, true); // Shift: rectangle (0,1)..(1,2)
+        assert_eq!(g.selection_text().unwrap(), "ana Lima\nbob NULL");
+        let ctrl = Modifiers { command: true, ..Default::default() };
+        g.click_cell(0, 1, Modifiers::NONE);
+        g.click_cell(2, 0, ctrl);
+        assert_eq!(g.selection_text().unwrap(), "ana\n3");
+    }
+
+    #[test]
+    fn row_and_column_selection() {
+        let mut g = grid();
+        g.click_row(1, Modifiers::NONE);
+        assert_eq!(g.selection_text().unwrap(), "2 bob NULL");
+        assert_eq!(g.selection_label(), "1 fila seleccionada");
+        g.click_row(2, Modifiers { shift: true, ..Default::default() });
+        assert_eq!(g.selected_rows(), vec![1, 2]);
+        g.click_column(1, Modifiers { command: true, ..Default::default() });
+        g.click_column(1, Modifiers { command: true, ..Default::default() });
+        assert!(!g.selected.iter().any(|(_, c)| *c == 1));
+    }
+
+    #[test]
+    fn tab_wraps_between_rows() {
+        assert_eq!(step_cell(0, 2, 3, 3, true), (1, 0));
+        assert_eq!(step_cell(1, 0, 3, 3, false), (0, 2));
+        assert_eq!(step_cell(2, 2, 3, 3, true), (2, 2));
+    }
+
+    #[test]
+    fn remove_and_restore_selected_rows() {
+        let mut g = grid();
+        g.click_row(0, Modifiers::NONE);
+        g.click_row(2, Modifiers { command: true, ..Default::default() });
+        g.remove_selected();
+        assert!(g.rows[0].removed && !g.rows[1].removed && g.rows[2].removed);
+        g.remove_selected();
+        assert!(!g.rows[0].removed && !g.rows[2].removed);
     }
 }

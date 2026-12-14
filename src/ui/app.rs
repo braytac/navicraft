@@ -339,6 +339,14 @@ pub struct NavicraftApp {
     sidebar_search: String,
     object_search: String,
     show_object_search: bool,
+    /// Ctrl+F: give the "Filtrar objetos" box the keyboard on the next frame.
+    focus_object_search: bool,
+    /// Letters typed over the table list to jump to a table (not a filter).
+    type_ahead: String,
+    /// When `type_ahead` last changed (egui time), to forget it after a pause.
+    type_ahead_at: f64,
+    /// Whether `type_ahead` matches no table.
+    type_ahead_miss: bool,
     sort_desc: bool,
     show_sidebar: bool,
     show_inspector: bool,
@@ -418,6 +426,10 @@ impl NavicraftApp {
             sidebar_search: String::new(),
             object_search: String::new(),
             show_object_search: false,
+            focus_object_search: false,
+            type_ahead: String::new(),
+            type_ahead_at: 0.0,
+            type_ahead_miss: false,
             sort_desc: false,
             show_sidebar: true,
             show_inspector: false,
@@ -1883,15 +1895,43 @@ impl NavicraftApp {
             }
             ObjAction::NewTable => self.open_new_table_design(&cid, &dbn),
             ObjAction::Drop(t) => {
-                let kind = "TABLE";
+                // "Eliminar" on one table of a multiple selection drops them all.
+                let sel = self.selected_tables();
+                let list = if sel.len() > 1 && sel.contains(&t) { sel } else { vec![t] };
+                let n = list.len();
+                let (title, message, ok_msg) = if n == 1 {
+                    let t = &list[0];
+                    (
+                        "Eliminar Tabla".to_string(),
+                        format!("¿Seguro que deseas eliminar `{dbn}`.`{t}`?"),
+                        format!("Se eliminó `{t}`."),
+                    )
+                } else {
+                    const SHOWN: usize = 15;
+                    let mut names: Vec<String> = list.iter().take(SHOWN).map(|t| format!("`{t}`")).collect();
+                    if n > SHOWN {
+                        names.push(format!("y {} más", n - SHOWN));
+                    }
+                    (
+                        "Eliminar Tablas".to_string(),
+                        format!(
+                            "¿Seguro que deseas eliminar estas {n} tablas de `{dbn}`?\n\n{}",
+                            names.join(", ")
+                        ),
+                        format!("Se eliminaron {n} tablas."),
+                    )
+                };
+                // One statement: MySQL and PostgreSQL then accept foreign keys
+                // between the tables dropped together, whatever their order.
+                let targets: Vec<String> = list.iter().map(|t| fq(t)).collect();
                 self.confirm = Some(ConfirmModal {
-                    title: "Eliminar Tabla".into(),
-                    message: format!("¿Seguro que deseas eliminar `{dbn}`.`{t}`?"),
+                    title,
+                    message,
                     action: ConfirmAction::Sql {
                         conn_id: cid.clone(),
                         db: None,
-                        stmts: vec![format!("DROP {kind} {}", fq(&t))],
-                        ok_msg: format!("Se eliminó `{t}`."),
+                        stmts: vec![format!("DROP TABLE {}", targets.join(", "))],
+                        ok_msg,
                         after: AfterJob::Objects(cid.clone(), dbn.clone()),
                     },
                 });
@@ -3311,11 +3351,24 @@ impl NavicraftApp {
                             self.show_object_search = !self.show_object_search;
                         }
                         if self.show_object_search {
-                            ui.add(
+                            let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.object_search)
+                                    .id(egui::Id::new("object_search_box"))
                                     .desired_width(150.0)
-                                    .hint_text("Filtrar objetos..."),
+                                    .hint_text("Filtrar objetos... (Ctrl+F)"),
                             );
+                            if std::mem::take(&mut self.focus_object_search) {
+                                resp.request_focus();
+                                // Select what was typed before, so typing replaces it.
+                                if let Some(mut st) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
+                                    let n = self.object_search.chars().count();
+                                    st.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                                        egui::text::CCursor::new(0),
+                                        egui::text::CCursor::new(n),
+                                    )));
+                                    st.store(ui.ctx(), resp.id);
+                                }
+                            }
                         }
                     });
                 });
@@ -3616,6 +3669,12 @@ impl NavicraftApp {
         let mut col_widths = columns::widths(ui, cols_id, &auto);
         let disp_sort = vis.iter().position(|&i| i == sort_col).unwrap_or(usize::MAX);
         let mut disp_new_sort = (disp_sort, sort_desc);
+        let order: Vec<String> = items.iter().map(|t| t.name.clone()).collect();
+        let (scroll_to, open) = self.table_list_keys(ui, &order);
+        if let Some(t) = open {
+            action = Some(ObjAction::Open(t));
+        }
+        let list_rect = ui.available_rect_before_wrap();
 
         ScrollArea::both()
             .id_salt("objects_table_grid")
@@ -3636,7 +3695,6 @@ impl NavicraftApp {
                 }
 
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
-                let order: Vec<String> = items.iter().map(|t| t.name.clone()).collect();
                 let sel_set: HashSet<String> = self.selected_tables().into_iter().collect();
                 for item in &items {
                     let selected = sel_set.contains(&item.name);
@@ -3645,6 +3703,9 @@ impl NavicraftApp {
                         Vec2::new(total_w.max(ui.available_width()), row_h),
                         Sense::click(),
                     );
+                    if scroll_to.as_deref() == Some(item.name.as_str()) {
+                        ui.scroll_to_rect(row_rect, None);
+                    }
                     if let Some(d) = self.demo.as_mut() {
                         if item.name == demo::DEMO_CONTEXT_ROW {
                             d.target_pos = Some(Pos2::new(row_rect.left() + 70.0, row_rect.center().y));
@@ -3731,7 +3792,149 @@ impl NavicraftApp {
                 });
             });
         self.obj_sort = new_sort;
+        self.draw_type_ahead(ui, list_rect);
         action
+    }
+
+    /// Keyboard over the table list when nothing else has it: arrows / Home /
+    /// End / page keys move the selection (Shift extends it), Enter opens the
+    /// table, and typing jumps to the first table whose name starts with (or
+    /// else contains) the letters typed so far, without filtering the list.
+    /// Escape, a mouse click or a pause of a few seconds forget the letters;
+    /// the selection stays where it is. Returns (table to scroll to, table to open).
+    fn table_list_keys(&mut self, ui: &egui::Ui, order: &[String]) -> (Option<String>, Option<String>) {
+        const FORGET_AFTER: f64 = 5.0;
+        let now = ui.input(|i| i.time);
+        if !self.type_ahead.is_empty()
+            && (now - self.type_ahead_at > FORGET_AFTER || ui.input(|i| i.pointer.any_pressed()))
+        {
+            self.type_ahead.clear();
+        }
+        if order.is_empty() || self.modal_open() || ui.ctx().wants_keyboard_input() {
+            return (None, None);
+        }
+        struct Keys {
+            typed: String,
+            back: bool,
+            esc: bool,
+            step: Option<isize>,
+            home: bool,
+            end: bool,
+            enter: bool,
+            shift: bool,
+        }
+        let k = ui.input(|i| {
+            let plain = !i.modifiers.command && !i.modifiers.alt;
+            let typed = if plain {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Text(t) => Some(t.as_str()),
+                        _ => None,
+                    })
+                    .collect()
+            } else {
+                String::new()
+            };
+            let page = 15;
+            let step = if i.key_pressed(Key::ArrowUp) {
+                Some(-1)
+            } else if i.key_pressed(Key::ArrowDown) {
+                Some(1)
+            } else if i.key_pressed(Key::PageUp) {
+                Some(-page)
+            } else if i.key_pressed(Key::PageDown) {
+                Some(page)
+            } else {
+                None
+            };
+            Keys {
+                typed,
+                back: i.key_pressed(Key::Backspace),
+                esc: i.key_pressed(Key::Escape),
+                step: step.filter(|_| plain),
+                home: plain && i.key_pressed(Key::Home),
+                end: plain && i.key_pressed(Key::End),
+                enter: plain && i.key_pressed(Key::Enter),
+                shift: i.modifiers.shift,
+            }
+        });
+        if k.esc {
+            self.type_ahead.clear();
+        }
+
+        // Type-ahead: jump, don't filter.
+        let mut search = false;
+        if !k.typed.is_empty() {
+            self.type_ahead.push_str(&k.typed);
+            search = true;
+        } else if k.back && !self.type_ahead.is_empty() {
+            self.type_ahead.pop();
+            search = !self.type_ahead.is_empty();
+        }
+        if search {
+            self.type_ahead_at = now;
+            let pat = self.type_ahead.to_lowercase();
+            let hit = order
+                .iter()
+                .find(|n| n.to_lowercase().starts_with(&pat))
+                .or_else(|| order.iter().find(|n| n.to_lowercase().contains(&pat)))
+                .cloned();
+            self.type_ahead_miss = hit.is_none();
+            if let Some(name) = hit {
+                self.click_table(&name, order, egui::Modifiers::NONE, false);
+                return (Some(name), None);
+            }
+            return (None, None);
+        }
+
+        let cur = self.selected_object.as_ref().and_then(|c| order.iter().position(|n| n == c));
+        let last = order.len() - 1;
+        let target = if let Some(step) = k.step {
+            Some(match cur {
+                Some(c) => (c as isize + step).clamp(0, last as isize) as usize,
+                None if step < 0 => last,
+                None => 0,
+            })
+        } else if k.home {
+            Some(0)
+        } else if k.end {
+            Some(last)
+        } else {
+            None
+        };
+        if let Some(t) = target {
+            self.type_ahead.clear();
+            let name = order[t].clone();
+            let mods = egui::Modifiers { shift: k.shift, ..Default::default() };
+            self.click_table(&name, order, mods, false);
+            return (Some(name), None);
+        }
+        if k.enter {
+            return (None, self.selected_object.clone().filter(|c| order.contains(c)));
+        }
+        (None, None)
+    }
+
+    /// The letters typed over a list, in a small box at its bottom-right corner.
+    fn draw_type_ahead(&self, ui: &egui::Ui, area: Rect) {
+        if self.type_ahead.is_empty() {
+            return;
+        }
+        let ctx = ui.ctx();
+        let left = 5.0 - (ctx.input(|i| i.time) - self.type_ahead_at);
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.05)));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("type_ahead")));
+        let color = if self.type_ahead_miss { theme::rgb(190, 40, 40) } else { theme::TEXT_PRIMARY() };
+        let galley = painter.layout_no_wrap(
+            format!("Ir a: {}", self.type_ahead),
+            egui::FontId::proportional(12.5),
+            color,
+        );
+        let size = galley.size() + Vec2::new(16.0, 8.0);
+        let rect = Rect::from_min_size(area.right_bottom() - size - Vec2::new(14.0, 10.0), size);
+        painter.rect(rect, 4.0, theme::BG_PANEL(), Stroke::new(1.0, theme::ACCENT_BLUE()));
+        painter.galley(rect.min + Vec2::new(8.0, 4.0), galley, color);
     }
 
     /// Connection whose users are shown: the selected one, if open and MySQL/MariaDB.
@@ -4176,6 +4379,7 @@ impl NavicraftApp {
         let mut import: Option<(String, String, String)> = None;
         let mut status: Option<(String, bool)> = None;
         let mut clipboard = self.clipboard.take();
+        let keyboard = !self.modal_open();
 
         if let Some(WorkspaceTab::TableData {
             conn_id,
@@ -4273,7 +4477,7 @@ impl NavicraftApp {
                     ui.add_space(8.0);
                     ui.label(RichText::new(err.as_str()).color(theme::rgb(168, 34, 34)));
                 } else if let Some(g) = grid.as_mut() {
-                    for act in g.show(ui, tab_id, table, order_by, &mut clipboard) {
+                    for act in g.show(ui, tab_id, table, order_by, &mut clipboard, keyboard) {
                         match act {
                             GridAction::SetOrder(o) => {
                                 *order_by = o;
@@ -5841,8 +6045,9 @@ impl NavicraftApp {
         }
     }
 
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if self.connection_dialog.is_some()
+    /// A dialog is open over the main window: it gets the keyboard.
+    fn modal_open(&self) -> bool {
+        self.connection_dialog.is_some()
             || self.prompt.is_some()
             || self.confirm.is_some()
             || self.import_wizard.is_some()
@@ -5850,7 +6055,10 @@ impl NavicraftApp {
             || self.transfer_dialog.is_some()
             || self.options_dialog.is_some()
             || self.export_cnx.is_some()
-        {
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        if self.modal_open() {
             return;
         }
         let typing = ctx.wants_keyboard_input();
@@ -5874,6 +6082,12 @@ impl NavicraftApp {
         let idx = self.active_tab_idx.min(self.tabs.len().saturating_sub(1));
         let tab_id = self.tabs[idx].key_id();
         let on_objects = idx == 0;
+
+        if on_objects && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
+            self.show_object_search = true;
+            self.focus_object_search = true;
+            self.type_ahead.clear();
+        }
 
         if ctrl_q {
             self.open_new_query_tab(None);

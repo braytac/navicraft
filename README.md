@@ -8,8 +8,8 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 
 - **Detección automática del tipo de servidor.** Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.
 - **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
-- **Columnas que se ajustan solas.** Todas las tablas (datos, diseño, listas de objetos, resultados de consultas, asistentes) ajustan el ancho de cada columna a su contenido al abrirse. Se pueden ensanchar o estrechar arrastrando el separador del título; doble clic en el separador vuelve al ajuste automático.
-- **Copia de varias tablas a la vez.** Ctrl+clic o Shift+clic para seleccionar varias tablas (Ctrl+A para todas), copiar (Ctrl+C) y pegar (Ctrl+V) en otra base de datos o conexión: el diálogo de transferencia se abre con todas ya marcadas.
+- **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
+- **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, y Ctrl+C copia solo lo seleccionado.
 
 ## Capturas
 
@@ -83,13 +83,17 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 ### Conexiones
 - Servidores MySQL, MariaDB y PostgreSQL. El tipo de servidor se detecta solo en la primera conexión y se muestra con su icono.
 - Túnel SSH con contraseña, clave pública o ambas, usando la configuración del sistema (`~/.ssh/config`, claves privadas y `known_hosts`).
+- «Confiar host» añade la clave del servidor a `known_hosts` también en Windows y macOS (con `ssh-keyscan` o, si este falla, con el propio `ssh`).
+- La prueba de conexión colorea el diagrama de la pestaña SSH (cliente, servidor SSH y base de datos): cables verdes donde hubo comunicación y una cruz roja en la etapa que falló.
 - SSL, juego de caracteres, tiempo de espera y filtro de bases de datos por conexión.
 - **Importar y exportar conexiones** en archivos `.ncx` (XML `<Connections Ver="1.5">`). Al exportar se eligen las conexiones y, con la casilla «Exportar Contraseña», si se incluyen las contraseñas cifradas; sin ella el archivo no lleva ninguna contraseña ni frase de paso.
 
 ### Exploración y datos
 - Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas, con búsqueda.
 - Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*).
+- En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
+- Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
 - Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
 - Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL.
 - Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*).

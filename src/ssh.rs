@@ -53,6 +53,63 @@ fn normalize_private_key_path(raw: &str) -> String {
     expanded
 }
 
+/// An OpenSSH tool (`ssh`, `ssh-keygen`, `ssh-keyscan`) run in the background:
+/// on Windows without flashing a console window over the app.
+fn command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Message for a tool that could not be started, with a hint when it is missing.
+fn spawn_error(program: &str, e: &std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        if cfg!(windows) {
+            format!(
+                "No se encontró «{program}». Instala el Cliente OpenSSH de Windows \
+                 (Configuración → Sistema → Características opcionales → Cliente OpenSSH) \
+                 y reinicia navicraft."
+            )
+        } else {
+            format!("No se encontró «{program}». Instala el cliente OpenSSH (openssh-client).")
+        }
+    } else {
+        format!("No se pudo ejecutar {program}: {e}")
+    }
+}
+
+/// A path as the value of an `ssh -o Option=value`: ssh splits that value
+/// like a config line, where `\` is an escape and spaces separate words, so
+/// Windows paths (`C:\Users\Ana María\...`) go with `/` and in quotes.
+fn ssh_opt_path(p: &Path) -> String {
+    let s = p.display().to_string().replace('\\', "/");
+    if s.contains(char::is_whitespace) {
+        format!("\"{s}\"")
+    } else {
+        s
+    }
+}
+
+/// Creates `~/.ssh` when missing (a fresh Windows or macOS account has none).
+fn ensure_ssh_dir() -> Result<PathBuf, String> {
+    let dir = ssh_dir();
+    if !dir.is_dir() {
+        fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
+    }
+    Ok(dir)
+}
+
 pub fn ssh_dir() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -184,7 +241,7 @@ pub fn resolve_ssh_host(host: &str) -> Option<SshHostEntry> {
     if trimmed.is_empty() {
         return None;
     }
-    let output = Command::new("ssh")
+    let output = command("ssh")
         .arg("-G")
         .arg(trimmed)
         .stdout(Stdio::piped())
@@ -251,11 +308,12 @@ pub fn check_known_host(host: &str, port: u16) -> KnownHostStatus {
         format!("[{resolved_host}]:{port}")
     };
 
-    let output = Command::new("ssh-keygen")
+    let output = command("ssh-keygen")
         .arg("-F")
         .arg(&query_target)
         .arg("-f")
         .arg(&kh)
+        .stdin(Stdio::null())
         .output();
 
     match output {
@@ -272,8 +330,32 @@ pub fn check_known_host(host: &str, port: u16) -> KnownHostStatus {
                 KnownHostStatus::NotTrusted
             }
         }
-        Err(e) => KnownHostStatus::Error(format!("No se pudo ejecutar ssh-keygen: {e}")),
+        // No ssh-keygen (e.g. Windows without the OpenSSH client): read the
+        // file ourselves. Hashed entries can't be matched this way.
+        Err(e) => match plain_known_host_key(&kh, &query_target) {
+            Some(kind) => KnownHostStatus::Trusted(format!("Confiado ({kind})")),
+            None if e.kind() == std::io::ErrorKind::NotFound => KnownHostStatus::NotTrusted,
+            None => KnownHostStatus::Error(spawn_error("ssh-keygen", &e)),
+        },
     }
+}
+
+/// Key type of a non-hashed `known_hosts` line for `target` (`host` or `[host]:port`).
+fn plain_known_host_key(kh: &Path, target: &str) -> Option<String> {
+    let text = fs::read_to_string(kh).ok()?;
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with('@') {
+            return None;
+        }
+        let mut parts = line.split_whitespace();
+        let hosts = parts.next()?;
+        let kind = parts.next()?;
+        hosts
+            .split(',')
+            .any(|h| h.eq_ignore_ascii_case(target))
+            .then(|| kind.to_string())
+    })
 }
 
 pub fn trust_host_key(host: &str, port: u16) -> Result<String, String> {
@@ -285,50 +367,127 @@ pub fn trust_host_key(host: &str, port: u16) -> Result<String, String> {
         .map(|r| r.hostname)
         .unwrap_or_else(|| host_only.to_string());
 
-    let dir = ssh_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear ~/.ssh: {e}"))?;
+    ensure_ssh_dir()?;
+    let kh = known_hosts_path();
 
-    let output = Command::new("ssh-keyscan")
+    // 1) ssh-keyscan, as on Linux.
+    let scan_err = match scan_host_keys(&resolved_host, port) {
+        Ok(key_lines) => {
+            append_known_hosts(&kh, &key_lines)?;
+            return Ok(format!(
+                "Se agregaron {} clave(s) de {resolved_host} a ~/.ssh/known_hosts.",
+                key_lines.len()
+            ));
+        }
+        Err(e) => e,
+    };
+
+    // 2) Some ssh-keyscan builds (Windows' in particular) fail or return
+    //    nothing. ssh itself can record the key: with StrictHostKeyChecking=
+    //    accept-new it saves it before authenticating, and the login attempt
+    //    is then refused at once (BatchMode, no keys, no prompts).
+    match accept_new_with_ssh(&resolved_host, port, &kh) {
+        Ok(()) => Ok(format!(
+            "Se agregó la clave de {resolved_host} a ~/.ssh/known_hosts."
+        )),
+        Err(ssh_err) => Err(format!("{scan_err}\n{ssh_err}")),
+    }
+}
+
+/// Public keys of the server, as `known_hosts` lines.
+fn scan_host_keys(host: &str, port: u16) -> Result<Vec<String>, String> {
+    let output = command("ssh-keyscan")
         .arg("-T")
         .arg("5")
         .arg("-p")
         .arg(port.to_string())
-        .arg(&resolved_host)
+        .arg(host)
+        .stdin(Stdio::null())
         .output()
-        .map_err(|e| format!("No se pudo ejecutar ssh-keyscan: {e}"))?;
-
-    if !output.status.success() {
-        let err = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Error escaneando clave del host: {}", err.trim()));
-    }
+        .map_err(|e| spawn_error("ssh-keyscan", &e))?;
     let scanned = String::from_utf8_lossy(&output.stdout);
-    let key_lines: Vec<&str> = scanned
+    let key_lines: Vec<String> = scanned
         .lines()
-        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_string)
         .collect();
     if key_lines.is_empty() {
-        return Err("El servidor SSH no devolvió ninguna clave pública.".to_string());
+        let err = String::from_utf8_lossy(&output.stderr);
+        let err = err.trim();
+        return Err(if err.is_empty() {
+            "El servidor SSH no devolvió ninguna clave pública (ssh-keyscan).".to_string()
+        } else {
+            format!("Error escaneando clave del host: {err}")
+        });
     }
+    Ok(key_lines)
+}
 
-    let kh = known_hosts_path();
+/// Appends lines to `known_hosts`, creating it if needed. A file whose last
+/// line has no newline (common when edited on Windows) gets one first, so the
+/// new key does not end up glued to the previous entry.
+fn append_known_hosts(kh: &Path, lines: &[String]) -> Result<(), String> {
+    let needs_newline = fs::read(kh)
+        .map(|b| b.last().is_some_and(|c| *c != b'\n'))
+        .unwrap_or(false);
     let mut file = fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&kh)
-        .map_err(|e| format!("No se pudo escribir ~/.ssh/known_hosts: {e}"))?;
-    for line in &key_lines {
-        writeln!(file, "{line}")
-            .map_err(|e| format!("Error guardando ~/.ssh/known_hosts: {e}"))?;
+        .open(kh)
+        .map_err(|e| format!("No se pudo escribir {}: {e}", kh.display()))?;
+    let mut text = String::new();
+    if needs_newline {
+        text.push('\n');
     }
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    file.write_all(text.as_bytes())
+        .map_err(|e| format!("Error guardando {}: {e}", kh.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&kh, fs::Permissions::from_mode(0o644));
+        let _ = fs::set_permissions(kh, fs::Permissions::from_mode(0o644));
     }
-    Ok(format!(
-        "Se agregaron {} clave(s) de {resolved_host} a ~/.ssh/known_hosts.",
-        key_lines.len()
-    ))
+    Ok(())
+}
+
+fn accept_new_with_ssh(host: &str, port: u16, kh: &Path) -> Result<(), String> {
+    let output = command("ssh")
+        .arg("-o")
+        .arg("BatchMode=yes")
+        .arg("-o")
+        .arg("StrictHostKeyChecking=accept-new")
+        .arg("-o")
+        .arg(format!("UserKnownHostsFile={}", ssh_opt_path(kh)))
+        .arg("-o")
+        .arg("ConnectTimeout=8")
+        .arg("-o")
+        .arg("PubkeyAuthentication=no")
+        .arg("-o")
+        .arg("PreferredAuthentications=password")
+        .arg("-p")
+        .arg(port.to_string())
+        .arg(host)
+        .arg("exit")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| spawn_error("ssh", &e))?;
+    // The login is expected to fail; what matters is whether the key was saved.
+    if matches!(check_known_host(host, port), KnownHostStatus::Trusted(_)) {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&output.stderr);
+    let err = err.trim();
+    Err(if err.is_empty() {
+        "ssh tampoco pudo registrar la clave del host.".to_string()
+    } else {
+        format!("ssh: {err}")
+    })
 }
 
 pub struct SshTunnel {
@@ -367,7 +526,7 @@ impl SshTunnel {
             return Err("El Host SSH está vacío.".to_string());
         }
 
-        let mut cmd = Command::new("ssh");
+        let mut cmd = command("ssh");
         cmd.arg("-N")
             .arg("-L")
             .arg(format!("127.0.0.1:{local_port}:{target_db_host}:{target_db_port}"))
@@ -403,7 +562,7 @@ impl SshTunnel {
             if !ssh_cfg.use_linux_ssh_config {
                 let kh = known_hosts_path();
                 cmd.arg("-o")
-                    .arg(format!("UserKnownHostsFile={}", kh.display()));
+                    .arg(format!("UserKnownHostsFile={}", ssh_opt_path(&kh)));
             }
             if ssh_cfg.auto_accept_new_host {
                 cmd.arg("-o").arg("StrictHostKeyChecking=accept-new");
@@ -472,7 +631,7 @@ impl SshTunnel {
 
         let mut child = cmd
             .spawn()
-            .map_err(|e| format!("No se pudo iniciar /usr/bin/ssh: {e}"))?;
+            .map_err(|e| spawn_error("ssh", &e))?;
 
         let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(5) as u64);
         loop {
@@ -591,4 +750,33 @@ fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
     f.write_all(body.as_bytes())
         .map_err(|e| format!("No se pudo escribir script askpass: {e}"))?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opt_path_is_safe_for_ssh_option_parsing() {
+        assert_eq!(
+            ssh_opt_path(Path::new(r"C:\Users\Ana María\.ssh\known_hosts")),
+            "\"C:/Users/Ana María/.ssh/known_hosts\""
+        );
+        assert_eq!(ssh_opt_path(Path::new("/home/a/.ssh/known_hosts")), "/home/a/.ssh/known_hosts");
+    }
+
+    #[test]
+    fn append_adds_missing_newline_and_plain_lookup_finds_it() {
+        let dir = std::env::temp_dir().join(format!("navicraft_kh_test_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kh = dir.join("known_hosts");
+        fs::write(&kh, "old.example ssh-ed25519 AAAA").unwrap(); // no trailing newline
+        append_known_hosts(&kh, &["[db.example]:2222 ssh-rsa BBBB".to_string()]).unwrap();
+        let text = fs::read_to_string(&kh).unwrap();
+        assert_eq!(text, "old.example ssh-ed25519 AAAA\n[db.example]:2222 ssh-rsa BBBB\n");
+        assert_eq!(plain_known_host_key(&kh, "[db.example]:2222").as_deref(), Some("ssh-rsa"));
+        assert_eq!(plain_known_host_key(&kh, "OLD.example").as_deref(), Some("ssh-ed25519"));
+        assert_eq!(plain_known_host_key(&kh, "db.example"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

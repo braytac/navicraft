@@ -229,7 +229,15 @@ fn open_pool_respecting_ssl(
     }
 }
 
-pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, String> {
+/// Why a connection test failed: in the SSH tunnel (the database was never
+/// reached) or at the database itself.
+#[derive(Debug, Clone)]
+pub struct TestFailure {
+    pub at_ssh: bool,
+    pub msg: String,
+}
+
+pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
     let mut _tunnel: Option<SshTunnel> = None;
     let (db_host, db_port) = if cfg.ssh.enabled {
         let target_host = if cfg.host.trim().is_empty() {
@@ -237,23 +245,25 @@ pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, String> {
         } else {
             cfg.host.trim()
         };
-        let t = SshTunnel::open(&cfg.ssh, target_host, cfg.port, cfg.timeout_secs)?;
+        let t = SshTunnel::open(&cfg.ssh, target_host, cfg.port, cfg.timeout_secs)
+            .map_err(|msg| TestFailure { at_ssh: true, msg })?;
         let lp = t.local_port;
         _tunnel = Some(t);
         ("127.0.0.1".to_string(), lp)
     } else {
         (cfg.host.trim().to_string(), cfg.port)
     };
+    let db_err = |msg: String| TestFailure { at_ssh: false, msg };
 
     if cfg.is_postgres() {
-        let (_hub, ver, _) = crate::pg::connect(cfg, &db_host, db_port)?;
+        let (_hub, ver, _) = crate::pg::connect(cfg, &db_host, db_port).map_err(db_err)?;
         let via = if cfg.ssh.enabled { " vía túnel SSH" } else { "" };
         return Ok(format!("Conexión exitosa{via} · Servidor: {ver}"));
     }
-    let mut conn = open_conn_respecting_ssl(cfg, &db_host, db_port)?;
+    let mut conn = open_conn_respecting_ssl(cfg, &db_host, db_port).map_err(db_err)?;
     let version: Option<String> = conn
         .query_first("SELECT VERSION()")
-        .map_err(|e| format!("Conectado, pero falló consulta de versión: {e}"))?;
+        .map_err(|e| db_err(format!("Conectado, pero falló consulta de versión: {e}")))?;
     let ver = version.unwrap_or_else(|| "desconocida".to_string());
     if cfg.ssh.enabled {
         Ok(format!("Conexión exitosa vía túnel SSH · Servidor: {ver}"))

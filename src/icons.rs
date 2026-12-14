@@ -300,16 +300,23 @@ pub fn draw_mini_table_icon(painter: &Painter, center: Pos2) {
     );
 }
 
-pub fn draw_diagram_client_icon(painter: &Painter, center: Pos2) {
-    let stroke = Stroke::new(1.8, Color32::from_rgb(156, 156, 156));
+/// `tint` replaces the grey outline (green / red after a connection test).
+pub fn draw_diagram_client_icon_tinted(painter: &Painter, center: Pos2, tint: Option<Color32>) {
+    let stroke = Stroke::new(1.8, tint.unwrap_or(Color32::from_rgb(156, 156, 156)));
+    if let Some(c) = tint {
+        painter.circle_filled(center, 13.0, c.gamma_multiply(0.14));
+    }
     painter.circle_stroke(center, 13.0, stroke);
     painter.circle_stroke(Pos2::new(center.x - 3.5, center.y - 4.0), 3.0, stroke);
     painter.circle_stroke(Pos2::new(center.x + 4.5, center.y - 3.0), 2.5, stroke);
 }
 
-pub fn draw_diagram_db_icon(painter: &Painter, center: Pos2) {
-    let stroke = Stroke::new(1.6, Color32::from_rgb(156, 156, 156));
+pub fn draw_diagram_db_icon_tinted(painter: &Painter, center: Pos2, tint: Option<Color32>) {
+    let stroke = Stroke::new(1.6, tint.unwrap_or(Color32::from_rgb(156, 156, 156)));
     let r = Rect::from_center_size(center, Vec2::new(22.0, 26.0));
+    if let Some(c) = tint {
+        painter.rect_filled(r, 4.0, c.gamma_multiply(0.14));
+    }
     painter.rect_stroke(r, 4.0, stroke);
     painter.line_segment(
         [Pos2::new(r.left(), center.y - 5.0), Pos2::new(r.right(), center.y - 5.0)],
@@ -321,9 +328,12 @@ pub fn draw_diagram_db_icon(painter: &Painter, center: Pos2) {
     );
 }
 
-pub fn draw_diagram_ssh_server_icon(painter: &Painter, center: Pos2) {
-    let stroke = Stroke::new(1.6, Color32::from_rgb(100, 100, 100));
+pub fn draw_diagram_ssh_server_icon_tinted(painter: &Painter, center: Pos2, tint: Option<Color32>) {
+    let stroke = Stroke::new(1.6, tint.unwrap_or(Color32::from_rgb(100, 100, 100)));
     let r = Rect::from_center_size(center, Vec2::new(18.0, 28.0));
+    if let Some(c) = tint {
+        painter.rect_filled(r, 1.5, c.gamma_multiply(0.14));
+    }
     painter.rect_stroke(r, 1.5, stroke);
     painter.line_segment(
         [Pos2::new(r.left() + 3.0, r.top() + 5.0), Pos2::new(r.right() - 3.0, r.top() + 5.0)],
