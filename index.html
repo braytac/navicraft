@@ -30,6 +30,10 @@
   .dl p { margin:0; color:var(--muted); font-size:.92rem; }
   .dl a.btn { margin-top:auto; display:inline-block; text-align:center; background:var(--accent); color:#fff; text-decoration:none; padding:8px 12px; border-radius:6px; font-weight:600; }
   .note { color:var(--muted); font-size:.9rem; }
+  .features { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; }
+  .feat { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; }
+  .feat h3 { margin:0 0 6px; font-size:1.05rem; }
+  .feat p { margin:0; color:var(--muted); font-size:.95rem; }
   code { background:var(--card); border:1px solid var(--line); padding:1px 5px; border-radius:4px; }
   footer { color:var(--muted); font-size:.85rem; padding-top:24px; padding-bottom:40px; }
   body.es [data-lang="en"] { display:none !important; }
@@ -66,6 +70,36 @@
     <p class="note">The app was built with Craft Anything from a single prompt. All development was done with the Claude Opus 5.5 model.</p>
   </div>
 
+  <h2 data-lang="es">Destacado</h2>
+  <h2 data-lang="en">Highlights</h2>
+
+  <div class="features">
+    <div class="feat">
+      <h3 data-lang="es">Detecta el tipo de servidor</h3>
+      <h3 data-lang="en">Detects the server type</h3>
+      <p data-lang="es">Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.</p>
+      <p data-lang="en">On the first connection navicraft works out whether the server is MySQL, MariaDB or PostgreSQL and shows its icon in the connection tree. No need to pick it by hand.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Tema y DPI en vivo</h3>
+      <h3 data-lang="en">Live theme and DPI</h3>
+      <p data-lang="es">Tema claro u oscuro y escala de DPI alto (100 % a 300 %) se cambian en <em>Herramientas → Opciones</em> y se aplican al instante, sin reiniciar la aplicación.</p>
+      <p data-lang="en">Light or dark theme and high-DPI scale (100 % to 300 %) are changed in <em>Tools → Options</em> and apply instantly, without restarting the app.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Columnas que se ajustan solas</h3>
+      <h3 data-lang="en">Self-fitting columns</h3>
+      <p data-lang="es">Todas las tablas ajustan el ancho de cada columna a su contenido al abrirse, y se pueden ensanchar o estrechar arrastrando el separador del título (doble clic para volver al ajuste automático).</p>
+      <p data-lang="en">Every table fits each column to its content when it opens, and columns can be widened or narrowed by dragging the title separator (double-click to go back to the automatic width).</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Copia varias tablas a la vez</h3>
+      <h3 data-lang="en">Copy several tables at once</h3>
+      <p data-lang="es">Selecciona tablas con Ctrl+clic o Shift+clic, copia y pega en otra conexión: el diálogo de transferencia se abre con todas ellas ya marcadas.</p>
+      <p data-lang="en">Select tables with Ctrl+click or Shift+click, copy and paste onto another connection: the transfer dialog opens with all of them already ticked.</p>
+    </div>
+  </div>
+
   <h2 data-lang="es">Capturas</h2>
   <h2 data-lang="en">Screenshots</h2>
   <p class="note" data-lang="es">Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.</p>
@@ -86,33 +120,33 @@
 
   <h2 data-lang="es">Descargar</h2>
   <h2 data-lang="en">Download</h2>
-  <p class="note" data-lang="es">Versión <strong>v0.2.1</strong> (última publicada en Releases).</p>
-  <p class="note" data-lang="en">Version <strong>v0.2.1</strong> (latest published release).</p>
+  <p class="note" data-lang="es">Versión <strong>v0.2.2</strong> (última publicada en Releases).</p>
+  <p class="note" data-lang="en">Version <strong>v0.2.2</strong> (latest published release).</p>
 
   <div class="downloads">
     <div class="dl">
       <h3>Linux · Ubuntu 22.04+</h3>
       <p data-lang="es">AppImage para Ubuntu 22.04 o posterior (glibc 2.35+).</p>
       <p data-lang="en">AppImage for Ubuntu 22.04 or later (glibc 2.35+).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.2/navicraft-0.2.2-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
     </div>
     <div class="dl">
       <h3>Linux · Arch Linux</h3>
       <p data-lang="es">AppImage compilado para Arch Linux (glibc reciente).</p>
       <p data-lang="en">AppImage built for Arch Linux (recent glibc).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1-x86_64-archlinux.AppImage">AppImage · Arch</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.2/navicraft-0.2.2-x86_64-archlinux.AppImage">AppImage · Arch</a>
     </div>
     <div class="dl">
       <h3>Windows 10/11 (64 bits)</h3>
       <p data-lang="es">Versión portable en ZIP.</p>
       <p data-lang="en">Portable ZIP version.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1-windows-x64-portable.zip">ZIP · Windows</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.2/navicraft-0.2.2-windows-x64-portable.zip">ZIP · Windows</a>
     </div>
     <div class="dl">
       <h3>macOS (Apple Silicon)</h3>
       <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
       <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.1/navicraft-0.2.1.dmg">DMG · macOS</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.2.2/navicraft-0.2.2.dmg">DMG · macOS</a>
     </div>
   </div>
   <p class="note" data-lang="es">En Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. Todas las versiones están en <a href="https://github.com/braytac/navicraft/releases">Releases</a>.</p>
