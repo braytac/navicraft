@@ -8,7 +8,7 @@ use crate::settings::{self, AppSettings, SCALE_METHODS};
 use crate::ui::connection_dialog::{ConnectionDialog, DialogOutcome};
 use crate::ui::data_grid::{DataGrid, GridAction};
 use crate::ui::design_editor::{ColAction, DesignEdit};
-use crate::ui::theme;
+use crate::ui::{columns, theme};
 use crate::ui::user_editor::{AccountEditor, EditorAction, SubTab as AcctTab};
 use crate::users::{self, Account, AccountDetails, AccountList, Flavor};
 use crate::db::{Backend as Pool, Dialect};
@@ -115,7 +115,7 @@ enum TreeAction {
     SelectDb(String, String),
     SelectCat(String, String, ObjectKind),
     ToggleCat(String, String, ObjectKind),
-    SelectItem(String, String, ObjectKind, String),
+    SelectItem(String, String, ObjectKind, String, bool),
     Obj(String, String, ObjAction),
     Connect(String),
     Disconnect(String),
@@ -324,6 +324,11 @@ pub struct NavicraftApp {
     selected_conn_id: Option<String>,
     selected_db: Option<String>,
     selected_object: Option<String>,
+    /// Tables selected together with Ctrl/Shift+click, for (connection, database).
+    multi_sel: Vec<String>,
+    multi_sel_ctx: Option<(String, String)>,
+    /// Last table clicked without Shift: start of a Shift+click range.
+    sel_anchor: Option<String>,
 
     active_kind: ObjectKind,
     tabs: Vec<WorkspaceTab>,
@@ -400,6 +405,9 @@ impl NavicraftApp {
             selected_conn_id,
             selected_db: None,
             selected_object: None,
+            multi_sel: Vec::new(),
+            multi_sel_ctx: None,
+            sel_anchor: None,
 
             active_kind: ObjectKind::Table,
             tabs: vec![WorkspaceTab::Objects],
@@ -1572,11 +1580,23 @@ impl NavicraftApp {
                 self.active_kind = k;
                 self.tree_level = 2;
             }
-            TreeAction::SelectItem(id, d, k, name) => {
+            TreeAction::SelectItem(id, d, k, name, secondary) => {
+                let same_place = self.active_kind == k
+                    && self.selected_conn_id.as_deref() == Some(id.as_str())
+                    && self.selected_db.as_deref() == Some(d.as_str());
                 self.select_database(ctx, &id, &d, false);
                 self.active_kind = k;
-                self.selected_object = Some(name);
                 self.tree_level = 3;
+                if k == ObjectKind::Table {
+                    let order: Vec<String> = self
+                        .current_db_objects()
+                        .map(|o| o.tables.iter().map(|t| t.name.clone()).collect())
+                        .unwrap_or_default();
+                    let mods = if same_place { ctx.input(|i| i.modifiers) } else { egui::Modifiers::NONE };
+                    self.click_table(&name, &order, mods, secondary);
+                } else {
+                    self.selected_object = Some(name);
+                }
             }
             TreeAction::Obj(id, d, a) => {
                 self.selected_conn_id = Some(id);
@@ -1719,6 +1739,93 @@ impl NavicraftApp {
         }
     }
 
+    fn sel_ctx_key(&self) -> (String, String) {
+        (
+            self.selected_conn_id.clone().unwrap_or_default(),
+            self.selected_db.clone().unwrap_or_default(),
+        )
+    }
+
+    /// Selected tables: the Ctrl/Shift+click selection when it still holds the
+    /// current object, otherwise just the current object.
+    fn selected_tables(&self) -> Vec<String> {
+        let Some(cur) = &self.selected_object else {
+            return Vec::new();
+        };
+        if self.multi_sel_ctx.as_ref() == Some(&self.sel_ctx_key()) && self.multi_sel.contains(cur) {
+            self.multi_sel.clone()
+        } else {
+            vec![cur.clone()]
+        }
+    }
+
+    /// Click on a table of a list shown in `order`: a plain click selects only
+    /// it, Ctrl+click adds or removes it, Shift+click selects the range from
+    /// the last clicked table. A right click keeps the selection it falls in.
+    fn click_table(&mut self, name: &str, order: &[String], mods: egui::Modifiers, secondary: bool) {
+        let key = self.sel_ctx_key();
+        if self.multi_sel_ctx.as_ref() != Some(&key) || !self.selected_object.as_ref().is_some_and(|c| self.multi_sel.contains(c)) {
+            self.multi_sel = self.selected_object.iter().cloned().collect();
+            self.multi_sel_ctx = Some(key);
+        }
+        let name_s = name.to_string();
+        if secondary {
+            if !self.multi_sel.contains(&name_s) {
+                self.multi_sel = vec![name_s.clone()];
+                self.sel_anchor = Some(name_s.clone());
+            }
+            self.selected_object = Some(name_s);
+            return;
+        }
+        if mods.shift {
+            let anchor = self.sel_anchor.clone().or_else(|| self.selected_object.clone());
+            let a = anchor.and_then(|a| order.iter().position(|n| *n == a));
+            if let (Some(a), Some(b)) = (a, order.iter().position(|n| n == name)) {
+                let range = order[a.min(b)..=a.max(b)].to_vec();
+                if mods.command {
+                    for n in range {
+                        if !self.multi_sel.contains(&n) {
+                            self.multi_sel.push(n);
+                        }
+                    }
+                } else {
+                    self.multi_sel = range;
+                }
+                self.selected_object = Some(name_s);
+                return;
+            }
+        }
+        if mods.command {
+            if let Some(i) = self.multi_sel.iter().position(|n| *n == name_s) {
+                self.multi_sel.remove(i);
+                self.selected_object = self.multi_sel.last().cloned();
+            } else {
+                self.multi_sel.push(name_s.clone());
+                self.selected_object = Some(name_s.clone());
+            }
+            self.sel_anchor = Some(name_s);
+            return;
+        }
+        self.multi_sel = vec![name_s.clone()];
+        self.sel_anchor = Some(name_s.clone());
+        self.selected_object = Some(name_s);
+    }
+
+    /// Selects every table of the current database (Ctrl+A).
+    fn select_all_tables(&mut self) {
+        let names: Vec<String> = self
+            .current_db_objects()
+            .map(|o| o.tables.iter().map(|t| t.name.clone()).collect())
+            .unwrap_or_default();
+        if names.is_empty() {
+            return;
+        }
+        self.multi_sel_ctx = Some(self.sel_ctx_key());
+        self.selected_object = names.first().cloned();
+        self.sel_anchor = names.first().cloned();
+        self.multi_sel = names;
+    }
+
     fn handle_obj_action(&mut self, ctx: &egui::Context, action: ObjAction) {
         let action = match action {
             ObjAction::NewAccount(_)
@@ -1744,6 +1851,9 @@ impl NavicraftApp {
             | ObjAction::AccountPrivs(_)
             | ObjAction::RefreshAccounts => {}
             ObjAction::CopyTables(list) => {
+                // "Copiar" on one table of a multiple selection copies them all.
+                let sel = self.selected_tables();
+                let list = if list.len() == 1 && sel.len() > 1 && sel.contains(&list[0]) { sel } else { list };
                 let list = if list.is_empty() {
                     self.current_db_objects()
                         .map(|o| o.tables.iter().map(|t| t.name.clone()).collect())
@@ -2299,7 +2409,11 @@ impl NavicraftApp {
                             if let Some(id) = text {
                                 self.pending_text_cmd = Some((id, TextCmd::Copy));
                             } else if let Some(name) = sel_obj {
-                                ctx.copy_text(name.clone());
+                                ctx.copy_text(if self.active_kind == ObjectKind::Table {
+                                    self.selected_tables().join("\n")
+                                } else {
+                                    name.clone()
+                                });
                                 if self.active_kind == ObjectKind::Table {
                                     self.handle_obj_action(ctx, ObjAction::CopyTables(vec![name]));
                                 }
@@ -2667,6 +2781,7 @@ impl NavicraftApp {
                 let conn_list = self.connections.clone();
 
                 let can_paste = self.table_clip.is_some();
+                let tree_sel: HashSet<String> = self.selected_tables().into_iter().collect();
                 let show_hidden = self.settings.show_hidden;
                 for (idx, cfg) in conn_list.iter().enumerate() {
                     let id = cfg.id.clone();
@@ -2854,7 +2969,8 @@ impl NavicraftApp {
                                 let item_sel = same_db
                                     && self.active_kind == cat
                                     && self.tree_level == 3
-                                    && self.selected_object.as_deref() == Some(name.as_str());
+                                    && (self.selected_object.as_deref() == Some(name.as_str())
+                                        || (cat == ObjectKind::Table && tree_sel.contains(&name)));
                                 let (resp, _) = tree_row(ui, 3, false, false, item_sel, &name, |p, c| {
                                     if sub == "PROCEDURE" {
                                         icons::draw_procedure_icon(p, c);
@@ -2865,7 +2981,13 @@ impl NavicraftApp {
                                 if resp.double_clicked() {
                                     act = Some(TreeAction::Obj(id.clone(), d.clone(), default_action(cat, &name, sub)));
                                 } else if resp.clicked() || resp.secondary_clicked() {
-                                    act = Some(TreeAction::SelectItem(id.clone(), d.clone(), cat, name.clone()));
+                                    act = Some(TreeAction::SelectItem(
+                                        id.clone(),
+                                        d.clone(),
+                                        cat,
+                                        name.clone(),
+                                        resp.secondary_clicked(),
+                                    ));
                                 }
                                 resp.context_menu(|ui| {
                                     if let Some(a) = object_menu(ui, cat, Some(&name), sub, can_paste, conn_pg) {
@@ -3251,14 +3373,13 @@ impl NavicraftApp {
     fn ui_generic_objects(&mut self, ui: &mut egui::Ui, kind: ObjectKind) -> Option<ObjAction> {
         let mut action: Option<ObjAction> = None;
         let filter = self.object_search.trim().to_ascii_lowercase();
-        let (headers, widths, rows): (Vec<&str>, Vec<f32>, Vec<(String, &'static str, Vec<String>)>) = {
+        let (headers, rows): (Vec<&str>, Vec<(String, &'static str, Vec<String>)>) = {
             let Some(o) = self.current_db_objects() else {
                 return None;
             };
             match kind {
                 ObjectKind::View => (
                     vec!["Nombre", "Comentario"],
-                    vec![260.0, 300.0],
                     o.views
                         .iter()
                         .map(|v| (v.name.clone(), "", vec![v.name.clone(), v.comment.clone()]))
@@ -3266,7 +3387,6 @@ impl NavicraftApp {
                 ),
                 ObjectKind::Function => (
                     vec!["Nombre", "Tipo", "Retorno", "Definidor", "Modificado", "Comentario"],
-                    vec![230.0, 120.0, 110.0, 160.0, 150.0, 200.0],
                     o.routines
                         .iter()
                         .map(|r| {
@@ -3288,7 +3408,6 @@ impl NavicraftApp {
                 ),
                 ObjectKind::Event => (
                     vec!["Nombre", "Estado", "Tipo", "Ejecución", "Comentario"],
-                    vec![230.0, 110.0, 120.0, 170.0, 220.0],
                     o.events
                         .iter()
                         .map(|e| {
@@ -3308,7 +3427,6 @@ impl NavicraftApp {
                 ),
                 ObjectKind::Query => (
                     vec!["Nombre", "Fecha Modificada (UTC)", "Tamaño"],
-                    vec![260.0, 190.0, 110.0],
                     o.queries
                         .iter()
                         .map(|q| {
@@ -3337,6 +3455,10 @@ impl NavicraftApp {
                 o
             }
         });
+        let cells: Vec<Vec<String>> = rows.iter().map(|r| r.2.clone()).collect();
+        let auto = fitted_widths(ui, &headers, &cells, 24.0);
+        let cols_id = egui::Id::new(("generic_objects_cols", kind as u8));
+        let mut widths = columns::widths(ui, cols_id, &auto);
         let total_w: f32 = widths.iter().sum();
         let can_paste = self.table_clip.is_some();
         let pg = self
@@ -3354,7 +3476,7 @@ impl NavicraftApp {
                     Vec2::new(total_w.max(ui.available_width()), 24.0),
                     Sense::click(),
                 );
-                sortable_header(ui, hdr, &hdr_resp, &widths, &headers, (sort_col, sort_desc), &mut new_sort);
+                sortable_header(ui, cols_id, hdr, &hdr_resp, &mut widths, &headers, (sort_col, sort_desc), &mut new_sort);
 
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
                 for (name, sub, cells) in &rows {
@@ -3463,7 +3585,6 @@ impl NavicraftApp {
             .unwrap_or(false);
         let mut new_sort = self.obj_sort;
 
-        let all_widths = [210.0, 130.0, 150.0, 125.0, 100.0, 95.0, 180.0];
         let all_headers = [
             "Nombre",
             "Valor de Auto Increm",
@@ -3474,8 +3595,25 @@ impl NavicraftApp {
             "Comentario",
         ];
         let vis: Vec<usize> = (0..7).filter(|&i| i == 0 || self.settings.visible_cols[i]).collect();
-        let col_widths: Vec<f32> = vis.iter().map(|&i| all_widths[i]).collect();
         let headers: Vec<&str> = vis.iter().map(|&i| all_headers[i]).collect();
+        let cell_rows: Vec<Vec<String>> = items
+            .iter()
+            .map(|t| {
+                let all = [
+                    t.name.clone(),
+                    t.auto_increment.map(|v| v.to_string()).unwrap_or_default(),
+                    t.update_time.clone(),
+                    t.formatted_data_length(),
+                    t.engine.clone(),
+                    t.rows.to_string(),
+                    t.comment.clone(),
+                ];
+                vis.iter().map(|&i| all[i].clone()).collect()
+            })
+            .collect();
+        let auto = fitted_widths(ui, &headers, &cell_rows, 24.0);
+        let cols_id = egui::Id::new(("objects_table_cols", vis.clone()));
+        let mut col_widths = columns::widths(ui, cols_id, &auto);
         let disp_sort = vis.iter().position(|&i| i == sort_col).unwrap_or(usize::MAX);
         let mut disp_new_sort = (disp_sort, sort_desc);
 
@@ -3490,7 +3628,7 @@ impl NavicraftApp {
                     Vec2::new(total_w.max(ui.available_width()), header_h),
                     Sense::click(),
                 );
-                sortable_header(ui, hdr_rect, &hdr_resp, &col_widths, &headers, (disp_sort, sort_desc), &mut disp_new_sort);
+                sortable_header(ui, cols_id, hdr_rect, &hdr_resp, &mut col_widths, &headers, (disp_sort, sort_desc), &mut disp_new_sort);
                 if disp_new_sort != (disp_sort, sort_desc) {
                     if let Some(&orig) = vis.get(disp_new_sort.0) {
                         new_sort = (orig, disp_new_sort.1);
@@ -3498,8 +3636,11 @@ impl NavicraftApp {
                 }
 
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
+                let order: Vec<String> = items.iter().map(|t| t.name.clone()).collect();
+                let sel_set: HashSet<String> = self.selected_tables().into_iter().collect();
                 for item in &items {
-                    let selected = self.selected_object.as_deref() == Some(&item.name);
+                    let selected = sel_set.contains(&item.name);
+                    let focused = self.selected_object.as_deref() == Some(&item.name);
                     let (row_rect, row_resp) = ui.allocate_exact_size(
                         Vec2::new(total_w.max(ui.available_width()), row_h),
                         Sense::click(),
@@ -3511,12 +3652,14 @@ impl NavicraftApp {
                     }
                     if selected {
                         ui.painter().rect_filled(row_rect, 0.0, theme::SELECTION_BG());
+                    }
+                    if focused {
                         ui.painter().rect_stroke(
                             Rect::from_min_size(row_rect.min, Vec2::new(col_widths[0], row_h)),
                             0.0,
                             Stroke::new(1.0, theme::SELECTION_BORDER()),
                         );
-                    } else if row_resp.hovered() {
+                    } else if !selected && row_resp.hovered() {
                         ui.painter()
                             .rect_filled(row_rect, 0.0, theme::rgb(245, 249, 253));
                     }
@@ -3544,7 +3687,8 @@ impl NavicraftApp {
 
                     for (i, w) in col_widths.iter().enumerate() {
                         let pad = if i == 0 { 24.0 } else { 6.0 };
-                        ui.painter().text(
+                        let cell = Rect::from_min_size(Pos2::new(cx, row_rect.top()), Vec2::new(*w, row_h));
+                        ui.painter().with_clip_rect(cell.shrink(1.0).intersect(ui.clip_rect())).text(
                             Pos2::new(cx + pad, row_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             vals[vis[i]],
@@ -3555,7 +3699,8 @@ impl NavicraftApp {
                     }
 
                     if row_resp.clicked() || row_resp.secondary_clicked() {
-                        self.selected_object = Some(item.name.clone());
+                        let mods = ui.input(|i| i.modifiers);
+                        self.click_table(&item.name, &order, mods, row_resp.secondary_clicked());
                     }
                     if row_resp.double_clicked() {
                         action = Some(ObjAction::Open(item.name.clone()));
@@ -3894,11 +4039,29 @@ impl NavicraftApp {
         let mut action = None;
         let items = self.visible_accounts();
         let roles = self.show_roles;
-        let (headers, widths): (Vec<&str>, Vec<f32>) = if roles {
-            (vec!["Nombre"], vec![320.0])
+        let headers: Vec<&str> = if roles {
+            vec!["Nombre"]
         } else {
-            (vec!["Nombre", "Usuario", "Host", "Plugin", "Bloqueada"], vec![260.0, 150.0, 150.0, 190.0, 90.0])
+            vec!["Nombre", "Usuario", "Host", "Plugin", "Bloqueada"]
         };
+        let account_cells = |a: &Account| -> Vec<String> {
+            let label = a.label();
+            if roles {
+                vec![label]
+            } else {
+                vec![
+                    label,
+                    a.name.clone(),
+                    a.host.clone(),
+                    a.plugin.clone(),
+                    if a.locked { "Sí".into() } else { "No".into() },
+                ]
+            }
+        };
+        let cell_rows: Vec<Vec<String>> = items.iter().map(|a| account_cells(a)).collect();
+        let auto = fitted_widths(ui, &headers, &cell_rows, 26.0);
+        let cols_id = egui::Id::new(("accounts_cols", roles));
+        let mut widths = columns::widths(ui, cols_id, &auto);
         let total_w: f32 = widths.iter().sum();
         ScrollArea::both()
             .id_salt("accounts_grid")
@@ -3908,7 +4071,7 @@ impl NavicraftApp {
                 let (hdr, hresp) =
                     ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), 24.0), Sense::click());
                 let mut dummy = (usize::MAX, false);
-                sortable_header(ui, hdr, &hresp, &widths, &headers, (usize::MAX, false), &mut dummy);
+                sortable_header(ui, cols_id, hdr, &hresp, &mut widths, &headers, (usize::MAX, false), &mut dummy);
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
                 for a in &items {
                     let label = a.label();
@@ -3926,21 +4089,12 @@ impl NavicraftApp {
                     } else {
                         icons::draw_user_icon(ui.painter(), ic);
                     }
-                    let vals: Vec<String> = if roles {
-                        vec![label.clone()]
-                    } else {
-                        vec![
-                            label.clone(),
-                            a.name.clone(),
-                            a.host.clone(),
-                            a.plugin.clone(),
-                            if a.locked { "Sí".into() } else { "No".into() },
-                        ]
-                    };
+                    let vals = account_cells(a);
                     let mut x = r.left();
                     for (i, w) in widths.iter().enumerate() {
                         let pad = if i == 0 { 26.0 } else { 6.0 };
-                        ui.painter().text(
+                        let cell = Rect::from_min_size(Pos2::new(x, r.top()), Vec2::new(*w, row_h));
+                        ui.painter().with_clip_rect(cell.shrink(1.0).intersect(ui.clip_rect())).text(
                             Pos2::new(x + pad, r.center().y),
                             egui::Align2::LEFT_CENTER,
                             &vals[i],
@@ -4008,21 +4162,10 @@ impl NavicraftApp {
             .id_salt("simple_objects_grid")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                egui::Grid::new("simple_obj_table")
-                    .striped(true)
-                    .min_col_width(130.0)
-                    .show(ui, |ui| {
-                        for h in headers {
-                            ui.label(RichText::new(*h).strong().size(12.0));
-                        }
-                        ui.end_row();
-                        for row in rows {
-                            for cell in row {
-                                ui.label(RichText::new(cell).size(12.0));
-                            }
-                            ui.end_row();
-                        }
-                    });
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let headers: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
+                let id = egui::Id::new(("simple_obj_cols", headers.clone()));
+                columns::text_table(ui, id, &headers, rows, 12.0, None);
             });
     }
 
@@ -5778,6 +5921,27 @@ impl NavicraftApp {
                 }
             }
         }
+        if on_objects && !typing && self.active_kind == ObjectKind::Table && self.selected_db.is_some() {
+            let (copy, paste, sel_all) = ctx.input(|i| {
+                (
+                    i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+                    i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))),
+                    i.modifiers.command && i.key_pressed(Key::A),
+                )
+            });
+            if sel_all {
+                self.select_all_tables();
+            }
+            if copy {
+                let list = self.selected_tables();
+                if !list.is_empty() {
+                    self.handle_obj_action(ctx, ObjAction::CopyTables(list));
+                }
+            }
+            if paste && self.table_clip.is_some() {
+                self.handle_obj_action(ctx, ObjAction::Paste(true));
+            }
+        }
         if on_objects && !typing && self.active_kind == ObjectKind::Table {
             let sel = self.selected_object.clone();
             if ctrl_n {
@@ -6091,6 +6255,7 @@ impl eframe::App for NavicraftApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        limit_frame_rate();
         self.apply_settings(ctx);
         self.run_demo(ctx);
         self.track_text_focus(ctx);
@@ -6169,6 +6334,27 @@ impl eframe::App for NavicraftApp {
         self.handle_shortcuts(ctx);
         self.handle_screenshot(ctx);
     }
+}
+
+/// Keeps continuous repaints (spinners, animations) at about 60 frames per
+/// second now that vsync is off. Sleeps at most one frame, so the event loop
+/// keeps answering the window system.
+fn limit_frame_rate() {
+    use std::cell::Cell;
+    use std::time::{Duration, Instant};
+    thread_local! {
+        static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+    }
+    const FRAME: Duration = Duration::from_micros(16_000);
+    LAST.with(|last| {
+        if let Some(prev) = last.get() {
+            let spent = prev.elapsed();
+            if spent < FRAME {
+                std::thread::sleep(FRAME - spent);
+            }
+        }
+        last.set(Some(Instant::now()));
+    });
 }
 
 /// Flat action-bar button with a small painted icon (0 open, 1 design, 2 new, 3 delete, 4 import, 5 export).
@@ -6383,32 +6569,18 @@ fn ui_result_table(ui: &mut egui::Ui, columns: &[String], rows: &[Vec<String>]) 
         .id_salt("data_result_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            egui::Grid::new("data_result_grid")
-                .striped(true)
-                .min_col_width(90.0)
-                .spacing([10.0, 4.0])
-                .show(ui, |ui| {
-                    for col in columns {
-                        ui.label(RichText::new(col).strong().size(12.0));
-                    }
-                    ui.end_row();
-                    for row in rows {
-                        for cell in row {
-                            let r = ui.add(
-                                egui::Label::new(RichText::new(cell).size(12.0)).sense(Sense::click()),
-                            );
-                            r.context_menu(|ui| {
-                                if menu_item(ui, true, "Copiar valor", "") {
-                                    ui.ctx().copy_text(cell.clone());
-                                }
-                                if menu_item(ui, true, "Copiar fila (tabulaciones)", "") {
-                                    ui.ctx().copy_text(row.join("\t"));
-                                }
-                            });
-                        }
-                        ui.end_row();
-                    }
-                });
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let id = egui::Id::new(("data_result_cols", columns.to_vec()));
+            let mut menu = |ui: &mut egui::Ui, r: usize, c: usize| {
+                let row = &rows[r];
+                if menu_item(ui, true, "Copiar valor", "") {
+                    ui.ctx().copy_text(row.get(c).cloned().unwrap_or_default());
+                }
+                if menu_item(ui, true, "Copiar fila (tabulaciones)", "") {
+                    ui.ctx().copy_text(row.join("\t"));
+                }
+            };
+            columns::text_table(ui, id, columns, rows, 12.0, Some(&mut menu));
         });
 }
 
@@ -6888,14 +7060,15 @@ fn compare_cells(a: &str, b: &str) -> std::cmp::Ordering {
 /// Header of the objects lists: click a column to sort it, click again to reverse.
 fn sortable_header(
     ui: &mut egui::Ui,
+    id: egui::Id,
     hdr: Rect,
     resp: &egui::Response,
-    widths: &[f32],
+    widths: &mut [f32],
     headers: &[&str],
     current: (usize, bool),
     new_sort: &mut (usize, bool),
 ) {
-    let p = ui.painter();
+    let p = ui.painter().clone();
     p.rect_filled(hdr, 0.0, theme::BG_HEADER());
     p.line_segment([hdr.left_bottom(), hdr.right_bottom()], Stroke::new(1.0, theme::BORDER_LIGHT()));
     let hover_x = resp.hover_pos().map(|h| h.x);
@@ -6942,6 +7115,22 @@ fn sortable_header(
             }
         }
     }
+    columns::resize_handles(ui, id, hdr.left(), hdr.top(), hdr.bottom(), widths);
+}
+
+/// Column widths fitted to the titles and the values of an objects list
+/// (`first_pad` leaves room for the icon of the first column).
+fn fitted_widths(ui: &egui::Ui, headers: &[&str], rows: &[Vec<String>], first_pad: f32) -> Vec<f32> {
+    headers
+        .iter()
+        .enumerate()
+        .map(|(i, h)| {
+            let pad = if i == 0 { first_pad + 8.0 } else { 14.0 };
+            let cells = columns::fit(ui, "", 12.0, rows.iter().map(|r| r[i].as_str()), 12.0, pad, 60.0);
+            // Title plus the sort arrow.
+            cells.max((columns::text_w(ui, h, 12.0) + 30.0).min(columns::MAX_AUTO_W))
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -6962,7 +7151,7 @@ struct TransferProfile {
 }
 
 fn transfer_profiles_path() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("navicraft").join("transfer_profiles.json"))
+    Some(settings::app_dir().join("transfer_profiles.json"))
 }
 
 fn read_transfer_profiles() -> std::collections::BTreeMap<String, TransferProfile> {

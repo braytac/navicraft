@@ -109,19 +109,9 @@ fn preview_table(ui: &mut egui::Ui, id: &str, headers: &[String], rows: &[Vec<St
         .fill(theme::BG_PANEL())
         .show(ui, |ui| {
             ScrollArea::both().id_salt(id).max_height(height).auto_shrink([false, true]).show(ui, |ui| {
-                egui::Grid::new((id, "g")).striped(true).spacing([14.0, 3.0]).show(ui, |ui| {
-                    for h in headers {
-                        ui.label(RichText::new(h).strong().size(11.5));
-                    }
-                    ui.end_row();
-                    for r in rows.iter().take(max_rows) {
-                        for c in r {
-                            let short: String = c.chars().take(40).collect();
-                            ui.label(RichText::new(short).size(11.5));
-                        }
-                        ui.end_row();
-                    }
-                });
+                ui.spacing_mut().item_spacing.y = 0.0;
+                let shown = &rows[..rows.len().min(max_rows)];
+                crate::ui::columns::text_table(ui, egui::Id::new((id, "cols")), headers, shown, 11.5, None);
             });
         });
 }

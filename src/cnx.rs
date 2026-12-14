@@ -132,7 +132,6 @@ fn b(v: bool) -> &'static str {
 /// Builds the XML text of a `.ncx` file.
 /// Without `with_passwords` every password / passphrase field is left empty.
 pub fn export(conns: &[ConnectionConfig], with_passwords: bool) -> String {
-    let home = dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from("~"));
     let mut x = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Connections Ver=\"1.5\">\n");
     for c in conns {
         let conn_type = if c.is_postgres() {
@@ -144,9 +143,7 @@ pub fn export(conns: &[ConnectionConfig], with_passwords: bool) -> String {
         };
         let save_pw = with_passwords && c.save_password && !c.password.is_empty();
         let pass = if save_pw { encrypt_password(&c.password) } else { String::new() };
-        let settings_path = home
-            .join(".config")
-            .join("navicraft")
+        let settings_path = crate::settings::app_dir()
             .join("Settings")
             .join("0")
             .join("0")

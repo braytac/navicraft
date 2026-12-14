@@ -3,8 +3,8 @@
 
 use crate::db::{Dialect, RowOp};
 use crate::models::TableDataPage;
-use crate::ui::theme;
-use egui::{Color32, Key, Pos2, Rect, ScrollArea, Sense, Stroke, Vec2};
+use crate::ui::{columns, theme};
+use egui::{Key, Pos2, Rect, ScrollArea, Sense, Stroke, Vec2};
 
 pub struct GridRow {
     pub orig: Vec<Option<String>>,
@@ -34,6 +34,8 @@ pub struct DataGrid {
     pub rows: Vec<GridRow>,
     pub total_rows: u64,
     col_widths: Vec<f32>,
+    /// Widths fitted to the titles and the loaded values, computed on the first frame.
+    auto_widths: Option<Vec<f32>>,
     pub sel_row: Option<usize>,
     pub sel_col: Option<usize>,
     editing: Option<EditState>,
@@ -101,20 +103,7 @@ pub fn generate_uuid() -> String {
 impl DataGrid {
     pub fn from_page(page: TableDataPage) -> Self {
         let n = page.columns.len();
-        let mut col_widths: Vec<f32> = page
-            .columns
-            .iter()
-            .map(|c| (c.chars().count() as f32 * 7.5 + 24.0).clamp(60.0, 320.0))
-            .collect();
-        for row in page.rows.iter().take(60) {
-            for (i, cell) in row.iter().enumerate() {
-                let len = cell.as_ref().map(|s| s.chars().count()).unwrap_or(6) as f32;
-                let w = (len * 7.0 + 16.0).clamp(60.0, 320.0);
-                if w > col_widths[i] {
-                    col_widths[i] = w;
-                }
-            }
-        }
+        let col_widths = vec![100.0; n];
         let rows = page
             .rows
             .into_iter()
@@ -133,6 +122,7 @@ impl DataGrid {
             rows,
             total_rows: page.total_rows,
             col_widths,
+            auto_widths: None,
             sel_row: None,
             sel_col: None,
             editing: None,
@@ -305,6 +295,31 @@ impl DataGrid {
         let hdr_h = 24.0;
         let num_w = 44.0;
         let font = egui::FontId::proportional(12.0);
+        if self.auto_widths.is_none() {
+            let auto: Vec<f32> = (0..self.columns.len())
+                .map(|c| {
+                    // Room for the key marker and the sort arrow next to the title.
+                    let extra = if self.pk_cols.contains(&c) { 12.0 } else { 0.0 } + 16.0;
+                    let title = columns::text_w(ui, &self.columns[c], 12.0) + extra;
+                    let cells = columns::fit(
+                        ui,
+                        "",
+                        12.0,
+                        self.rows.iter().map(|r| match &r.orig[c] {
+                            None => "(Null)",
+                            Some(s) => s.lines().next().unwrap_or(""),
+                        }),
+                        12.0,
+                        14.0,
+                        columns::MIN_W + 12.0,
+                    );
+                    cells.max((title + 12.0).min(columns::MAX_AUTO_W))
+                })
+                .collect();
+            self.auto_widths = Some(auto);
+        }
+        let cols_id = egui::Id::new(("data_grid_cols", table.to_string(), self.columns.clone()));
+        self.col_widths = columns::widths(ui, cols_id, self.auto_widths.as_deref().unwrap_or(&[]));
         let total_w: f32 = num_w + self.col_widths.iter().sum::<f32>();
         let n_rows = self.rows.len();
 
@@ -407,6 +422,14 @@ impl DataGrid {
                     });
                     x += w;
                 }
+                columns::resize_handles(
+                    ui,
+                    cols_id,
+                    hdr.left() + num_w,
+                    hdr.top(),
+                    hdr.bottom(),
+                    &mut self.col_widths,
+                );
 
                 ScrollArea::vertical()
                     .id_salt(("grid_v", id_salt))

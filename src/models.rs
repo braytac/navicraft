@@ -339,17 +339,15 @@ pub struct TableDataPage {
 }
 
 pub fn config_file_path() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    base.join("navicraft").join("connections.json")
+    crate::settings::app_dir().join("connections.json")
 }
 
 pub fn load_connections() -> Vec<ConnectionConfig> {
     let mut path = config_file_path();
     if !path.exists() {
         // Migrate connections saved by the previous program name.
-        let legacy = dirs::config_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("datadesk-sql")
+        let legacy = crate::settings::app_dir()
+            .with_file_name("datadesk-sql")
             .join("connections.json");
         if legacy.exists() {
             path = legacy;
@@ -455,17 +453,26 @@ fn safe_segment(s: &str) -> String {
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' || c == '.' { c } else { '_' })
         .collect();
-    if cleaned.is_empty() || cleaned.chars().all(|c| c == '.') {
-        "_".to_string()
+    // Windows drops trailing dots and spaces from file names.
+    let cleaned = cleaned.trim_end_matches(['.', ' ']).to_string();
+    if cleaned.is_empty() {
+        return "_".to_string();
+    }
+    // Names Windows reserves for devices, with or without an extension.
+    let stem = cleaned.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.len() == 4
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        format!("_{cleaned}")
     } else {
         cleaned
     }
 }
 
 pub fn queries_dir(conn_id: &str, db: &str) -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("navicraft")
+    crate::settings::app_dir()
         .join("queries")
         .join(safe_segment(conn_id))
         .join(safe_segment(db))

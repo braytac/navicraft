@@ -4,6 +4,13 @@ Gestor de bases de datos SQL de escritorio, similar a Navicat. Está escrito en 
 
 Es una aplicación creada con [Craft Anything](https://github.com/) a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.
 
+## Destacado
+
+- **Detección automática del tipo de servidor.** Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.
+- **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
+- **Columnas que se ajustan solas.** Todas las tablas (datos, diseño, listas de objetos, resultados de consultas, asistentes) ajustan el ancho de cada columna a su contenido al abrirse. Se pueden ensanchar o estrechar arrastrando el separador del título; doble clic en el separador vuelve al ajuste automático.
+- **Copia de varias tablas a la vez.** Ctrl+clic o Shift+clic para seleccionar varias tablas (Ctrl+A para todas), copiar (Ctrl+C) y pegar (Ctrl+V) en otra base de datos o conexión: el diálogo de transferencia se abre con todas ya marcadas.
+
 ## Capturas
 
 Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.
@@ -83,6 +90,7 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 - Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas, con búsqueda.
 - Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*).
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
+- Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
 - Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL.
 - Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*).
 - Editores de vistas, funciones, procedimientos y eventos.
@@ -93,7 +101,7 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
 ### Importación, exportación y transferencia
 - Asistentes de importación y exportación en txt, csv y xlsx.
-- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos).
+- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
 - Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles.
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
@@ -102,6 +110,16 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 - *Herramientas → Opciones*: **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
+
+## Dónde se guarda la configuración
+
+Conexiones, preferencias, consultas guardadas y perfiles de transferencia se guardan en la carpeta habitual de cada sistema:
+
+| Sistema | Carpeta |
+|---|---|
+| Linux | `~/.config/navicraft` (o `$XDG_CONFIG_HOME/navicraft`) |
+| macOS | `~/Library/Application Support/navicraft` |
+| Windows | `%APPDATA%\navicraft` |
 
 ## Requisitos para compilar
 
@@ -143,7 +161,7 @@ src/
   pg.rs          soporte de PostgreSQL
   users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
   cnx.rs         importar y exportar conexiones (.ncx)
-  settings.rs    preferencias (tema, escala, columnas, archivos recientes)
+  settings.rs    preferencias (tema, escala, columnas, archivos recientes) y carpeta de configuración
   transfer.rs    copia de tablas entre bases/servidores, importación y exportación
   fileio.rs      lectura y escritura de txt, csv y xlsx
   ssh.rs         túneles SSH

@@ -49,11 +49,23 @@ impl AppSettings {
     }
 }
 
+/// Folder of the program's own files, in each system's usual place:
+/// `~/.config/navicraft` on Linux (or `$XDG_CONFIG_HOME`),
+/// `~/Library/Application Support/navicraft` on macOS and
+/// `%APPDATA%\navicraft` on Windows. Falls back to a folder next to the
+/// executable, and to the current folder, when the system gives no such path.
+pub fn app_dir() -> PathBuf {
+    if let Some(d) = dirs::config_dir() {
+        return d.join("navicraft");
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("navicraft-data")))
+        .unwrap_or_else(|| PathBuf::from("navicraft-data"))
+}
+
 fn settings_path() -> PathBuf {
-    dirs::config_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("navicraft")
-        .join("settings.json")
+    app_dir().join("settings.json")
 }
 
 pub fn load() -> AppSettings {

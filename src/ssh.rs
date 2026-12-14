@@ -71,7 +71,8 @@ pub fn expand_tilde(path: &str) -> String {
             .display()
             .to_string();
     }
-    if let Some(rest) = trimmed.strip_prefix("~/") {
+    // `~\` too, as typed on Windows.
+    if let Some(rest) = trimmed.strip_prefix("~/").or_else(|| trimmed.strip_prefix("~\\")) {
         if let Some(home) = dirs::home_dir() {
             return home.join(rest).display().to_string();
         }

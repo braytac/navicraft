@@ -43,6 +43,14 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        // With vsync, swapping buffers blocks until the compositor sends a frame
+        // callback. Wayland compositors (Hyprland, among others) send none while
+        // the window is hidden on another workspace, so any repaint then froze
+        // the event loop; the window stopped answering the compositor's pings
+        // and the "application not responding" dialog appeared even though
+        // nothing was wrong. The app limits its own frame rate instead
+        // (see `NavicraftApp::limit_frame_rate`).
+        vsync: false,
         ..Default::default()
     };
 
