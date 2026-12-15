@@ -181,7 +181,7 @@ The script builds the release version, downloads `appimagetool` into `tools/` if
 
 ## Publishing a version
 
-Pushing a `v*` tag (for example `v0.3.3`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
+Pushing a `v*` tag (for example `v0.4.0`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
 
 ## Layout
 

@@ -1,7 +1,7 @@
 # Maintainer: braytac <https://github.com/braytac>
 # Prebuilt package: the binary of the Arch Linux AppImage of each release.
 pkgname=navicraft-bin
-pkgver=0.3.3
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Lightweight native Navicat alternative for MySQL, MariaDB and PostgreSQL: SSH tunnels, dual panel, data transfer, SQL autocomplete (prebuilt)"
 arch=('x86_64')
