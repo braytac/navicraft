@@ -617,9 +617,19 @@ pub struct ExportWizard {
     pub log: Log,
     pub running: bool,
     pub done: Option<Result<String, String>>,
+    /// Rows already loaded (result of a query) instead of a table:
+    /// column names and values (None = NULL).
+    pub rows: Option<Arc<(Vec<String>, Vec<Vec<Option<String>>>)>>,
 }
 
 impl ExportWizard {
+    /// Export of the rows of a query result, as shown (with their sort).
+    pub fn for_rows(conn_id: &str, db: &str, columns: Vec<String>, rows: Vec<Vec<Option<String>>>) -> Self {
+        let mut w = Self::new(conn_id, db, "Resultado de la consulta", "", "");
+        w.rows = Some(Arc::new((columns, rows)));
+        w
+    }
+
     pub fn new(conn_id: &str, db: &str, table: &str, where_clause: &str, order_by: &str) -> Self {
         Self {
             conn_id: conn_id.into(),
@@ -638,11 +648,16 @@ impl ExportWizard {
             log: Arc::new(Mutex::new(Vec::new())),
             running: false,
             done: None,
+            rows: None,
         }
     }
 
     fn suggested_path(&self) -> String {
-        let base = self.table.replace(['/', '.'], "_");
+        let base = if self.rows.is_some() {
+            "resultado_consulta".to_string()
+        } else {
+            self.table.replace(['/', '.'], "_")
+        };
         dirs::home_dir()
             .map(|h| h.join(format!("{base}.{}", self.format.ext())).display().to_string())
             .unwrap_or_default()
@@ -698,7 +713,11 @@ impl ExportWizard {
             0 => {
                 wizard_title(
                     ui,
-                    "Este asistente le permite exportar los datos de la tabla. ¿Qué formato de exportación desea?",
+                    if self.rows.is_some() {
+                        "Este asistente le permite exportar el resultado de la consulta. ¿Qué formato de exportación desea?"
+                    } else {
+                        "Este asistente le permite exportar los datos de la tabla. ¿Qué formato de exportación desea?"
+                    },
                 );
                 section(ui, "Exportar Tipo");
                 for f in FileFormat::ALL {
@@ -736,6 +755,9 @@ impl ExportWizard {
                     ui.label("Valor de NULL:");
                     ui.add(egui::TextEdit::singleline(&mut self.null_text).desired_width(120.0).hint_text("(vacío)"));
                     ui.end_row();
+                    if self.rows.is_some() {
+                        return;
+                    }
                     ui.label("Registros:");
                     ui.vertical(|ui| {
                         ui.radio_value(&mut self.use_filter, false, "Todos los registros");
@@ -752,7 +774,14 @@ impl ExportWizard {
             }
             _ => {
                 wizard_title(ui, "Pulse «Iniciar» para exportar.");
-                ui.label(format!("Origen: {}.{}\nDestino: {}", self.db, self.table, self.path));
+                match &self.rows {
+                    Some(r) => ui.label(format!(
+                        "Origen: resultado de la consulta ({} registro(s), en el orden mostrado)\nDestino: {}",
+                        r.1.len(),
+                        self.path
+                    )),
+                    None => ui.label(format!("Origen: {}.{}\nDestino: {}", self.db, self.table, self.path)),
+                };
                 ui.add_space(6.0);
                 run_log(ui, &self.log, &self.done, self.running, 170.0);
             }
@@ -1236,7 +1265,10 @@ impl TransferDialog {
     fn ui_options(&mut self, ui: &mut egui::Ui, conns: &[ConnInfo]) {
         let o = &mut self.opts;
         let kind_of = |id: &str| conns.iter().find(|c| c.id == id).map(|c| c.kind.clone()).unwrap_or_default();
-        let my_to_my = !kind_of(&self.src_conn).contains("Postgre") && !kind_of(&self.dst_conn).contains("Postgre");
+        let src_my = !kind_of(&self.src_conn).contains("Postgre");
+        let dst_my = !kind_of(&self.dst_conn).contains("Postgre");
+        let my_to_my = src_my && dst_my;
+        let same_engine = src_my == dst_my;
         ScrollArea::vertical().id_salt("tr_opts").auto_shrink([false, false]).show(ui, |ui| {
             ui.columns(2, |cols| {
                 let ui = &mut cols[0];
@@ -1245,44 +1277,115 @@ impl TransferDialog {
                 ui.add_enabled_ui(o.create_tables, |ui| {
                     ui.indent("tbl_opts", |ui| {
                         ui.checkbox(&mut o.include_indexes, "Incluir índices");
-                        ui.checkbox(&mut o.include_auto_increment, "Incluir incremento automático");
-                        ui.checkbox(&mut o.include_defaults, "Incluir valores por defecto");
-                        ui.add_enabled_ui(my_to_my, |ui| {
-                            ui.checkbox(&mut o.include_engine, "Incluir motor/tipo de tabla");
-                            ui.checkbox(&mut o.include_charset, "Incluir conjunto de caracteres");
+                        ui.checkbox(&mut o.include_foreign_keys, "Incluir restricciones de clave foránea");
+                        ui.add_enabled_ui(same_engine, |ui| {
+                            ui.checkbox(&mut o.include_checks, "Incluir comprobaciones")
+                                .on_disabled_hover_text("Solo entre servidores del mismo motor.");
                         });
+                        ui.add_enabled_ui(my_to_my, |ui| {
+                            ui.checkbox(&mut o.include_engine, "Incluir motor / tipo de tabla");
+                            ui.checkbox(&mut o.include_charset, "Incluir conjunto de caracteres").on_hover_text(
+                                "Destildado: las tablas y sus campos usan el conjunto de caracteres \
+                                 y la collation por defecto de la base de datos de destino.",
+                            );
+                        });
+                        ui.checkbox(&mut o.include_auto_increment, "Incluir incremento automático");
+                        ui.add_enabled_ui(my_to_my, |ui| {
+                            ui.checkbox(&mut o.include_other_options, "Incluir otras opciones de tabla")
+                                .on_hover_text("ROW_FORMAT, KEY_BLOCK_SIZE, STATS_..., CHECKSUM, etc.");
+                        });
+                        ui.add_enabled_ui(same_engine, |ui| {
+                            ui.checkbox(&mut o.include_triggers, "Incluir triggers")
+                                .on_disabled_hover_text("Solo entre servidores del mismo motor.");
+                        });
+                        ui.checkbox(&mut o.include_defaults, "Incluir valores por defecto");
                     });
                 });
-                ui.add_space(4.0);
-                ui.label("Convertir nombre de objeto a:");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut o.name_case, NameCase::Keep, "Sin cambios");
-                    ui.radio_value(&mut o.name_case, NameCase::Lower, "Minúscula");
-                    ui.radio_value(&mut o.name_case, NameCase::Upper, "Mayúsculas");
+                let mut convert = o.name_case != NameCase::Keep;
+                if ui.checkbox(&mut convert, "Convertir nombre de objeto a").changed() {
+                    o.name_case = if convert { NameCase::Lower } else { NameCase::Keep };
+                }
+                ui.add_enabled_ui(convert, |ui| {
+                    ui.indent("name_case", |ui| {
+                        ui.radio_value(&mut o.name_case, NameCase::Lower, "Minúscula");
+                        ui.radio_value(&mut o.name_case, NameCase::Upper, "Mayúsculas");
+                    });
                 });
-                section(ui, "Otras opciones");
-                ui.checkbox(&mut o.continue_on_error, "Continuar en error");
-                ui.checkbox(&mut o.create_target_db, "Crear Base de datos de destino si no existe");
-                ui.add_enabled_ui(my_to_my, |ui| {
-                    ui.checkbox(&mut o.use_show_create, "Utilice DDL de SHOW CREATE TABLE");
-                });
-                ui.checkbox(&mut o.drop_target_first, "Eliminar objetos de destino antes de crear");
 
                 let ui = &mut cols[1];
                 section(ui, "Opciones de Registro");
                 ui.checkbox(&mut o.create_records, "Crear Registros");
                 ui.add_enabled_ui(o.create_records, |ui| {
                     ui.indent("rec_opts", |ui| {
-                        ui.checkbox(&mut o.use_transaction, "Usar Transacción (por lote)");
+                        ui.checkbox(&mut o.lock_target, "Bloquear tablas de destino");
+                        ui.add_enabled_ui(!o.single_transaction, |ui| {
+                            ui.checkbox(&mut o.use_transaction, "Usar Transacción")
+                                .on_hover_text("Una transacción por lote de registros.");
+                        });
                         ui.checkbox(&mut o.complete_inserts, "Utilizar comandos de inserción completos");
-                        ui.checkbox(&mut o.extended_inserts, "Utilizar comandos de inserción extendidos");
+                        ui.checkbox(&mut o.extended_inserts, "Utilizar comandos de inserción prolongados");
                         ui.add_enabled_ui(o.extended_inserts, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.label("Registros por comando:");
-                                ui.add(egui::DragValue::new(&mut o.rows_per_insert).range(1..=5000));
+                            ui.indent("ext_opts", |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.checkbox(&mut o.limit_statement_size, "Tamaño máximo de la sentencia:");
+                                    ui.add_enabled(
+                                        o.limit_statement_size,
+                                        egui::DragValue::new(&mut o.max_statement_kb).range(16..=16384),
+                                    );
+                                    ui.label("KB");
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("Registros por sentencia:");
+                                    ui.add(egui::DragValue::new(&mut o.rows_per_insert).range(1..=5000));
+                                });
                             });
                         });
+                        ui.add_enabled_ui(dst_my, |ui| {
+                            ui.checkbox(&mut o.delayed_inserts, "Utilizar comandos de inserción retrasados")
+                                .on_hover_text("INSERT DELAYED (si el motor de la tabla no lo admite, se usa INSERT).")
+                                .on_disabled_hover_text("Solo MySQL / MariaDB.");
+                        });
+                        if ui.checkbox(&mut o.insert_ignore, "Utilice el ignorar en sentencias de inserción")
+                            .on_hover_text(if dst_my { "INSERT IGNORE" } else { "ON CONFLICT DO NOTHING" })
+                            .changed()
+                            && o.insert_ignore
+                        {
+                            o.insert_replace = false;
+                        }
+                        if ui.checkbox(&mut o.insert_replace, "Utilice el reemplazo en sentencias de inserción")
+                            .on_hover_text(if dst_my { "REPLACE INTO" } else { "ON CONFLICT (clave primaria) DO UPDATE" })
+                            .changed()
+                            && o.insert_replace
+                        {
+                            o.insert_ignore = false;
+                        }
+                        ui.checkbox(&mut o.hex_blob, "Utilizar formato hexadecimal de BLOB").on_hover_text(
+                            "Destildado: los datos binarios que son texto legible se escriben como texto; \
+                             el resto, en hexadecimal.",
+                        );
                     });
+                });
+
+                section(ui, "Otras opciones");
+                ui.checkbox(&mut o.continue_on_error, "Continuar en error");
+                ui.checkbox(&mut o.lock_source, "Bloquear tablas de origen");
+                ui.checkbox(&mut o.create_target_db, "Crear Base de datos de destino / esquema si no existe");
+                ui.add_enabled_ui(my_to_my, |ui| {
+                    ui.checkbox(&mut o.use_show_create, "Utilice DDL para SHOW CREATE TABLE");
+                    ui.add_enabled_ui(o.create_tables && o.include_triggers, |ui| {
+                        ui.checkbox(&mut o.include_definer, "Incluir definidor")
+                            .on_hover_text("DEFINER de los triggers copiados.");
+                    });
+                });
+                ui.add_enabled_ui(o.create_records, |ui| {
+                    ui.checkbox(&mut o.single_transaction, "Utilizar transacción única").on_hover_text(
+                        "Todos los registros en una sola transacción: si la transferencia se detiene, \
+                         no queda ningún registro copiado.",
+                    );
+                });
+                ui.checkbox(&mut o.drop_target_first, "Eliminar objetos de destino antes de crear");
+                ui.add_enabled_ui(o.create_records && !o.drop_target_first, |ui| {
+                    ui.checkbox(&mut o.empty_target, "Vaciar tablas de destino antes de crear registros");
                 });
             });
         });

@@ -388,7 +388,8 @@ pub struct TableDesignData {
 #[derive(Debug, Clone)]
 pub struct QueryResult {
     pub columns: Vec<String>,
-    pub rows: Vec<Vec<String>>,
+    /// `None` = SQL NULL.
+    pub rows: Vec<Vec<Option<String>>>,
     pub affected_rows: u64,
     pub elapsed_ms: u128,
     pub message: String,

@@ -885,7 +885,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
     let mut executed_count = 0usize;
 
     for stmt in statements {
-        let err = |msg: String, columns: Vec<String>, rows: Vec<Vec<String>>, affected: u64| QueryResult {
+        let err = |msg: String, columns: Vec<String>, rows: Vec<Vec<Option<String>>>, affected: u64| QueryResult {
             columns,
             rows,
             affected_rows: affected,
@@ -920,10 +920,11 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                             Ok(row) => {
                                 let mut cells = Vec::with_capacity(cols.len());
                                 for i in 0..cols.len() {
-                                    let cell = row
-                                        .get::<Value, _>(i)
-                                        .map(|v| format_mysql_value(&v))
-                                        .unwrap_or_default();
+                                    let cell = match row.get::<Value, _>(i) {
+                                        Some(Value::NULL) => None,
+                                        Some(v) => Some(format_mysql_value(&v)),
+                                        None => Some(String::new()),
+                                    };
                                     cells.push(cell);
                                 }
                                 rows.push(cells);
@@ -2071,4 +2072,142 @@ pub fn table_column_names(b: &Backend, db: &str, table: &str) -> Result<Vec<Stri
     );
     let (_, rows) = query_rows(b, None, &sql)?;
     Ok(rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
+}
+
+// ---------------------------------------------------------------------------
+// SQL editor autocompletion
+// ---------------------------------------------------------------------------
+
+fn first_column(rows: Rows) -> Vec<String> {
+    rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect()
+}
+
+/// Tables and views of a database, for the SQL editor's autocompletion
+/// (PostgreSQL: "schema.table" outside public).
+pub fn completion_tables(b: &Backend, db: &str) -> Result<Vec<String>, String> {
+    match b {
+        Backend::Pg(_) => {
+            let (_, rows) = query_rows(
+                b,
+                Some(db),
+                "SELECT CASE WHEN n.nspname = 'public' THEN c.relname ELSE n.nspname || '.' || c.relname END \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE c.relkind IN ('r','p','v','m','f') AND n.nspname NOT IN ('pg_catalog','information_schema') \
+                 AND n.nspname NOT LIKE 'pg_toast%' ORDER BY n.nspname <> 'public', 1",
+            )?;
+            Ok(first_column(rows))
+        }
+        Backend::My(_) => {
+            let (_, rows) = query_rows(
+                b,
+                None,
+                &format!(
+                    "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} ORDER BY TABLE_NAME",
+                    quote_sql_string(db)
+                ),
+            )?;
+            Ok(first_column(rows))
+        }
+    }
+}
+
+/// Columns of a table or view, in order, for the SQL editor's autocompletion.
+pub fn completion_columns(b: &Backend, db: &str, table: &str) -> Result<Vec<String>, String> {
+    match b {
+        Backend::Pg(_) => {
+            let (schema, name) = match table.split_once('.') {
+                Some((s, t)) if !s.is_empty() && !t.is_empty() => (s, t),
+                _ => ("public", table),
+            };
+            let sql = format!(
+                "SELECT a.attname FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = {} AND c.relname = {} AND a.attnum > 0 AND NOT a.attisdropped \
+                 ORDER BY a.attnum",
+                Dialect::Pg.lit(Some(schema)),
+                Dialect::Pg.lit(Some(name))
+            );
+            let (_, rows) = query_rows(b, Some(db), &sql)?;
+            Ok(first_column(rows))
+        }
+        Backend::My(_) => table_column_names(b, db, table),
+    }
+}
+
+/// Words the server accepts: its keyword list plus, on MySQL/MariaDB, the
+/// statement and function names of the server help (when it is installed).
+/// Every source is optional: what fails is skipped.
+pub fn sql_keywords(b: &Backend) -> Vec<String> {
+    let mut words = Vec::new();
+    let sources: &[&str] = match b {
+        Backend::Pg(_) => &["SELECT upper(word) FROM pg_get_keywords()"],
+        Backend::My(_) => &[
+            "SELECT UPPER(WORD) FROM information_schema.KEYWORDS",
+            "SELECT UPPER(FUNCTION) FROM information_schema.SQL_FUNCTIONS",
+            "SELECT name FROM mysql.help_topic",
+        ],
+    };
+    for sql in sources {
+        if let Ok((_, rows)) = query_rows(b, None, sql) {
+            words.extend(first_column(rows));
+        }
+    }
+    words
+}
+
+// ---------------------------------------------------------------------------
+// Sessions: one connection kept for a whole job
+// ---------------------------------------------------------------------------
+
+/// One connection held for a whole job, so session state (transactions,
+/// LOCK TABLES, SET ...) lasts between statements. Pooled helpers like
+/// `run_statements` may use a different connection on each call.
+pub enum Session {
+    My(mysql::PooledConn),
+    Pg(postgres::Client),
+}
+
+impl Session {
+    pub fn open(b: &Backend, db: Option<&str>) -> Result<Session, String> {
+        match b {
+            Backend::My(pool) => {
+                let mut conn = pool
+                    .get_conn()
+                    .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+                if let Some(d) = db.filter(|d| !d.is_empty()) {
+                    conn.query_drop(format!("USE {}", backtick_ident(d)))
+                        .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+                }
+                Ok(Session::My(conn))
+            }
+            Backend::Pg(h) => Ok(Session::Pg(h.dedicated(db)?)),
+        }
+    }
+
+    /// Runs one statement (or several, on PostgreSQL) without reading rows.
+    pub fn exec(&mut self, sql: &str) -> Result<(), String> {
+        match self {
+            Session::My(c) => c.query_drop(sql).map_err(|e| format!("{e}\n\nSQL: {}", sql_excerpt(sql))),
+            Session::Pg(c) => c
+                .batch_execute(sql)
+                .map_err(|e| format!("{}\n\nSQL: {}", crate::pg::err_text(&e), sql_excerpt(sql))),
+        }
+    }
+
+    /// Runs one query and returns column names and text values (None = NULL).
+    pub fn query(&mut self, sql: &str) -> Result<(Vec<String>, Rows), String> {
+        match self {
+            Session::Pg(c) => crate::pg::query(c, sql),
+            Session::My(conn) => {
+                let res = conn.query_iter(sql).map_err(|e| e.to_string())?;
+                let cols: Vec<String> = res.columns().as_ref().iter().map(|c| c.name_str().to_string()).collect();
+                let mut rows = Vec::new();
+                for r in res {
+                    let r = r.map_err(|e| format!("Error leyendo fila: {e}"))?;
+                    rows.push((0..cols.len()).map(|i| mysql_text(r.get::<Value, _>(i).unwrap_or(Value::NULL))).collect());
+                }
+                Ok((cols, rows))
+            }
+        }
+    }
 }

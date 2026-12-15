@@ -13,6 +13,8 @@ pub struct GridRow {
     pub touched: Vec<bool>,
     pub is_new: bool,
     pub removed: bool,
+    /// Position the row arrived in (to undo a local sort).
+    pub seq: usize,
 }
 
 impl GridRow {
@@ -56,6 +58,11 @@ pub struct DataGrid {
     editing: Option<EditState>,
     /// PostgreSQL quoting instead of MySQL.
     pub pg: bool,
+    /// Result of a query: read only, sorted here (not by the server),
+    /// no table behind it.
+    pub local: bool,
+    /// Form view: columns shown as a text area (long or multi-line values).
+    form_multiline: Option<Vec<bool>>,
 }
 
 /// Things the grid asks its owner (the data tab) to do.
@@ -122,12 +129,14 @@ impl DataGrid {
         let rows = page
             .rows
             .into_iter()
-            .map(|r| GridRow {
+            .enumerate()
+            .map(|(seq, r)| GridRow {
                 cur: r.clone(),
                 orig: r,
                 touched: vec![false; n],
                 is_new: false,
                 removed: false,
+                seq,
             })
             .collect();
         Self {
@@ -150,7 +159,196 @@ impl DataGrid {
             focus_was_free: true,
             editing: None,
             pg: false,
+            local: false,
+            form_multiline: None,
         }
+    }
+
+    /// Puts the cursor on a row (first column kept), clamped to the rows there are.
+    pub fn go_to_row(&mut self, r: usize) {
+        let c = self.sel_col.unwrap_or(0);
+        self.set_cursor(r, c, false);
+    }
+
+    /// Form view: the record under the cursor, one field per line; long
+    /// texts in a text area with its own scroll.
+    pub fn show_form(&mut self, ui: &mut egui::Ui, id_salt: usize) {
+        let (nr, nc) = (self.rows.len(), self.columns.len());
+        if nr == 0 || nc == 0 {
+            ui.add_space(8.0);
+            ui.label(egui::RichText::new("No hay registros en esta página.").color(theme::TEXT_MUTED()));
+            return;
+        }
+        let r = match self.sel_row {
+            Some(r) if r < nr => r,
+            _ => {
+                self.go_to_row(0);
+                0
+            }
+        };
+        if self.form_multiline.is_none() {
+            let ml = (0..nc)
+                .map(|c| {
+                    self.rows.iter().any(|row| {
+                        row.orig[c].as_deref().is_some_and(|v| v.contains('\n') || v.chars().count() > 120)
+                    })
+                })
+                .collect();
+            self.form_multiline = Some(ml);
+        }
+        let multiline = self.form_multiline.clone().unwrap_or_default();
+        let label_w = self
+            .columns
+            .iter()
+            .map(|c| columns::text_w(ui, c, 12.5))
+            .fold(60.0_f32, f32::max)
+            .min(320.0)
+            + 16.0;
+        let removed = self.rows[r].removed;
+        let mut set_req: Option<(usize, Option<String>)> = None;
+        ScrollArea::vertical()
+            .id_salt(("form_view", id_salt))
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                for c in 0..nc {
+                    let value = self.rows[r].cur[c].clone();
+                    let editable = !self.readonly[c] && !removed;
+                    let modified = !self.rows[r].is_new && self.rows[r].cur[c] != self.rows[r].orig[c];
+                    ui.horizontal_top(|ui| {
+                        ui.add_space(6.0);
+                        let (lr, _) = ui.allocate_exact_size(Vec2::new(label_w, 24.0), Sense::hover());
+                        ui.painter().with_clip_rect(lr).text(
+                            Pos2::new(lr.left(), lr.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            &self.columns[c],
+                            egui::FontId::proportional(12.5),
+                            if self.pk_cols.contains(&c) { theme::ACCENT_BLUE() } else { theme::TEXT_PRIMARY() },
+                        );
+                        let w = (ui.available_width() - 12.0).max(120.0);
+                        let mut text = value.clone().unwrap_or_default();
+                        let hint = if value.is_none() { "(Null)" } else { "" };
+                        let resp = if multiline[c] {
+                            ScrollArea::vertical()
+                                .id_salt(("form_area", id_salt, c))
+                                .max_height(130.0)
+                                .min_scrolled_height(90.0)
+                                .show(ui, |ui| {
+                                    ui.add_enabled(
+                                        editable,
+                                        egui::TextEdit::multiline(&mut text)
+                                            .id(egui::Id::new(("form_field", id_salt, c)))
+                                            .desired_width(w - 16.0)
+                                            .desired_rows(5)
+                                            .hint_text(hint),
+                                    )
+                                })
+                                .inner
+                        } else {
+                            ui.add_enabled(
+                                editable,
+                                egui::TextEdit::singleline(&mut text)
+                                    .id(egui::Id::new(("form_field", id_salt, c)))
+                                    .desired_width(w)
+                                    .hint_text(hint),
+                            )
+                        };
+                        if modified {
+                            ui.painter().rect_stroke(resp.rect.expand(1.0), 2.0, Stroke::new(1.0, theme::rgb(214, 160, 30)));
+                        }
+                        if resp.changed() {
+                            set_req = Some((c, Some(text)));
+                        }
+                        resp.context_menu(|ui| {
+                            ui.set_min_width(200.0);
+                            if ui.add_enabled(editable, egui::Button::new("Configurar para Vacío")).clicked() {
+                                set_req = Some((c, Some(String::new())));
+                                ui.close_menu();
+                            }
+                            if ui.add_enabled(editable, egui::Button::new("Configurar para NULL")).clicked() {
+                                set_req = Some((c, None));
+                                ui.close_menu();
+                            }
+                            if ui.add_enabled(editable, egui::Button::new("Generar UUID")).clicked() {
+                                set_req = Some((c, Some(generate_uuid())));
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui.button("Copiar valor").clicked() {
+                                ui.ctx().copy_text(value.clone().unwrap_or_default());
+                                ui.close_menu();
+                            }
+                            if ui.button("Copiar nombre de campo").clicked() {
+                                ui.ctx().copy_text(self.columns[c].clone());
+                                ui.close_menu();
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                }
+                if removed {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("Registro marcado para eliminar: aplica (✓) o descarta (✕) los cambios.")
+                            .color(theme::rgb(168, 34, 34)),
+                    );
+                }
+            });
+        if let Some((c, v)) = set_req {
+            self.set_cell(r, c, v);
+        }
+    }
+
+    /// Read-only grid for the rows of a query.
+    pub fn from_result(columns: Vec<String>, rows: Vec<Vec<Option<String>>>, pg: bool) -> Self {
+        let n = columns.len();
+        let total_rows = rows.len() as u64;
+        let mut g = Self::from_page(TableDataPage {
+            columns,
+            rows,
+            pk_cols: Vec::new(),
+            readonly: vec![true; n],
+            total_rows,
+        });
+        g.pg = pg;
+        g.local = true;
+        g
+    }
+
+    /// Sort key of a column in the order text: its quoted name, or (local
+    /// grids, whose names may repeat) its position.
+    fn order_key(&self, c: usize) -> String {
+        if self.local {
+            format!("#{c}")
+        } else {
+            q(self.pg, &self.columns[c])
+        }
+    }
+
+    /// Sorts the rows here: `order` is "#col ASC" / "#col DESC" as the grid
+    /// asks for it, or empty for the order they arrived in.
+    pub fn sort_local(&mut self, order: &str) {
+        let parsed = order
+            .strip_prefix('#')
+            .and_then(|r| r.split_once(' '))
+            .and_then(|(c, dir)| Some((c.parse::<usize>().ok()?, dir.eq_ignore_ascii_case("DESC"))));
+        match parsed {
+            Some((c, desc)) if c < self.columns.len() => {
+                self.rows.sort_by(|a, b| {
+                    let o = compare_values(&a.cur[c], &b.cur[c]);
+                    let o = if desc { o.reverse() } else { o };
+                    o.then(a.seq.cmp(&b.seq))
+                });
+            }
+            _ => self.rows.sort_by_key(|r| r.seq),
+        }
+        self.editing = None;
+        self.clear_selection();
+    }
+
+    /// Rows as shown (current order), for exporting.
+    pub fn shown_rows(&self) -> Vec<Vec<Option<String>>> {
+        self.rows.iter().filter(|r| !r.removed).map(|r| r.cur.clone()).collect()
     }
 
     pub fn is_dirty(&self) -> bool {
@@ -165,6 +363,7 @@ impl DataGrid {
             touched: vec![false; n],
             is_new: true,
             removed: false,
+            seq: self.rows.len(),
         });
         self.set_cursor(self.rows.len() - 1, 0, false);
     }
@@ -707,8 +906,9 @@ impl DataGrid {
                         ui.painter().rect_filled(cell, 0.0, theme::rgb(236, 240, 245));
                     }
                     let name = &self.columns[c];
-                    let asc = format!("{} ASC", q(pg, name));
-                    let desc = format!("{} DESC", q(pg, name));
+                    let key = self.order_key(c);
+                    let asc = format!("{key} ASC");
+                    let desc = format!("{key} DESC");
                     let label = name.clone();
                     let mut tx = cell.left() + 6.0;
                     if self.pk_cols.contains(&c) {
@@ -863,20 +1063,23 @@ impl DataGrid {
                             } else if num_resp.secondary_clicked() && !row_full {
                                 self.click_row(r, Modifiers::NONE);
                             }
+                            let local = self.local;
                             num_resp.context_menu(|ui| {
                                 ui.set_min_width(220.0);
-                                if ui
-                                    .button(if removed {
-                                        "Restaurar Registro"
-                                    } else {
-                                        "Eliminar Registro"
-                                    })
-                                    .clicked()
-                                {
-                                    remove_req = Some(r);
-                                    ui.close_menu();
+                                if !local {
+                                    if ui
+                                        .button(if removed {
+                                            "Restaurar Registro"
+                                        } else {
+                                            "Eliminar Registro"
+                                        })
+                                        .clicked()
+                                    {
+                                        remove_req = Some(r);
+                                        ui.close_menu();
+                                    }
+                                    ui.separator();
                                 }
-                                ui.separator();
                                 if ui.add(egui::Button::new("Copiar").shortcut_text("Ctrl+C")).clicked() {
                                     copy_req = true;
                                     ui.close_menu();
@@ -884,6 +1087,9 @@ impl DataGrid {
                                 if ui.button("Copiar fila (tabulaciones)").clicked() {
                                     ui.ctx().copy_text(self.row_as_tsv(r));
                                     ui.close_menu();
+                                }
+                                if local {
+                                    return;
                                 }
                                 if ui.button("Copiar como sentencia INSERT").clicked() {
                                     ui.ctx().copy_text(self.row_as_insert(r, table));
@@ -950,7 +1156,7 @@ impl DataGrid {
                                     Some(s) => {
                                         let first_line: String =
                                             s.lines().next().unwrap_or("").chars().take(300).collect();
-                                        let col = if self.readonly[c] {
+                                        let col = if self.readonly[c] && !self.local {
                                             theme::TEXT_MUTED()
                                         } else {
                                             theme::TEXT_PRIMARY()
@@ -987,6 +1193,46 @@ impl DataGrid {
                                 }
                                 let editable = !self.readonly[c] && !removed;
                                 let col_name = self.columns[c].clone();
+                                let col_key = self.order_key(c);
+                                if self.local {
+                                    resp.context_menu(|ui| {
+                                        ui.set_min_width(250.0);
+                                        if ui.add(egui::Button::new("Copiar").shortcut_text("Ctrl+C")).clicked() {
+                                            copy_req = true;
+                                            ui.close_menu();
+                                        }
+                                        ui.menu_button("Copiar como", |ui| {
+                                            if ui.button("Valores separados por tabulaciones").clicked() {
+                                                ui.ctx().copy_text(self.row_as_tsv(r));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Nombre de campo").clicked() {
+                                                ui.ctx().copy_text(col_name.clone());
+                                                ui.close_menu();
+                                            }
+                                        });
+                                        ui.separator();
+                                        ui.menu_button("Clasificar", |ui| {
+                                            if ui.button("Clasificación Ascendente").clicked() {
+                                                actions.push(GridAction::SetOrder(format!("{col_key} ASC")));
+                                                ui.close_menu();
+                                            }
+                                            if ui.button("Clasificación Descendente").clicked() {
+                                                actions.push(GridAction::SetOrder(format!("{col_key} DESC")));
+                                                ui.close_menu();
+                                            }
+                                            ui.separator();
+                                            if ui
+                                                .add_enabled(!current_order.is_empty(), egui::Button::new("Eliminar la Clasificación"))
+                                                .clicked()
+                                            {
+                                                actions.push(GridAction::SetOrder(String::new()));
+                                                ui.close_menu();
+                                            }
+                                        });
+                                    });
+                                    continue;
+                                }
                                 resp.context_menu(|ui| {
                                     ui.set_min_width(250.0);
                                     if ui
@@ -1248,7 +1494,7 @@ impl DataGrid {
                 self.remove_rows(&[r]);
             }
         }
-        if let Some((r, c)) = start_edit {
+        if let Some((r, c)) = start_edit.filter(|_| !self.local) {
             if !self.readonly[c] && !self.rows[r].removed {
                 if !self.is_selected(r, c) {
                     self.set_cursor(r, c, false);
@@ -1269,6 +1515,21 @@ impl DataGrid {
         }
         self.focus_was_free = ui.ctx().memory(|m| m.focused()).is_none();
         actions
+    }
+}
+
+/// Order of two cell values: NULL first, numbers by value, the rest as text
+/// (ignoring case first).
+fn compare_values(a: &Option<String>, b: &Option<String>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) => Ordering::Less,
+        (Some(_), None) => Ordering::Greater,
+        (Some(x), Some(y)) => match (x.trim().parse::<f64>(), y.trim().parse::<f64>()) {
+            (Ok(p), Ok(q)) => p.partial_cmp(&q).unwrap_or(Ordering::Equal),
+            _ => x.to_lowercase().cmp(&y.to_lowercase()).then_with(|| x.cmp(y)),
+        },
     }
 }
 

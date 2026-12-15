@@ -21,7 +21,7 @@ pub struct PgHub {
     clients: Mutex<HashMap<String, Arc<Mutex<Client>>>>,
 }
 
-fn err_text(e: &postgres::Error) -> String {
+pub fn err_text(e: &postgres::Error) -> String {
     match e.as_db_error() {
         Some(db) => {
             let mut s = format!("{}: {}", db.severity(), db.message());
@@ -43,6 +43,12 @@ impl PgHub {
         c.dbname(db);
         c.connect(NoTls)
             .map_err(|e| format!("Error de conexión PostgreSQL ({db}): {}", err_text(&e)))
+    }
+
+    /// A connection of its own (not shared with the rest of the app): for
+    /// work that keeps session state, such as an open transaction or locks.
+    pub fn dedicated(&self, db: Option<&str>) -> Result<Client, String> {
+        self.open(db.filter(|d| !d.trim().is_empty()).unwrap_or(&self.default_db))
     }
 
     pub fn client(&self, db: Option<&str>) -> Result<Arc<Mutex<Client>>, String> {
@@ -495,9 +501,9 @@ pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
         Err(e) => return qr_err(start, format!("Error SQL: {}", err_text(&e))),
     };
     let mut last_cols: Vec<String> = Vec::new();
-    let mut last_rows: Vec<Vec<String>> = Vec::new();
+    let mut last_rows: Vec<Vec<Option<String>>> = Vec::new();
     let mut cur_cols: Option<Vec<String>> = None;
-    let mut cur_rows: Vec<Vec<String>> = Vec::new();
+    let mut cur_rows: Vec<Vec<Option<String>>> = Vec::new();
     let (mut affected, mut count) = (0u64, 0usize);
     for m in msgs {
         match m {
@@ -509,7 +515,7 @@ pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
                 if cur_cols.is_none() {
                     cur_cols = Some(r.columns().iter().map(|x| x.name().to_string()).collect());
                 }
-                cur_rows.push((0..r.len()).map(|i| r.get(i).unwrap_or("NULL").to_string()).collect());
+                cur_rows.push((0..r.len()).map(|i| r.get(i).map(str::to_string)).collect());
             }
             SimpleQueryMessage::CommandComplete(n) => {
                 count += 1;

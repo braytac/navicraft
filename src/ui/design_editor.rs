@@ -17,6 +17,8 @@ pub struct ColDraft {
     pub default_val: String,
     pub default_expr: bool,
     pub extra: String,
+    /// Character set and collation of a text field (empty: the table's).
+    pub charset: String,
     pub collation: String,
     pub comment: String,
     pub generated: bool,
@@ -116,6 +118,7 @@ impl ColDraft {
             default_val: String::new(),
             default_expr: false,
             extra: String::new(),
+            charset: String::new(),
             collation: String::new(),
             comment: String::new(),
             generated: false,
@@ -153,8 +156,13 @@ impl ColDraft {
 
     fn definition(&self) -> String {
         let mut s = format!("{} {}", bt(self.name.trim()), self.col_type.trim());
-        if !self.collation.trim().is_empty() {
-            s.push_str(&format!(" COLLATE {}", self.collation.trim()));
+        if self.is_text() {
+            if !self.charset.trim().is_empty() {
+                s.push_str(&format!(" CHARACTER SET {}", self.charset.trim()));
+            }
+            if !self.collation.trim().is_empty() {
+                s.push_str(&format!(" COLLATE {}", self.collation.trim()));
+            }
         }
         s.push_str(if self.not_null { " NOT NULL" } else { " NULL" });
         if let Some(d) = self.default_sql() {
@@ -182,8 +190,20 @@ impl ColDraft {
             && self.default_val == other.default_val
             && self.default_expr == other.default_expr
             && self.extra == other.extra
+            && self.charset == other.charset
             && self.collation == other.collation
             && self.comment == other.comment
+    }
+
+    /// Types that have a character set and collation.
+    pub fn is_text(&self) -> bool {
+        let t = self.col_type.trim().to_ascii_lowercase();
+        let base = t.split(['(', ' ']).next().unwrap_or("");
+        matches!(
+            base,
+            "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set"
+                | "nchar" | "nvarchar" | "national"
+        )
     }
 }
 
@@ -380,7 +400,18 @@ impl DesignEdit {
                     default_val: c.default_val.clone(),
                     default_expr: extra_l.contains("default_generated"),
                     extra: rest.trim().to_string(),
-                    collation: c.collation.clone(),
+                    charset: d
+                        .collations
+                        .iter()
+                        .find(|(_, n, _)| !c.collation.is_empty() && *n == c.collation)
+                        .map(|(cs, _, _)| cs.clone())
+                        .or_else(|| {
+                            // Short names (MariaDB 10.10+ lists full ones): the part before "_".
+                            let cl = c.collation.trim();
+                            (!cl.is_empty() && cl != "NULL").then(|| cl.split('_').next().unwrap_or(cl).to_string())
+                        })
+                        .unwrap_or_default(),
+                    collation: if c.collation == "NULL" { String::new() } else { c.collation.clone() },
                     comment: c.comment.clone(),
                     generated: extra_l.contains("generated") && !extra_l.contains("default_generated")
                         || extra_l.contains("persistent"),
@@ -1025,10 +1056,21 @@ impl DesignEdit {
     pub fn show_columns(&mut self, ui: &mut egui::Ui) {
         let mut action: Option<ColAction> = None;
         let pg = self.pg;
+        // Field list above, properties below: the bar between them is dragged
+        // to share the height (remembered between sessions; double click resets it).
+        let total_h = ui.available_height();
+        let split_id = egui::Id::new("design_cols_split_h");
+        let default_h = (total_h * 0.62).max(120.0);
+        let max_h = (total_h - 70.0).max(60.0);
+        let list_h = ui
+            .data_mut(|d| d.get_persisted::<f32>(split_id))
+            .unwrap_or(default_h)
+            .clamp(60.0, max_h);
         egui::ScrollArea::both()
             .id_salt("design_cols_scroll")
             .auto_shrink([false, false])
-            .max_height((ui.available_height() - 120.0).max(120.0))
+            .max_height(list_h)
+            .min_scrolled_height(list_h)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let types: &[&str] = if pg { &COMMON_TYPES_PG } else { &COMMON_TYPES };
@@ -1199,19 +1241,112 @@ impl DesignEdit {
             self.apply(a);
         }
 
-        // Properties of the selected field
-        ui.separator();
+        let bar = splitter(ui, "Arrastra para repartir la altura entre los campos y sus propiedades (doble clic: por defecto)");
+        if bar.dragged() {
+            let h = (list_h + bar.drag_delta().y).clamp(60.0, max_h);
+            ui.data_mut(|d| d.insert_persisted(split_id, h));
+        }
+        if bar.double_clicked() {
+            ui.data_mut(|d| d.remove::<f32>(split_id));
+        }
+
+        // Properties of the selected field, scrolled when they don't fit.
+        egui::ScrollArea::both()
+            .id_salt("design_col_props_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| self.show_column_props(ui));
+    }
+
+    /// Bottom panel of "Campos": properties of the selected field.
+    fn show_column_props(&mut self, ui: &mut egui::Ui) {
         if let Some(c) = self.sel.and_then(|i| self.cols.get_mut(i)) {
             egui::Grid::new("design_col_props").spacing([8.0, 4.0]).show(ui, |ui| {
                 ui.label(RichText::new(format!("Propiedades de «{}»", c.name)).strong().size(12.0));
                 ui.end_row();
-                ui.label("Colación:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut c.collation)
-                        .desired_width(200.0)
-                        .hint_text("(predeterminada de la tabla)"),
-                );
-                ui.end_row();
+                if !self.pg {
+                    let text_type = c.is_text();
+                    ui.label("Conjunto de caracteres:");
+                    ui.add_enabled_ui(text_type, |ui| {
+                        if self.collations.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut c.charset)
+                                    .desired_width(220.0)
+                                    .hint_text(if text_type { "(el de la tabla)" } else { "(no aplica)" }),
+                            );
+                        } else {
+                            let mut charsets: Vec<&str> = self.collations.iter().map(|(cs, _, _)| cs.as_str()).collect();
+                            charsets.dedup();
+                            let before = c.charset.clone();
+                            let shown = if !text_type {
+                                "(no aplica)".to_string()
+                            } else if c.charset.is_empty() {
+                                "(el de la tabla)".to_string()
+                            } else {
+                                c.charset.clone()
+                            };
+                            ComboBox::from_id_salt("col_charset")
+                                .selected_text(shown)
+                                .width(220.0)
+                                .height(360.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut c.charset, String::new(), "(el de la tabla)");
+                                    for cs in charsets {
+                                        ui.selectable_value(&mut c.charset, cs.to_string(), cs);
+                                    }
+                                });
+                            if c.charset != before {
+                                // The collation follows: the new charset's default one.
+                                c.collation = self
+                                    .collations
+                                    .iter()
+                                    .find(|(cs, _, d)| *cs == c.charset && *d)
+                                    .map(|(_, n, _)| n.clone())
+                                    .unwrap_or_default();
+                            }
+                        }
+                    });
+                    ui.end_row();
+                    ui.label("Collation:");
+                    ui.add_enabled_ui(text_type, |ui| {
+                        if self.collations.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut c.collation)
+                                    .desired_width(220.0)
+                                    .hint_text(if text_type { "(la del conjunto de caracteres)" } else { "(no aplica)" }),
+                            );
+                        } else {
+                            let shown = if !text_type {
+                                "(no aplica)".to_string()
+                            } else if c.collation.is_empty() {
+                                "(predeterminada)".to_string()
+                            } else {
+                                c.collation.clone()
+                            };
+                            let before = c.collation.clone();
+                            ComboBox::from_id_salt("col_collation")
+                                .selected_text(shown)
+                                .width(220.0)
+                                .height(360.0)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut c.collation, String::new(), "(predeterminada)");
+                                    for (cs, n, d) in &self.collations {
+                                        if !c.charset.is_empty() && *cs != c.charset {
+                                            continue;
+                                        }
+                                        let label = if *d { format!("{n} (predeterminada)") } else { n.clone() };
+                                        ui.selectable_value(&mut c.collation, n.clone(), label);
+                                    }
+                                });
+                            if c.collation != before && c.charset.is_empty() {
+                                // A collation names its charset.
+                                if let Some((cs, _, _)) = self.collations.iter().find(|(_, n, _)| *n == c.collation) {
+                                    c.charset = cs.clone();
+                                }
+                            }
+                        }
+                    });
+                    ui.end_row();
+                }
                 ui.label("Extra:");
                 ui.add(
                     egui::TextEdit::singleline(&mut c.extra)
@@ -1393,6 +1528,28 @@ fn edit_with_menu(ui: &mut egui::Ui, text: &mut String, options: &[String], appe
             });
         });
     });
+}
+
+/// Horizontal bar that is dragged to resize the panes above and below it.
+fn splitter(ui: &mut egui::Ui, hint: &str) -> egui::Response {
+    let (bar, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 8.0), egui::Sense::click_and_drag());
+    let hot = resp.hovered() || resp.dragged();
+    if hot {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+    }
+    let color = if hot { theme::ACCENT_BLUE() } else { theme::BORDER_LIGHT() };
+    ui.painter().line_segment(
+        [egui::pos2(bar.left(), bar.center().y), egui::pos2(bar.right(), bar.center().y)],
+        egui::Stroke::new(if hot { 2.0 } else { 1.0 }, color),
+    );
+    for dx in [-8.0_f32, 0.0, 8.0] {
+        ui.painter().circle_filled(
+            egui::pos2(bar.center().x + dx, bar.center().y),
+            1.6,
+            if hot { theme::ACCENT_BLUE() } else { theme::TEXT_MUTED() },
+        );
+    }
+    resp.on_hover_text(hint)
 }
 
 fn muted(ui: &mut egui::Ui, text: &str) {

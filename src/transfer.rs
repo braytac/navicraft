@@ -16,22 +16,43 @@ pub enum NameCase {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct TransferOptions {
+    // Tables
     pub create_tables: bool,
     pub include_indexes: bool,
-    pub include_auto_increment: bool,
-    pub include_defaults: bool,
+    pub include_foreign_keys: bool,
+    pub include_checks: bool,
     pub include_engine: bool,
+    /// Off: tables and columns get the default charset / collation of the
+    /// target database (no CHARACTER SET / COLLATE copied from the source).
     pub include_charset: bool,
+    pub include_auto_increment: bool,
+    /// ROW_FORMAT, KEY_BLOCK_SIZE, STATS_..., CHECKSUM and the like.
+    pub include_other_options: bool,
+    pub include_triggers: bool,
+    pub include_defaults: bool,
     pub name_case: NameCase,
+    // Records
     pub create_records: bool,
+    pub lock_target: bool,
     pub use_transaction: bool,
     pub complete_inserts: bool,
     pub extended_inserts: bool,
     pub rows_per_insert: usize,
+    pub limit_statement_size: bool,
+    pub max_statement_kb: usize,
+    pub delayed_inserts: bool,
+    pub insert_ignore: bool,
+    pub insert_replace: bool,
+    pub hex_blob: bool,
+    // Other
     pub continue_on_error: bool,
+    pub lock_source: bool,
     pub create_target_db: bool,
     pub use_show_create: bool,
+    pub include_definer: bool,
+    pub single_transaction: bool,
     pub drop_target_first: bool,
+    pub empty_target: bool,
 }
 
 impl Default for TransferOptions {
@@ -39,20 +60,35 @@ impl Default for TransferOptions {
         Self {
             create_tables: true,
             include_indexes: true,
-            include_auto_increment: true,
-            include_defaults: true,
+            include_foreign_keys: true,
+            include_checks: true,
             include_engine: true,
             include_charset: true,
+            include_auto_increment: true,
+            include_other_options: false,
+            include_triggers: true,
+            include_defaults: true,
             name_case: NameCase::Keep,
             create_records: true,
+            lock_target: false,
             use_transaction: true,
             complete_inserts: true,
             extended_inserts: true,
             rows_per_insert: 200,
+            limit_statement_size: true,
+            max_statement_kb: 512,
+            delayed_inserts: false,
+            insert_ignore: false,
+            insert_replace: false,
+            hex_blob: true,
             continue_on_error: false,
+            lock_source: false,
             create_target_db: false,
             use_show_create: true,
+            include_definer: false,
+            single_transaction: false,
             drop_target_first: false,
+            empty_target: false,
         }
     }
 }
@@ -398,7 +434,216 @@ fn literal(dst: Dialect, conv: Conv, v: Option<&str>) -> String {
     }
 }
 
+/// Top-level tokens of a piece of DDL: split on spaces, but quoted text
+/// ('...', `...`, "...") and parenthesized groups stay inside their token.
+fn ddl_tokens(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            cur.push(c);
+            if c == '\\' && q == '\'' {
+                if let Some(n) = chars.next() {
+                    cur.push(n);
+                }
+            } else if c == q {
+                if chars.peek() == Some(&q) {
+                    cur.push(chars.next().unwrap());
+                } else {
+                    quote = None;
+                }
+            }
+            continue;
+        }
+        match c {
+            '\'' | '`' | '"' => {
+                quote = Some(c);
+                cur.push(c);
+            }
+            '(' => {
+                depth += 1;
+                cur.push(c);
+            }
+            ')' => {
+                depth -= 1;
+                cur.push(c);
+            }
+            c if c.is_whitespace() && depth <= 0 => {
+                if !cur.is_empty() {
+                    out.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// One column line of SHOW CREATE TABLE without the parts the options leave out.
+fn rewrite_column_def(line: &str, o: &TransferOptions) -> String {
+    let toks = ddl_tokens(line);
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < toks.len() {
+        let up = toks[i].to_ascii_uppercase();
+        // Name and type (first two tokens) are always kept.
+        if i >= 2 {
+            let next_up = toks.get(i + 1).map(|t| t.to_ascii_uppercase()).unwrap_or_default();
+            if !o.include_charset {
+                if up == "CHARACTER" && next_up == "SET" {
+                    i += 3;
+                    continue;
+                }
+                if up == "CHARSET" || up == "COLLATE" {
+                    i += 2;
+                    continue;
+                }
+            }
+            if !o.include_defaults && up == "DEFAULT" {
+                i += 2;
+                continue;
+            }
+            if !o.include_auto_increment && up == "AUTO_INCREMENT" {
+                i += 1;
+                continue;
+            }
+            if !o.include_checks && up == "CHECK" {
+                i += 2;
+                continue;
+            }
+        }
+        out.push(toks[i].clone());
+        i += 1;
+    }
+    out.join(" ")
+}
+
+/// Table options after the closing parenthesis (`ENGINE=InnoDB DEFAULT
+/// CHARSET=utf8mb4 ...`) that the options keep. COMMENT always stays.
+fn filter_table_options(opts: &str, o: &TransferOptions) -> String {
+    // Partitioning and version comments come last and are kept as they are.
+    let (main, rest) = match opts.find("/*") {
+        Some(p) => (&opts[..p], &opts[p..]),
+        None => (opts, ""),
+    };
+    let mut kept: Vec<String> = Vec::new();
+    let mut pending: Vec<String> = Vec::new();
+    for tok in ddl_tokens(main) {
+        let Some(eq) = tok.find('=').filter(|&p| !tok[..p].contains('\'')) else {
+            pending.push(tok);
+            continue;
+        };
+        let mut words = std::mem::take(&mut pending);
+        let key = format!("{} {}", words.join(" "), &tok[..eq]).trim().to_ascii_uppercase();
+        words.push(tok);
+        let keep = if key == "AUTO_INCREMENT" {
+            o.include_auto_increment
+        } else if key == "ENGINE" || key == "TYPE" {
+            o.include_engine
+        } else if key.contains("CHARSET") || key.contains("CHARACTER SET") || key.contains("COLLATE") {
+            o.include_charset
+        } else if key == "COMMENT" {
+            true
+        } else {
+            o.include_other_options
+        };
+        if keep {
+            kept.push(words.join(" "));
+        }
+    }
+    kept.extend(pending);
+    let mut out = kept.join(" ");
+    if !rest.is_empty() {
+        out.push('\n');
+        out.push_str(rest);
+    }
+    out
+}
+
+/// Changes the case of every `quoted` name of the DDL (not of '...' texts).
+fn convert_backticked(ddl: &str, case: NameCase) -> String {
+    if case == NameCase::Keep {
+        return ddl.to_string();
+    }
+    let mut out = String::with_capacity(ddl.len());
+    let mut chars = ddl.chars().peekable();
+    while let Some(c) = chars.next() {
+        out.push(c);
+        if c == '\'' {
+            while let Some(n) = chars.next() {
+                out.push(n);
+                if n == '\\' {
+                    if let Some(e) = chars.next() {
+                        out.push(e);
+                    }
+                } else if n == '\'' {
+                    if chars.peek() == Some(&'\'') {
+                        out.push(chars.next().unwrap());
+                    } else {
+                        break;
+                    }
+                }
+            }
+        } else if c == '`' {
+            let mut name = String::new();
+            while let Some(n) = chars.next() {
+                if n == '`' {
+                    if chars.peek() == Some(&'`') {
+                        chars.next();
+                        name.push_str("``");
+                        continue;
+                    }
+                    break;
+                }
+                name.push(n);
+            }
+            out.push_str(&convert_name(&name, case));
+            out.push('`');
+        }
+    }
+    out
+}
+
+/// The body of SHOW CREATE TABLE (from the opening parenthesis on), with
+/// what the options leave out removed.
+fn rewrite_show_create(ddl: &str, o: &TransferOptions) -> Option<String> {
+    let p = ddl.find('(')?;
+    let body = &ddl[p..];
+    let close = body.rfind("\n)")?;
+    let defs = &body[1..close];
+    let tail = &body[close + 2..];
+    let mut lines: Vec<String> = Vec::new();
+    for raw in defs.lines() {
+        let line = raw.trim().trim_end_matches(',');
+        if line.is_empty() {
+            continue;
+        }
+        let up = line.to_ascii_uppercase();
+        let is_fk = up.contains(" FOREIGN KEY ") || up.starts_with("FOREIGN KEY");
+        let is_check = !is_fk && (up.starts_with("CHECK") || (up.starts_with("CONSTRAINT") && up.contains(" CHECK ")));
+        let is_index = ["KEY ", "UNIQUE ", "FULLTEXT ", "SPATIAL ", "INDEX "].iter().any(|k| up.starts_with(k));
+        if (is_fk && !o.include_foreign_keys) || (is_check && !o.include_checks) || (is_index && !o.include_indexes) {
+            continue;
+        }
+        if line.starts_with('`') {
+            lines.push(rewrite_column_def(line, o));
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    let body = format!("(\n  {}\n) {}", lines.join(",\n  "), filter_table_options(tail.trim(), o));
+    Some(drop_myisam_row_format(&convert_backticked(body.trim_end(), o.name_case)))
+}
+
 /// Builds the CREATE TABLE (and CREATE INDEX) statements for the target.
+/// Foreign keys, checks and triggers of rebuilt tables come later
+/// (`extra_statements`): after the rows, when every table exists.
 pub fn create_statements(
     src: Dialect,
     dst: Dialect,
@@ -408,21 +653,8 @@ pub fn create_statements(
     o: &TransferOptions,
 ) -> Vec<String> {
     let fq = dst.table(dst_db, target);
-    if src == Dialect::My && dst == Dialect::My && o.use_show_create && !design.create_ddl.is_empty() {
-        let ddl = &design.create_ddl;
-        if let Some(p) = ddl.find('(') {
-            let mut body = ddl[p..].to_string();
-            if !o.include_auto_increment {
-                body = strip_table_option(&body, "AUTO_INCREMENT=");
-            }
-            if !o.include_engine {
-                body = strip_table_option(&body, "ENGINE=");
-            }
-            if !o.include_charset {
-                body = strip_table_option(&body, "DEFAULT CHARSET=");
-                body = strip_table_option(&body, "COLLATE=");
-            }
-            body = drop_myisam_row_format(&body);
+    if uses_show_create(src, dst, design, o) {
+        if let Some(body) = rewrite_show_create(&design.create_ddl, o) {
             return vec![format!("CREATE TABLE {fq} {body}")];
         }
     }
@@ -443,11 +675,14 @@ pub fn create_statements(
             (Dialect::My, Dialect::Pg) => map_my_to_pg(&c.col_type, auto),
             (Dialect::Pg, Dialect::My) => map_pg_to_my(&c.col_type, auto, keyed),
             (Dialect::My, Dialect::My) => {
-                if auto {
-                    format!("{} AUTO_INCREMENT", c.col_type)
-                } else {
-                    c.col_type.clone()
+                let mut t = c.col_type.clone();
+                if o.include_charset && !c.collation.is_empty() && c.collation != "NULL" {
+                    t.push_str(&format!(" COLLATE {}", c.collation));
                 }
+                if auto {
+                    t.push_str(" AUTO_INCREMENT");
+                }
+                t
             }
             (Dialect::Pg, Dialect::Pg) => {
                 if auto {
@@ -475,7 +710,24 @@ pub fn create_statements(
         let cols: Vec<String> = pk.iter().map(|p| dst.q(&convert_name(p, o.name_case))).collect();
         defs.push(format!("PRIMARY KEY ({})", cols.join(", ")));
     }
-    let mut out = vec![format!("CREATE TABLE {fq} (\n  {}\n)", defs.join(",\n  "))];
+    // Table options: MySQL to MySQL copies those of SHOW CREATE TABLE the
+    // options keep; otherwise only the comment.
+    let table_opts = match (src, dst) {
+        (Dialect::My, Dialect::My) => design
+            .create_ddl
+            .rfind("\n)")
+            .map(|p| filter_table_options(design.create_ddl[p + 2..].trim(), o))
+            .unwrap_or_default(),
+        (_, Dialect::My) if !design.options.comment.is_empty() => {
+            format!("COMMENT={}", dst.lit(Some(&design.options.comment)))
+        }
+        _ => String::new(),
+    };
+    let mut create = format!("CREATE TABLE {fq} (\n  {}\n)", defs.join(",\n  "));
+    if !table_opts.trim().is_empty() {
+        create = drop_myisam_row_format(&format!("{create} {}", table_opts.trim()));
+    }
+    let mut out = vec![create];
     if o.include_indexes {
         let mut names: Vec<String> = Vec::new();
         for i in design.indexes.iter().filter(|i| i.key_name != "PRIMARY") {
@@ -533,6 +785,9 @@ pub fn create_statements(
         }
     }
     if dst == Dialect::Pg {
+        if !design.options.comment.is_empty() {
+            out.push(format!("COMMENT ON TABLE {fq} IS {}", dst.lit(Some(&design.options.comment))));
+        }
         for c in &design.columns {
             if !c.comment.is_empty() {
                 out.push(format!(
@@ -544,6 +799,11 @@ pub fn create_statements(
         }
     }
     out
+}
+
+/// MySQL to MySQL with "SHOW CREATE TABLE": the source DDL, filtered.
+fn uses_show_create(src: Dialect, dst: Dialect, design: &TableDesignData, o: &TransferOptions) -> bool {
+    src == Dialect::My && dst == Dialect::My && o.use_show_create && !design.create_ddl.is_empty()
 }
 
 /// `ROW_FORMAT=FIXED` only exists for MyISAM and Aria: InnoDB refuses it
@@ -596,82 +856,355 @@ fn ensure_target_db(job: &TransferJob, log: &dyn Fn(String)) -> Result<(), Strin
     Ok(())
 }
 
-/// Runs the copy, reporting progress lines through `log`.
+/// A connection held for the whole transfer. If the transfer stops halfway,
+/// the open transaction is rolled back and MySQL table locks released before
+/// the connection goes back to the pool.
+struct Sess {
+    s: db::Session,
+    d: Dialect,
+    in_tx: bool,
+    locked: bool,
+    /// MySQL: autocommit turned off (LOCK TABLES with transactional tables).
+    no_autocommit: bool,
+}
+
+impl Sess {
+    fn open(b: &Backend, dbn: &str) -> Result<Sess, String> {
+        Ok(Sess { s: db::Session::open(b, Some(dbn))?, d: b.dialect(), in_tx: false, locked: false, no_autocommit: false })
+    }
+    fn exec(&mut self, sql: &str) -> Result<(), String> {
+        self.s.exec(sql)
+    }
+    fn begin(&mut self) -> Result<(), String> {
+        if !self.no_autocommit {
+            self.exec(if self.d == Dialect::My { "START TRANSACTION" } else { "BEGIN" })?;
+        }
+        self.in_tx = true;
+        Ok(())
+    }
+    fn commit(&mut self) -> Result<(), String> {
+        self.in_tx = false;
+        self.exec("COMMIT")
+    }
+    fn rollback(&mut self) {
+        self.in_tx = false;
+        let _ = self.exec("ROLLBACK");
+    }
+}
+
+impl Drop for Sess {
+    fn drop(&mut self) {
+        if self.in_tx {
+            self.rollback();
+        }
+        if self.d == Dialect::My {
+            if self.locked {
+                let _ = self.exec("UNLOCK TABLES");
+            }
+            if self.no_autocommit {
+                let _ = self.exec("SET autocommit=1");
+            }
+            let _ = self.exec("SET FOREIGN_KEY_CHECKS=1");
+        }
+    }
+}
+
+/// Logs an error; Err stops the transfer (unless "Continuar en error").
+fn report(o: &TransferOptions, log: &dyn Fn(String), errors: &mut usize, table: &str, e: String) -> Result<(), String> {
+    *errors += 1;
+    log(format!("{}{e}", crate::ui::wizards::ERROR_MARK));
+    if o.continue_on_error {
+        Ok(())
+    } else {
+        Err(format!("Transferencia detenida en \"{table}\": {e}"))
+    }
+}
+
+/// Runs the copy, reporting progress lines through `log`: first the
+/// structure of every table, then their rows, then foreign keys, checks and
+/// triggers (so rows never trip over them).
 pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
     let (sd, dd) = (job.src.dialect(), job.dst.dialect());
     let o = &job.opts;
     if o.create_target_db {
         ensure_target_db(job, log)?;
     }
-    let (mut ok_tables, mut failed, mut total_rows) = (0usize, 0usize, 0u64);
-    for pair in &job.tables {
+    let mut dst = Sess::open(&job.dst, &job.dst_db)?;
+    if dd == Dialect::My {
+        dst.exec("SET FOREIGN_KEY_CHECKS=0")?;
+    }
+    let n = job.tables.len();
+    let mut errors = 0usize;
+    let mut bad = vec![false; n];
+    let mut designs: Vec<Option<TableDesignData>> = Vec::with_capacity(n);
+
+    // 1. Structure
+    for (i, pair) in job.tables.iter().enumerate() {
         if job.cancelled() {
             log(CANCELLED.to_string());
             return Err(CANCELLED.to_string());
         }
         log(format!("[{}] → [{}]", pair.source, pair.target));
-        match copy_one(job, sd, dd, pair, log) {
+        match prepare_table(job, &mut dst, sd, dd, pair, log) {
+            Ok(d) => designs.push(Some(d)),
+            Err(e) => {
+                bad[i] = true;
+                designs.push(None);
+                report(o, log, &mut errors, &pair.source, e)?;
+            }
+        }
+    }
+
+    // 2. Records
+    let mut total_rows = 0u64;
+    if o.create_records {
+        total_rows = copy_all_rows(job, &mut dst, sd, dd, &designs, &mut bad, &mut errors, log)?;
+    }
+
+    // 3. Foreign keys, checks and triggers
+    if o.create_tables {
+        for (i, pair) in job.tables.iter().enumerate() {
+            let Some(design) = designs[i].as_ref() else { continue };
+            if job.cancelled() {
+                log(CANCELLED.to_string());
+                return Err(CANCELLED.to_string());
+            }
+            let (stmts, notes) = extra_statements(job, sd, dd, pair, design);
+            for note in notes {
+                log(format!("  [{}] {note}", pair.target));
+            }
+            for (what, sql) in stmts {
+                match dst.exec(&sql) {
+                    Ok(()) => log(format!("  [{}] {what}", pair.target)),
+                    Err(e) => {
+                        bad[i] = true;
+                        report(o, log, &mut errors, &pair.source, format!("[{}] {what}: {e}", pair.target))?;
+                    }
+                }
+            }
+        }
+    }
+
+    let ok_tables = bad.iter().filter(|b| !**b).count();
+    let msg = format!(
+        "Transferencia terminada: {ok_tables} tabla(s), {total_rows} registro(s){}",
+        if errors > 0 { format!(", {errors} error(es)") } else { String::new() }
+    );
+    log(msg.clone());
+    Ok(msg)
+}
+
+/// Reads the source design, then drops and creates the target table as asked.
+fn prepare_table(
+    job: &TransferJob,
+    dst: &mut Sess,
+    sd: Dialect,
+    dd: Dialect,
+    pair: &TablePair,
+    log: &dyn Fn(String),
+) -> Result<TableDesignData, String> {
+    let o = &job.opts;
+    let design = db::fetch_table_design(&job.src, &job.src_db, &pair.source)?;
+    if dd == Dialect::Pg {
+        if let Some((schema, _)) = pair.target.split_once('.') {
+            dst.exec(&format!("CREATE SCHEMA IF NOT EXISTS {}", dd.q(schema)))?;
+        }
+    }
+    if o.drop_target_first {
+        dst.exec(&drop_table_sql(dd, &job.dst_db, &pair.target))?;
+        log("  Tabla de destino eliminada".into());
+    }
+    if o.create_tables {
+        for st in create_statements(sd, dd, &job.dst_db, &pair.target, &design, o) {
+            dst.exec(&st)?;
+        }
+        log("  Estructura creada".into());
+    }
+    Ok(design)
+}
+
+/// Copies the rows of every prepared table, with the locks and transactions
+/// the options ask for. Returns the number of rows copied.
+#[allow(clippy::too_many_arguments)]
+fn copy_all_rows(
+    job: &TransferJob,
+    dst: &mut Sess,
+    sd: Dialect,
+    dd: Dialect,
+    designs: &[Option<TableDesignData>],
+    bad: &mut [bool],
+    errors: &mut usize,
+    log: &dyn Fn(String),
+) -> Result<u64, String> {
+    let o = &job.opts;
+    let todo: Vec<usize> = (0..job.tables.len()).filter(|&i| designs[i].is_some()).collect();
+    if todo.is_empty() {
+        return Ok(0);
+    }
+    let mut src = Sess::open(&job.src, &job.src_db)?;
+    let mut setvals: Vec<String> = Vec::new();
+
+    if o.lock_source {
+        let names: Vec<String> = todo.iter().map(|&i| sd.table(&job.src_db, &job.tables[i].source)).collect();
+        match sd {
+            Dialect::My => {
+                src.exec(&format!("LOCK TABLES {}", names.iter().map(|t| format!("{t} READ")).collect::<Vec<_>>().join(", ")))?;
+                src.locked = true;
+            }
+            Dialect::Pg => {
+                src.begin()?;
+                src.exec(&format!("LOCK TABLE {} IN SHARE MODE", names.join(", ")))?;
+            }
+        }
+        log("Tablas de origen bloqueadas".into());
+    }
+    let my_lock = o.lock_target && dd == Dialect::My;
+    if my_lock {
+        // LOCK TABLES and transactions: autocommit off, COMMIT by hand
+        // (START TRANSACTION would release the locks).
+        dst.exec("SET autocommit=0")?;
+        dst.no_autocommit = true;
+        let names: Vec<String> = todo.iter().map(|&i| dd.table(&job.dst_db, &job.tables[i].target)).collect();
+        dst.exec(&format!("LOCK TABLES {}", names.iter().map(|t| format!("{t} WRITE")).collect::<Vec<_>>().join(", ")))?;
+        dst.locked = true;
+        log("Tablas de destino bloqueadas".into());
+    }
+    if o.single_transaction {
+        dst.begin()?;
+        log("Transacción única iniciada".into());
+    }
+    let mut total = 0u64;
+    for &i in &todo {
+        let pair = &job.tables[i];
+        let design = designs[i].as_ref().unwrap();
+        if job.cancelled() {
+            log(CANCELLED.to_string());
+            return Err(CANCELLED.to_string());
+        }
+        log(format!("[{}] registros", pair.target));
+        if o.single_transaction {
+            dst.exec("SAVEPOINT navicraft_tabla")?;
+        }
+        match copy_rows(job, &mut src, dst, sd, dd, pair, design, log, &mut setvals) {
             Ok(n) => {
-                ok_tables += 1;
-                total_rows += n;
+                total += n;
+                if o.single_transaction {
+                    dst.exec("RELEASE SAVEPOINT navicraft_tabla")?;
+                }
             }
             Err(e) if e == CANCELLED => {
                 log(CANCELLED.to_string());
                 return Err(CANCELLED.to_string());
             }
             Err(e) => {
-                failed += 1;
-                log(format!("{}{e}", crate::ui::wizards::ERROR_MARK));
-                if !o.continue_on_error {
-                    return Err(format!("Transferencia detenida en \"{}\": {e}", pair.source));
+                bad[i] = true;
+                if o.single_transaction {
+                    let _ = dst.exec("ROLLBACK TO SAVEPOINT navicraft_tabla");
                 }
+                report(o, log, errors, &pair.source, e)?;
             }
         }
     }
-    let msg = format!(
-        "Transferencia terminada: {ok_tables} tabla(s), {total_rows} registro(s){}",
-        if failed > 0 { format!(", {failed} con errores") } else { String::new() }
-    );
-    log(msg.clone());
-    Ok(msg)
-}
-
-fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: &dyn Fn(String)) -> Result<u64, String> {
-    let o = &job.opts;
-    let design = db::fetch_table_design(&job.src, &job.src_db, &pair.source)?;
-    let my_prefix: Vec<String> = if dd == Dialect::My {
-        vec!["SET FOREIGN_KEY_CHECKS=0".into()]
-    } else {
-        Vec::new()
-    };
-    if dd == Dialect::Pg {
-        if let Some((schema, _)) = pair.target.split_once('.') {
-            db::run_statements(
-                &job.dst,
-                Some(&job.dst_db),
-                &[format!("CREATE SCHEMA IF NOT EXISTS {}", dd.q(schema))],
-            )?;
+    if dst.in_tx {
+        dst.commit()?;
+        if o.single_transaction {
+            log("Transacción única confirmada".into());
         }
     }
-    if o.drop_target_first {
-        let mut st = my_prefix.clone();
-        st.push(drop_table_sql(dd, &job.dst_db, &pair.target));
-        db::run_statements(&job.dst, Some(&job.dst_db), &st)?;
-        log("  Tabla de destino eliminada".into());
+    if my_lock {
+        dst.exec("UNLOCK TABLES")?;
+        dst.locked = false;
+        dst.exec("SET autocommit=1")?;
+        dst.no_autocommit = false;
     }
-    if o.create_tables {
-        let mut st = my_prefix.clone();
-        st.extend(create_statements(sd, dd, &job.dst_db, &pair.target, &design, o));
-        db::run_statements(&job.dst, Some(&job.dst_db), &st)?;
-        log("  Estructura creada".into());
+    if src.in_tx {
+        src.commit()?;
     }
-    if !o.create_records {
-        return Ok(0);
+    if src.locked {
+        src.exec("UNLOCK TABLES")?;
+        src.locked = false;
     }
-    let plan = plan_columns(sd, dd, &design, o.name_case);
+    // Identity sequences past the copied values (outside any transaction:
+    // a failure here must not undo the rows).
+    for st in setvals {
+        let _ = dst.exec(&st);
+    }
+    Ok(total)
+}
+
+/// Text of binary data for the INSERT when "formato hexadecimal de BLOB" is
+/// off: the bytes as a string when they are readable text, else None (hex).
+fn blob_as_text(hex: &str) -> Option<String> {
+    if hex.len() % 2 != 0 {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect();
+    let text = String::from_utf8(bytes?).ok()?;
+    text.chars().all(|c| !c.is_control() || matches!(c, '\n' | '\r' | '\t')).then_some(text)
+}
+
+fn literal_opt(dst: Dialect, conv: Conv, v: Option<&str>, hex_blob: bool) -> String {
+    if !hex_blob {
+        if let Some(s) = v.filter(|s| !s.is_empty()) {
+            let hex = match conv {
+                Conv::HexToMy | Conv::HexToPg => Some(s),
+                Conv::ByteaToMy => s.strip_prefix("\\x"),
+                _ => None,
+            };
+            if let Some(text) = hex.and_then(blob_as_text) {
+                return match dst {
+                    Dialect::My => format!("_binary{}", db::quote_sql_string(&text)),
+                    Dialect::Pg => format!("{}::bytea", dst.lit(Some(&text.replace('\\', "\\\\")))),
+                };
+            }
+        }
+    }
+    literal(dst, conv, v)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn copy_rows(
+    job: &TransferJob,
+    src: &mut Sess,
+    dst: &mut Sess,
+    sd: Dialect,
+    dd: Dialect,
+    pair: &TablePair,
+    design: &TableDesignData,
+    log: &dyn Fn(String),
+    setvals: &mut Vec<String>,
+) -> Result<u64, String> {
+    let o = &job.opts;
+    let plan = plan_columns(sd, dd, design, o.name_case);
     if plan.is_empty() {
         return Ok(0);
     }
+    let fq_src = sd.table(&job.src_db, &pair.source);
+    let fq_dst = dd.table(&job.dst_db, &pair.target);
+    let outer_tx = o.single_transaction;
+    let my_lock = o.lock_target && dd == Dialect::My;
+    let pg_lock = o.lock_target && dd == Dialect::Pg;
+    let pg_lock_sql = format!("LOCK TABLE {fq_dst} IN EXCLUSIVE MODE");
+    if pg_lock && outer_tx {
+        dst.exec(&pg_lock_sql)?;
+    }
+    if o.empty_target && !o.drop_target_first {
+        // TRUNCATE commits on MySQL: inside a transaction or a lock, DELETE.
+        let sql = if dd == Dialect::My && (outer_tx || my_lock) {
+            format!("DELETE FROM {fq_dst}")
+        } else {
+            format!("TRUNCATE TABLE {fq_dst}")
+        };
+        dst.exec(&sql)?;
+        if my_lock && !outer_tx {
+            dst.exec("COMMIT")?;
+        }
+        log("  Tabla de destino vaciada".into());
+    }
+
     // Primary key in index order: rows are read in that order, and a key of
     // integers or text lets each page start after the last key read (keyset
     // paging). LIMIT/OFFSET makes the server skip every row read before, so
@@ -707,16 +1240,58 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
         select_list.extend(pk_q.iter().cloned());
     }
     let target_cols: Vec<String> = plan.iter().map(|p| dd.q(&p.target)).collect();
-    let fq_src = sd.table(&job.src_db, &pair.source);
-    let fq_dst = dd.table(&job.dst_db, &pair.target);
-    let col_list = if o.complete_inserts {
+    // PostgreSQL ON CONFLICT and REPLACE need the column list.
+    let col_list = if o.complete_inserts || (dd == Dialect::Pg && (o.insert_ignore || o.insert_replace)) {
         format!(" ({})", target_cols.join(", "))
     } else {
         String::new()
     };
     let per = if o.extended_inserts { o.rows_per_insert.max(1) } else { 1 };
-    let max_bytes = max_statement_bytes(&job.dst);
-    let head = format!("INSERT INTO {fq_dst}{col_list} VALUES ");
+    let mut max_bytes = max_statement_bytes(&job.dst);
+    if o.limit_statement_size {
+        max_bytes = max_bytes.min(o.max_statement_kb.max(1) * 1024);
+    }
+    // INSERT / REPLACE / IGNORE / DELAYED
+    let mut delayed = o.delayed_inserts && dd == Dialect::My;
+    let verb = |delayed: bool| -> String {
+        match dd {
+            Dialect::My => {
+                let mut v = String::from(if o.insert_replace { "REPLACE" } else { "INSERT" });
+                if delayed {
+                    v.push_str(" DELAYED");
+                }
+                if o.insert_ignore && !o.insert_replace {
+                    v.push_str(" IGNORE");
+                }
+                v
+            }
+            Dialect::Pg => "INSERT".into(),
+        }
+    };
+    let tail = match dd {
+        Dialect::My => String::new(),
+        Dialect::Pg if o.insert_replace => {
+            let pk_dst: Vec<String> = pk.iter().map(|n| dd.q(&convert_name(n, o.name_case))).collect();
+            if pk_dst.is_empty() {
+                log("  Sin clave primaria: no se puede reemplazar, se insertan los registros.".into());
+                String::new()
+            } else {
+                let sets: Vec<String> = target_cols
+                    .iter()
+                    .filter(|c| !pk_dst.contains(c))
+                    .map(|c| format!("{c} = EXCLUDED.{c}"))
+                    .collect();
+                if sets.is_empty() {
+                    format!(" ON CONFLICT ({}) DO NOTHING", pk_dst.join(", "))
+                } else {
+                    format!(" ON CONFLICT ({}) DO UPDATE SET {}", pk_dst.join(", "), sets.join(", "))
+                }
+            }
+        }
+        Dialect::Pg if o.insert_ignore => " ON CONFLICT DO NOTHING".into(),
+        Dialect::Pg => String::new(),
+    };
+    let head_for = |delayed: bool| format!("{} INTO {fq_dst}{col_list} VALUES ", verb(delayed));
     let page = 2000u64;
     let mut offset = 0u64;
     let mut after: Option<Vec<String>> = None;
@@ -741,27 +1316,33 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
                 select_list.join(", ")
             ),
         };
-        let (_, rows) = db::query_rows(&job.src, Some(&job.src_db), &sql)?;
+        let (_, rows) = src.s.query(&sql)?;
         if rows.is_empty() {
             break;
         }
-        let mut stmts = my_prefix.clone();
-        stmts.extend(insert_statements(&head, &rows, per, max_bytes, |r| {
-            let vals: Vec<String> = r
-                .iter()
-                .zip(plan.iter())
-                .map(|(v, p)| literal(dd, p.conv, v.as_deref()))
-                .collect();
-            format!("({})", vals.join(", "))
-        }));
+        let build = |delayed: bool| {
+            insert_statements(&head_for(delayed), &tail, &rows, per, max_bytes, |r| {
+                let vals: Vec<String> = r
+                    .iter()
+                    .zip(plan.iter())
+                    .map(|(v, p)| literal_opt(dd, p.conv, v.as_deref(), o.hex_blob))
+                    .collect();
+                format!("({})", vals.join(", "))
+            })
+        };
         if job.cancelled() {
             return Err(CANCELLED.to_string());
         }
-        if o.use_transaction {
-            db::run_in_transaction(&job.dst, Some(&job.dst_db), &stmts)?;
-        } else {
-            db::run_statements(&job.dst, Some(&job.dst_db), &stmts)?;
+        let mut stmts = build(delayed);
+        let mut result = write_batch(dst, o, outer_tx, my_lock, pg_lock, &pg_lock_sql, &stmts);
+        if delayed && result.as_ref().is_err_and(|e| e.to_ascii_uppercase().contains("DELAYED")) {
+            // MariaDB refuses DELAYED on InnoDB and other engines.
+            log("  El motor de la tabla no admite INSERT DELAYED: se usa INSERT normal.".into());
+            delayed = false;
+            stmts = build(false);
+            result = write_batch(dst, o, outer_tx, my_lock, pg_lock, &pg_lock_sql, &stmts);
         }
+        result?;
         count += rows.len() as u64;
         log(format!("  {count} registro(s) copiados"));
         if (rows.len() as u64) < page {
@@ -781,20 +1362,242 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
         for c in &design.columns {
             if c.extra.to_ascii_lowercase().contains("auto_increment") {
                 let col = convert_name(&c.name, o.name_case);
-                let _ = db::run_statements(
-                    &job.dst,
-                    Some(&job.dst_db),
-                    &[format!(
-                        "SELECT setval(pg_get_serial_sequence({}, {}), COALESCE((SELECT MAX({}) FROM {fq_dst}), 0) + 1, false)",
-                        dd.lit(Some(&fq_dst)),
-                        dd.lit(Some(&col)),
-                        dd.q(&col)
-                    )],
-                );
+                setvals.push(format!(
+                    "SELECT setval(pg_get_serial_sequence({}, {}), COALESCE((SELECT MAX({}) FROM {fq_dst}), 0) + 1, false)",
+                    dd.lit(Some(&fq_dst)),
+                    dd.lit(Some(&col)),
+                    dd.q(&col)
+                ));
             }
         }
     }
     Ok(count)
+}
+
+/// Writes one batch of INSERTs: inside the transfer's transaction, under
+/// MySQL's LOCK TABLES (committed by hand), in a transaction of its own, or
+/// statement by statement.
+fn write_batch(
+    dst: &mut Sess,
+    o: &TransferOptions,
+    outer_tx: bool,
+    my_lock: bool,
+    pg_lock: bool,
+    pg_lock_sql: &str,
+    stmts: &[String],
+) -> Result<(), String> {
+    if outer_tx {
+        return stmts.iter().try_for_each(|s| dst.exec(s));
+    }
+    if my_lock {
+        for s in stmts {
+            if let Err(e) = dst.exec(s) {
+                let _ = dst.exec("ROLLBACK");
+                return Err(e);
+            }
+            if !o.use_transaction {
+                dst.exec("COMMIT")?;
+            }
+        }
+        return dst.exec("COMMIT");
+    }
+    if o.use_transaction || pg_lock {
+        dst.begin()?;
+        if pg_lock {
+            if let Err(e) = dst.exec(pg_lock_sql) {
+                dst.rollback();
+                return Err(e);
+            }
+        }
+        for s in stmts {
+            if let Err(e) = dst.exec(s) {
+                dst.rollback();
+                return Err(e);
+            }
+        }
+        return dst.commit();
+    }
+    stmts.iter().try_for_each(|s| dst.exec(s))
+}
+
+/// Foreign keys, checks and triggers to create after the rows, as
+/// (description, SQL), and notes on what can't be copied.
+fn extra_statements(
+    job: &TransferJob,
+    sd: Dialect,
+    dd: Dialect,
+    pair: &TablePair,
+    design: &TableDesignData,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let o = &job.opts;
+    let case = o.name_case;
+    let fq = dd.table(&job.dst_db, &pair.target);
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    let inline = uses_show_create(sd, dd, design, o);
+    // PostgreSQL source: constraints as pg_get_constraintdef writes them.
+    let pg_constraints = |kind: &str| -> Vec<(String, String)> {
+        let sql = format!(
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = {}::regclass AND contype = '{kind}' ORDER BY conname",
+            sd.lit(Some(&sd.table(&job.src_db, &pair.source)))
+        );
+        db::query_rows(&job.src, Some(&job.src_db), &sql)
+            .map(|(_, rows)| {
+                rows.into_iter()
+                    .filter_map(|r| Some((r.first()?.clone()?, r.get(1)?.clone()?)))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    if o.include_foreign_keys && !inline {
+        match (sd, dd) {
+            (Dialect::My, _) => {
+                for fk in &design.foreign_keys {
+                    let ref_t = target_table_name(sd, dd, &fk.ref_table, case);
+                    let ref_fq = if fk.ref_db.is_empty() || fk.ref_db == job.src_db {
+                        dd.table(&job.dst_db, &ref_t)
+                    } else if dd == Dialect::My {
+                        dd.table(&fk.ref_db, &ref_t)
+                    } else {
+                        notes.push(format!("Clave foránea {} omitida: apunta a otra base de datos ({}).", fk.name, fk.ref_db));
+                        continue;
+                    };
+                    let cols = |v: &[String]| v.iter().map(|c| dd.q(&convert_name(c, case))).collect::<Vec<_>>().join(", ");
+                    let mut sql = format!(
+                        "ALTER TABLE {fq} ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {ref_fq} ({})",
+                        dd.q(&convert_name(&fk.name, case)),
+                        cols(&fk.columns),
+                        cols(&fk.ref_columns)
+                    );
+                    for (k, rule) in [("DELETE", &fk.on_delete), ("UPDATE", &fk.on_update)] {
+                        if !rule.is_empty() {
+                            sql.push_str(&format!(" ON {k} {rule}"));
+                        }
+                    }
+                    out.push((format!("Clave foránea {} creada", fk.name), sql));
+                }
+            }
+            (Dialect::Pg, Dialect::Pg) => {
+                for (name, def) in pg_constraints("f") {
+                    out.push((
+                        format!("Clave foránea {name} creada"),
+                        format!("ALTER TABLE {fq} ADD CONSTRAINT {} {def}", dd.q(&convert_name(&name, case))),
+                    ));
+                }
+            }
+            (Dialect::Pg, Dialect::My) => {
+                if !pg_constraints("f").is_empty() {
+                    notes.push("Claves foráneas omitidas: no se traducen de PostgreSQL a MySQL.".into());
+                }
+            }
+        }
+    }
+
+    if o.include_checks && !inline {
+        match (sd, dd) {
+            (Dialect::My, Dialect::My) => {
+                for c in &design.checks {
+                    out.push((
+                        format!("Comprobación {} creada", c.name),
+                        format!("ALTER TABLE {fq} ADD CONSTRAINT {} CHECK ({})", dd.q(&convert_name(&c.name, case)), c.clause),
+                    ));
+                }
+            }
+            (Dialect::Pg, Dialect::Pg) => {
+                for (name, def) in pg_constraints("c") {
+                    out.push((
+                        format!("Comprobación {name} creada"),
+                        format!("ALTER TABLE {fq} ADD CONSTRAINT {} {def}", dd.q(&convert_name(&name, case))),
+                    ));
+                }
+            }
+            (Dialect::My, Dialect::Pg) => {
+                if !design.checks.is_empty() {
+                    notes.push("Comprobaciones omitidas: no se traducen de MySQL a PostgreSQL.".into());
+                }
+            }
+            (Dialect::Pg, Dialect::My) => {
+                if !pg_constraints("c").is_empty() {
+                    notes.push("Comprobaciones omitidas: no se traducen de PostgreSQL a MySQL.".into());
+                }
+            }
+        }
+    }
+
+    if o.include_triggers {
+        match (sd, dd) {
+            (Dialect::My, Dialect::My) => {
+                for t in &design.triggers {
+                    let name = convert_name(&t.name, case);
+                    let ddl = if o.include_definer {
+                        match db::fetch_object_ddl(&job.src, &job.src_db, "TRIGGER", &t.name) {
+                            Ok(d) => retarget_trigger(&d, &fq),
+                            Err(e) => {
+                                notes.push(format!("Trigger {} omitido: {e}", t.name));
+                                continue;
+                            }
+                        }
+                    } else {
+                        format!(
+                            "CREATE TRIGGER {} {} {} ON {fq} FOR EACH ROW {}",
+                            dd.q(&name),
+                            t.timing,
+                            t.event,
+                            t.body
+                        )
+                    };
+                    if o.drop_target_first {
+                        out.push((
+                            format!("Trigger {name} anterior eliminado"),
+                            format!("{} {}.{}", ["DROP", "TRIGGER IF EXISTS"].join(" "), dd.q(&job.dst_db), dd.q(&name)),
+                        ));
+                    }
+                    out.push((format!("Trigger {name} creado"), ddl));
+                }
+            }
+            (Dialect::Pg, Dialect::Pg) => {
+                let sql = format!(
+                    "SELECT tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE tgrelid = {}::regclass AND NOT tgisinternal ORDER BY tgname",
+                    sd.lit(Some(&sd.table(&job.src_db, &pair.source)))
+                );
+                if let Ok((_, rows)) = db::query_rows(&job.src, Some(&job.src_db), &sql) {
+                    for r in rows {
+                        let (Some(Some(name)), Some(Some(def))) = (r.first(), r.get(1)) else { continue };
+                        if o.drop_target_first {
+                            out.push((
+                                format!("Trigger {name} anterior eliminado"),
+                                format!("{} {} ON {fq}", ["DROP", "TRIGGER IF EXISTS"].join(" "), dd.q(name)),
+                            ));
+                        }
+                        out.push((format!("Trigger {name} creado"), retarget_trigger(def, &fq)));
+                    }
+                }
+            }
+            (Dialect::My, Dialect::Pg) => {
+                if !design.triggers.is_empty() {
+                    notes.push("Triggers omitidos: no se traducen de MySQL a PostgreSQL.".into());
+                }
+            }
+            // The PostgreSQL design carries no trigger list: nothing to warn about.
+            (Dialect::Pg, Dialect::My) => {}
+        }
+    }
+    (out, notes)
+}
+
+/// Points a CREATE TRIGGER at the target table: replaces what follows " ON "
+/// up to "FOR EACH" / "REFERENCING" / "FROM" / "NOT DEFERRABLE"...
+fn retarget_trigger(ddl: &str, fq: &str) -> String {
+    let up = ddl.to_ascii_uppercase();
+    let Some(t) = up.find(" TRIGGER ") else { return ddl.to_string() };
+    let Some(on) = up[t..].find(" ON ").map(|p| t + p + 4) else { return ddl.to_string() };
+    let end = [" FOR EACH ", " REFERENCING ", " FROM ", " NOT DEFERRABLE", " DEFERRABLE", " FOR ", " EXECUTE "]
+        .iter()
+        .filter_map(|k| up[on..].find(k).map(|p| on + p))
+        .min()
+        .unwrap_or(ddl.len());
+    format!("{}{fq}{}", &ddl[..on], &ddl[end..])
 }
 
 /// Key columns that can be paged with `WHERE (key) > (last key)`: integers
@@ -833,13 +1636,14 @@ fn max_statement_bytes(dst: &Backend) -> usize {
 
 /// INSERT statements for `rows`: up to `per` rows each, and no bigger than
 /// `max_bytes` unless one row alone is.
-fn insert_statements<R>(head: &str, rows: &[R], per: usize, max_bytes: usize, tuple: impl Fn(&R) -> String) -> Vec<String> {
+fn insert_statements<R>(head: &str, tail: &str, rows: &[R], per: usize, max_bytes: usize, tuple: impl Fn(&R) -> String) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut n = 0usize;
     for r in rows {
         let t = tuple(r);
-        if n > 0 && (n >= per || cur.len() + 2 + t.len() > max_bytes) {
+        if n > 0 && (n >= per || cur.len() + 2 + t.len() + tail.len() > max_bytes) {
+            cur.push_str(tail);
             out.push(std::mem::take(&mut cur));
             n = 0;
         }
@@ -852,6 +1656,7 @@ fn insert_statements<R>(head: &str, rows: &[R], per: usize, max_bytes: usize, tu
         n += 1;
     }
     if n > 0 {
+        cur.push_str(tail);
         out.push(cur);
     }
     out
@@ -1059,6 +1864,29 @@ pub fn export_rows(b: &Backend, db_name: &str, job: &ExportJob, log: &dyn Fn(Str
     Ok(format!("Exportados {count} registro(s) a {}", job.path.display()))
 }
 
+/// Writes rows already loaded (a query result) to a file.
+pub fn export_loaded_rows(
+    columns: &[String],
+    rows: &[Vec<Option<String>>],
+    job: &ExportJob,
+    log: &dyn Fn(String),
+) -> Result<String, String> {
+    let mut writer = crate::fileio::TableWriter::create(&job.path, job.format, job.delimiter, job.quote, &job.table)?;
+    if job.header {
+        let h: Vec<Option<String>> = columns.iter().map(|c| Some(c.clone())).collect();
+        writer.write_row(&h, true, "")?;
+    }
+    for (i, r) in rows.iter().enumerate() {
+        writer.write_row(r, false, &job.null_text)?;
+        if (i + 1) % 5000 == 0 {
+            log(format!("{} registro(s) exportados", i + 1));
+        }
+    }
+    writer.finish()?;
+    log(format!("{} registro(s) exportados", rows.len()));
+    Ok(format!("Exportados {} registro(s) a {}", rows.len(), job.path.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1066,13 +1894,13 @@ mod tests {
     #[test]
     fn inserts_respect_row_count_and_size() {
         let rows: Vec<String> = (0..10).map(|i| format!("({i})")).collect();
-        let st = insert_statements("INSERT INTO t VALUES ", &rows, 4, 1 << 20, |r| r.clone());
+        let st = insert_statements("INSERT INTO t VALUES ", "", &rows, 4, 1 << 20, |r| r.clone());
         assert_eq!(st.len(), 3);
         assert_eq!(st[0], "INSERT INTO t VALUES (0), (1), (2), (3)");
         assert_eq!(st[2], "INSERT INTO t VALUES (8), (9)");
         // Size cap: 'x' * 100 per row, at most ~250 bytes per statement.
         let big: Vec<String> = (0..6).map(|_| format!("('{}')", "x".repeat(100))).collect();
-        let st = insert_statements("INSERT INTO t VALUES ", &big, 2000, 250, |r| r.clone());
+        let st = insert_statements("INSERT INTO t VALUES ", "", &big, 2000, 250, |r| r.clone());
         assert!(st.len() >= 3, "{}", st.len());
         assert!(st.iter().all(|s| s.len() <= 250 || s.matches("('").count() == 1));
         let total: usize = st.iter().map(|s| s.matches("('").count()).sum();
@@ -1099,5 +1927,88 @@ mod tests {
         assert_eq!(drop_myisam_row_format(myisam), myisam);
         let dynamic = "(`id` int) ENGINE=InnoDB ROW_FORMAT=DYNAMIC";
         assert_eq!(drop_myisam_row_format(dynamic), dynamic);
+    }
+
+    const DDL: &str = "CREATE TABLE `alumnos` (\n  `id` int(11) NOT NULL AUTO_INCREMENT,\n  `nombre` varchar(255) CHARACTER SET latin1 COLLATE latin1_swedish_ci DEFAULT NULL COMMENT 'con COLLATE x y ''DEFAULT''',\n  `tipo` enum('a b','c') COLLATE utf8mb4_bin NOT NULL DEFAULT 'a b',\n  `j` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`j`)),\n  `cid` int(11) DEFAULT NULL,\n  PRIMARY KEY (`id`),\n  KEY `fk_c` (`cid`),\n  CONSTRAINT `fk_c` FOREIGN KEY (`cid`) REFERENCES `carreras` (`id`) ON DELETE CASCADE,\n  CONSTRAINT `chk` CHECK (`id` > 0)\n) ENGINE=InnoDB AUTO_INCREMENT=12 DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=DYNAMIC COMMENT='tabla de alumnos'";
+
+    #[test]
+    fn show_create_without_charset_uses_target_defaults() {
+        let o = TransferOptions { include_charset: false, ..Default::default() };
+        let body = rewrite_show_create(DDL, &o).unwrap();
+        let up = body.to_ascii_uppercase();
+        // No charset or collation left outside quoted texts.
+        let outside: String = body.split('\'').step_by(2).collect::<String>().to_ascii_uppercase();
+        assert!(!outside.contains("CHARACTER SET"), "{body}");
+        assert!(!outside.contains("COLLATE"), "{body}");
+        assert!(!outside.contains("CHARSET"), "{body}");
+        // Comments, enum values, defaults and checks stay intact.
+        assert!(body.contains("COMMENT 'con COLLATE x y ''DEFAULT'''"), "{body}");
+        assert!(body.contains("enum('a b','c') NOT NULL DEFAULT 'a b'"), "{body}");
+        assert!(body.contains("CHECK (json_valid(`j`))"), "{body}");
+        assert!(up.contains("ENGINE=INNODB") && up.contains("COMMENT='TABLA DE ALUMNOS'"), "{body}");
+        // Other table options are off by default.
+        assert!(!up.contains("ROW_FORMAT"), "{body}");
+    }
+
+    #[test]
+    fn show_create_keeps_charset_when_asked() {
+        let o = TransferOptions { include_other_options: true, ..Default::default() };
+        let body = rewrite_show_create(DDL, &o).unwrap();
+        assert!(body.contains("`nombre` varchar(255) CHARACTER SET latin1 COLLATE latin1_swedish_ci DEFAULT NULL"), "{body}");
+        assert!(body.contains("DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci ROW_FORMAT=DYNAMIC"), "{body}");
+        assert!(body.contains("CONSTRAINT `fk_c` FOREIGN KEY"), "{body}");
+    }
+
+    #[test]
+    fn show_create_options_drop_parts() {
+        let o = TransferOptions {
+            include_indexes: false,
+            include_foreign_keys: false,
+            include_checks: false,
+            include_defaults: false,
+            include_auto_increment: false,
+            include_engine: false,
+            name_case: NameCase::Upper,
+            ..Default::default()
+        };
+        let body = rewrite_show_create(DDL, &o).unwrap();
+        assert!(!body.contains("KEY `FK_C`"), "{body}");
+        assert!(!body.contains("FOREIGN KEY"), "{body}");
+        assert!(!body.contains("CHECK"), "{body}");
+        assert!(!body.contains("DEFAULT NULL") && !body.contains("DEFAULT 'a b'"), "{body}");
+        assert!(!body.contains("AUTO_INCREMENT") && !body.contains("ENGINE="), "{body}");
+        assert!(body.contains("`ID` int(11) NOT NULL"), "{body}");
+        assert!(body.contains("PRIMARY KEY (`ID`)"), "{body}");
+        assert!(body.contains("enum('a b','c')"), "{body}");
+    }
+
+    #[test]
+    fn trigger_points_at_target() {
+        let my = "CREATE DEFINER=`root`@`%` TRIGGER `t1` BEFORE INSERT ON `alumnos` FOR EACH ROW SET NEW.id = 1";
+        assert_eq!(
+            retarget_trigger(my, "`dst`.`ALUMNOS`"),
+            "CREATE DEFINER=`root`@`%` TRIGGER `t1` BEFORE INSERT ON `dst`.`ALUMNOS` FOR EACH ROW SET NEW.id = 1"
+        );
+        let pg = "CREATE TRIGGER t2 AFTER UPDATE ON public.alumnos FOR EACH ROW EXECUTE FUNCTION f()";
+        assert_eq!(
+            retarget_trigger(pg, "\"s\".\"a\""),
+            "CREATE TRIGGER t2 AFTER UPDATE ON \"s\".\"a\" FOR EACH ROW EXECUTE FUNCTION f()"
+        );
+    }
+
+    #[test]
+    fn blobs_as_text_only_when_readable() {
+        assert_eq!(blob_as_text("686F6C61").as_deref(), Some("hola"));
+        assert_eq!(blob_as_text("00FF"), None);
+        assert_eq!(literal_opt(Dialect::My, Conv::HexToMy, Some("686F6C61"), false), "_binary'hola'");
+        assert_eq!(literal_opt(Dialect::My, Conv::HexToMy, Some("686F6C61"), true), "0x686F6C61");
+        assert_eq!(literal_opt(Dialect::Pg, Conv::HexToPg, Some("615C62"), false), r"'a\\b'::bytea");
+    }
+
+    #[test]
+    fn insert_tail_is_appended() {
+        let rows = vec!["(1)".to_string(), "(2)".to_string()];
+        let st = insert_statements("INSERT INTO t VALUES ", " ON CONFLICT DO NOTHING", &rows, 1, 1 << 20, |r| r.clone());
+        assert_eq!(st, ["INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING", "INSERT INTO t VALUES (2) ON CONFLICT DO NOTHING"]);
     }
 }
