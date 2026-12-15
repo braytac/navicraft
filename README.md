@@ -89,7 +89,7 @@ Every version published on [Releases](https://github.com/braytac/navicraft/relea
 
 On Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
-On Arch Linux, `PKGBUILD` files for a prebuilt (`navicraft-bin`) or source (`navicraft`) package are in [`packaging/aur`](packaging/aur): `cd packaging/aur/navicraft-bin && makepkg -si`.
+On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `yay -S navicraft` (built from source). The `PKGBUILD` files for a prebuilt (`navicraft-bin`) or source (`navicraft`) package are in [`packaging/aur`](packaging/aur): `cd packaging/aur/navicraft-bin && makepkg -si`.
 
 ## Features
 

@@ -87,7 +87,7 @@ Cada versión publicada en [Releases](https://github.com/braytac/navicraft/relea
 
 En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
-En Arch Linux, [`packaging/aur`](packaging/aur) tiene los `PKGBUILD` de un paquete precompilado (`navicraft-bin`) y de uno compilado desde el código (`navicraft`): `cd packaging/aur/navicraft-bin && makepkg -si`.
+En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `yay -S navicraft` (compilado desde el código). [`packaging/aur`](packaging/aur) tiene los `PKGBUILD` de un paquete precompilado (`navicraft-bin`) y de uno compilado desde el código (`navicraft`): `cd packaging/aur/navicraft-bin && makepkg -si`.
 
 ## Características
 
