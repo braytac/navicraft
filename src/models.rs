@@ -1,3 +1,5 @@
+use crate::i18n::tr;
+use crate::tf;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -17,9 +19,9 @@ impl Default for SshAuthMethod {
 impl SshAuthMethod {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Password => "Contraseña",
-            Self::PublicKey => "clave Pública",
-            Self::PasswordAndPublicKey => "Contraseña y clave pública",
+            Self::Password => tr("Contraseña"),
+            Self::PublicKey => tr("clave Pública"),
+            Self::PasswordAndPublicKey => tr("Contraseña y clave pública"),
         }
     }
 
@@ -42,9 +44,9 @@ impl Default for SslMode {
 impl SslMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Disabled => "Deshabilitado",
-            Self::Preferred => "Preferido",
-            Self::Required => "Requerido (Verificar certificado)",
+            Self::Disabled => tr("Deshabilitado"),
+            Self::Preferred => tr("Preferido"),
+            Self::Required => tr("Requerido (Verificar certificado)"),
         }
     }
 
@@ -137,7 +139,7 @@ impl ConnectionConfig {
     pub fn display_name(&self) -> &str {
         if self.name.trim().is_empty() {
             if self.host.trim().is_empty() {
-                "Nueva Conexión"
+                tr("Nueva Conexión")
             } else {
                 &self.host
             }
@@ -187,33 +189,33 @@ pub enum ObjectKind {
 impl ObjectKind {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Table => "Tabla",
-            Self::View => "Vista",
-            Self::Function => "Función",
-            Self::Event => "Evento",
-            Self::Trigger => "Trigger",
-            Self::User => "Usuario",
-            Self::Query => "Consulta",
-            Self::Backup => "Copia de seguridad",
-            Self::Automation => "Automatización",
-            Self::Model => "Modelo",
-            Self::Charts => "Gráficos",
+            Self::Table => tr("Tabla"),
+            Self::View => tr("Vista"),
+            Self::Function => tr("Función"),
+            Self::Event => tr("Evento"),
+            Self::Trigger => tr("Trigger"),
+            Self::User => tr("Usuario"),
+            Self::Query => tr("Consulta"),
+            Self::Backup => tr("Copia de seguridad"),
+            Self::Automation => tr("Automatización"),
+            Self::Model => tr("Modelo"),
+            Self::Charts => tr("Gráficos"),
         }
     }
 
     pub fn plural_label(self) -> &'static str {
         match self {
-            Self::Table => "Tablas",
-            Self::View => "Vistas",
-            Self::Function => "Funciones",
-            Self::Event => "Eventos",
-            Self::Trigger => "Triggers",
-            Self::User => "Usuarios",
-            Self::Query => "Consultas",
-            Self::Backup => "Copias de seguridad",
-            Self::Automation => "Automatizaciones",
-            Self::Model => "Modelos",
-            Self::Charts => "Gráficos",
+            Self::Table => tr("Tablas"),
+            Self::View => tr("Vistas"),
+            Self::Function => tr("Funciones"),
+            Self::Event => tr("Eventos"),
+            Self::Trigger => tr("Triggers"),
+            Self::User => tr("Usuarios"),
+            Self::Query => tr("Consultas"),
+            Self::Backup => tr("Copias de seguridad"),
+            Self::Automation => tr("Automatizaciones"),
+            Self::Model => tr("Modelos"),
+            Self::Charts => tr("Gráficos"),
         }
     }
 
@@ -444,12 +446,12 @@ pub fn save_connections(conns: &[ConnectionConfig]) -> Result<(), String> {
     let path = config_file_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
-            .map_err(|e| format!("No se pudo crear carpeta de configuración: {e}"))?;
+            .map_err(|e| tf!("No se pudo crear carpeta de configuración: {}", e))?;
     }
     let clean: Vec<ConnectionConfig> = conns.iter().map(|c| c.sanitized_for_disk()).collect();
     let json = serde_json::to_string_pretty(&clean)
-        .map_err(|e| format!("Error al serializar conexiones: {e}"))?;
-    std::fs::write(&path, json).map_err(|e| format!("Error al guardar conexiones: {e}"))?;
+        .map_err(|e| tf!("Error al serializar conexiones: {}", e))?;
+    std::fs::write(&path, json).map_err(|e| tf!("Error al guardar conexiones: {}", e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -502,7 +504,7 @@ impl ServerKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Unknown => "Servidor SQL",
+            Self::Unknown => tr("Servidor SQL"),
             Self::MySql => "MySQL",
             Self::MariaDb => "MariaDB",
             Self::Postgres => "PostgreSQL",
@@ -582,24 +584,24 @@ pub fn list_saved_queries(conn_id: &str, db: &str) -> Vec<SavedQuery> {
 
 pub fn read_saved_query(conn_id: &str, db: &str, name: &str) -> Result<String, String> {
     std::fs::read_to_string(query_path(conn_id, db, name))
-        .map_err(|e| format!("No se pudo leer la consulta «{name}»: {e}"))
+        .map_err(|e| tf!("No se pudo leer la consulta «{}»: {}", name, e))
 }
 
 pub fn write_saved_query(conn_id: &str, db: &str, name: &str, sql: &str) -> Result<(), String> {
     let dir = queries_dir(conn_id, db);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| tf!("No se pudo crear {}: {}", dir.display(), e))?;
     std::fs::write(query_path(conn_id, db, name), sql)
-        .map_err(|e| format!("No se pudo guardar la consulta «{name}»: {e}"))
+        .map_err(|e| tf!("No se pudo guardar la consulta «{}»: {}", name, e))
 }
 
 pub fn remove_saved_query(conn_id: &str, db: &str, name: &str) -> Result<(), String> {
     std::fs::remove_file(query_path(conn_id, db, name))
-        .map_err(|e| format!("No se pudo eliminar la consulta «{name}»: {e}"))
+        .map_err(|e| tf!("No se pudo eliminar la consulta «{}»: {}", name, e))
 }
 
 pub fn rename_saved_query(conn_id: &str, db: &str, from: &str, to: &str) -> Result<(), String> {
     std::fs::rename(query_path(conn_id, db, from), query_path(conn_id, db, to))
-        .map_err(|e| format!("No se pudo renombrar la consulta: {e}"))
+        .map_err(|e| tf!("No se pudo renombrar la consulta: {}", e))
 }
 
 /// UTC "YYYY-MM-DD HH:MM:SS" without extra dependencies.

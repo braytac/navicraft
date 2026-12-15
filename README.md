@@ -1,195 +1,210 @@
 # navicraft
 
-Gestor de bases de datos SQL de escritorio, similar a Navicat. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH. Funciona en Linux (su plataforma principal), Windows y macOS.
+**English** · [Español](README.es.md)
 
-Es una aplicación creada con [Craft Anything](https://github.com/) a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.
+A native desktop SQL database manager, similar to Navicat. It is written in Rust and is fully native: no Electron, no embedded browser. It supports MySQL, MariaDB and PostgreSQL, including access through SSH tunnels. It runs on Linux (its main platform), Windows and macOS.
 
-## Destacado
+The interface is available in Spanish and English: it follows the system language and can be forced in *Tools → Options*.
 
-- **Detección automática del tipo de servidor.** Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.
-- **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
-- **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
-- **Panel doble (F3).** Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra, como el modo de panel doble de un gestor de archivos. Se copian tablas de un panel al otro con un clic derecho.
-- **Scripts con `DELIMITER` y exportación de objetos a SQL.** El editor SQL ejecuta scripts largos con `DELIMITER //` / `$$` (procedimientos, funciones y triggers), como el cliente `mysql`. Las vistas, funciones, procedimientos, triggers y eventos se exportan, uno, varios o todos, a un único script `.sql`.
-- **Consultas guardadas con nombres descriptivos.** Los nombres admiten espacios y varias palabras («Alumnos por carrera 2024»), y cada consulta guardada se exporta a un script `.sql`.
-- **Triggers de toda la base en una lista.** La categoría *Triggers* muestra todos los triggers de la base de datos con su tabla, momento y evento, para saber de un vistazo qué hay implementado en cada base.
-- **Autocompletado y colores en el editor SQL.** Mientras se escribe se sugieren instrucciones SQL, bases de datos, tablas, campos y alias de la consulta (`alias.` lista los campos de su tabla, `base.` sus tablas).
-- **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, incluso celdas sueltas no contiguas, y Ctrl+C copia solo lo seleccionado.
+The app was built with [Craft Anything](https://github.com/) from a single prompt. All development was done with the Claude Opus 5.5 model.
 
-## Capturas
+**Website:** https://braytac.github.io/navicraft/ · **Downloads:** [Releases](https://github.com/braytac/navicraft/releases)
 
-Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.
+## Highlights
 
-### Tema claro y tema oscuro
+- **Automatic server detection.** On the first connection navicraft works out whether the server is MySQL, MariaDB or PostgreSQL and shows its icon in the connection tree. No need to pick it by hand.
+- **Live theme and DPI.** Light/dark theme and high-DPI scale (100 % to 300 %) are changed in *Tools → Options* and apply instantly, without restarting.
+- **SSH tunnels with your own config.** navicraft uses the system SSH configuration, just like the terminal client (`~/.ssh/config`, keys and `known_hosts`), instead of a custom implementation. Force algorithms and use every option you already know.
+- **Double panel (F3).** Two object lists side by side, each with its own database, from the same connection or another one, like a two-panel file manager. Copy tables from one panel to the other with a right click, without losing sight of what source and target already hold.
+- **`DELIMITER` scripts and SQL export of objects.** The SQL editor runs long scripts with `DELIMITER //` / `$$` (procedures, functions and triggers), like the `mysql` client. Views, functions, procedures, triggers and events are exported, one, several or all, to a single `.sql` script.
+- **Saved queries with descriptive names.** Names can have spaces and several words ("Students per degree 2024"), and each saved query can be exported to a `.sql` script.
+- **Every trigger of a database in one list.** The *Triggers* category shows all triggers of the database with their table, timing and event, so you see at a glance what is implemented in each database.
+- **SQL autocomplete and syntax colours.** Suggestions as you type: SQL keywords, databases, tables, columns and the query's own aliases (`alias.` lists the columns of its table, `db.` its tables).
+- **Keyboard-driven data grid.** Arrows, Tab, Page Up/Down, Ctrl+Home/End and F2 to edit, like a spreadsheet. Select cells, rows or columns with Shift and Ctrl, even scattered non-contiguous cells, and Ctrl+C copies just the selection.
 
-| Tema claro | Tema oscuro |
+## Screenshots
+
+The screenshots use a sample database ("tienda", a shop) with invented data, and show the Spanish interface.
+
+### Light and dark theme
+
+| Light theme | Dark theme |
 |---|---|
-| ![Lista de tablas, tema claro](shots/compare-light.png) | ![Lista de tablas, tema oscuro](shots/compare-dark.png) |
+| ![Table list, light theme](shots/compare-light.png) | ![Table list, dark theme](shots/compare-dark.png) |
 
-El tema y la escala se cambian en *Herramientas → Opciones* y se aplican al instante.
+Theme and scale are changed in *Tools → Options* and apply instantly.
 
-### Contenido de una tabla
+### Table data
 
-Rejilla de datos editable con filtro, orden, paginación y valores `NULL` resaltados.
+Editable data grid with filter, sorting, pagination and highlighted `NULL` values.
 
-![Contenido de la tabla clientes](shots/demo-data.png)
+![Data of the clientes table](shots/demo-data.png)
 
-### Menú contextual de una tabla
+### Table context menu
 
-Clic derecho sobre una tabla: abrir, diseñar, vaciar, duplicar, copiar y pegar entre bases, asistentes de importación y exportación, volcado SQL, mantenimiento, renombrar…
+Right click on a table: open, design, empty, duplicate, copy and paste between databases, import and export wizards, SQL dump, maintenance, rename…
 
-![Menú contextual sobre la tabla pedidos](shots/demo-context.png)
+![Context menu on the pedidos table](shots/demo-context.png)
 
-### Diseño de una tabla existente
+### Designing an existing table
 
-Campos con tipo, nulos, clave primaria, autoincremento, valor por defecto y comentario; pestañas de índices, vista previa del SQL y DDL actual.
+Fields with type, nullability, primary key, auto increment, default value and comment; tabs for indexes, SQL preview and current DDL.
 
-![Diseño de la tabla productos](shots/demo-design.png)
+![Design of the productos table](shots/demo-design.png)
 
-### Editor SQL
+### SQL editor
 
-![Consulta SQL con resultados](shots/demo-query.png)
+![SQL query with results](shots/demo-query.png)
 
-### Usuarios y roles
+### Users and roles
 
-Lista de usuarios del servidor con sus acciones:
+Server users with their actions:
 
-![Lista de usuarios](shots/demo-users.png)
+![User list](shots/demo-users.png)
 
-Privilegios por objeto (base de datos o tabla) de un usuario:
+Per-object privileges (database or table) of a user:
 
-![Editor de usuario, pestaña Objeto Permisos](shots/demo-user-edit.png)
+![User editor, object privileges tab](shots/demo-user-edit.png)
 
-Miembros de un rol:
+Members of a role:
 
-![Editor de rol, pestaña Miembros](shots/demo-role-edit.png)
+![Role editor, members tab](shots/demo-role-edit.png)
 
-### Transferencia de datos
+### Data transfer
 
-Copia de tablas entre bases de datos o servidores, o a un archivo SQL, con opciones avanzadas y perfiles guardados.
+Copy tables between databases or servers, or to a SQL file, with advanced options and saved profiles.
 
-![Diálogo Transferencia de datos](shots/demo-transfer.png)
+![Data transfer dialog](shots/demo-transfer.png)
 
-## Descargas
+## Downloads
 
-Cada versión publicada en [Releases](https://github.com/braytac/navicraft/releases) incluye:
+Every version published on [Releases](https://github.com/braytac/navicraft/releases) includes:
 
-| Sistema | Archivo |
+| System | File |
 |---|---|
-| Ubuntu 22.04 o posterior (y distribuciones con glibc 2.35 o superior) | `navicraft-<versión>-x86_64-ubuntu22.04.AppImage` |
-| Arch Linux (y distribuciones con glibc reciente) | `navicraft-<versión>-x86_64-archlinux.AppImage` |
-| Windows 10/11 (64 bits), portable | `navicraft-<versión>-windows-x64-portable.zip` |
-| macOS | `navicraft-<versión>.dmg` |
+| Ubuntu 22.04 or later (and distributions with glibc 2.35 or newer) | `navicraft-<version>-x86_64-ubuntu22.04.AppImage` |
+| Arch Linux (and distributions with a recent glibc) | `navicraft-<version>-x86_64-archlinux.AppImage` |
+| Windows 10/11 (64-bit), portable | `navicraft-<version>-windows-x64-portable.zip` |
+| macOS | `navicraft-<version>.dmg` |
 
-En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
+On Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
-## Características
+On Arch Linux, `PKGBUILD` files for a prebuilt (`navicraft-bin`) or source (`navicraft`) package are in [`packaging/aur`](packaging/aur): `cd packaging/aur/navicraft-bin && makepkg -si`.
 
-### Conexiones
-- Servidores MySQL, MariaDB y PostgreSQL. El tipo de servidor se detecta solo en la primera conexión y se muestra con su icono.
-- Túnel SSH con contraseña, clave pública o ambas, usando la configuración del sistema (`~/.ssh/config`, claves privadas y `known_hosts`).
-- «Confiar host» añade la clave del servidor a `known_hosts` también en Windows y macOS (con `ssh-keyscan` o, si este falla, con el propio `ssh`).
-- La prueba de conexión colorea el diagrama de la pestaña SSH (cliente, servidor SSH y base de datos): cables verdes donde hubo comunicación y una cruz roja en la etapa que falló.
-- SSL, juego de caracteres, tiempo de espera y filtro de bases de datos por conexión.
-- **Importar y exportar conexiones** en archivos `.ncx` (XML `<Connections Ver="1.5">`). Al exportar se eligen las conexiones y, con la casilla «Exportar Contraseña», si se incluyen las contraseñas cifradas; sin ella el archivo no lleva ninguna contraseña ni frase de paso.
+## Features
 
-### Exploración y datos
-- Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos, triggers y consultas guardadas, con búsqueda.
-- **Triggers** (MySQL / MariaDB): la categoría del árbol lista todos los triggers de la base con su tabla, momento, evento, orden, definidor y fecha; doble clic o clic derecho para verlos y editarlos, o para abrir el diseño de su tabla.
-- Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*). Los títulos de las columnas quedan fijos arriba al hacer scroll, así se puede ordenar desde cualquier punto de una lista larga.
-- **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre tablas → *Al otro panel* copia la estructura (y los datos) a la base de datos del otro panel.
-- En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
-- Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
-- *Vista formulario* (botón abajo a la derecha, junto a *Vista cuadrícula*): un registro por vez, un campo por línea y los textos largos en un área de texto con scroll; las flechas pasan al registro anterior o siguiente, también entre páginas.
-- Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
-- Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
-- Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL. En MySQL / MariaDB también *Claves foráneas*, *Comprobaciones* (CHECK), *Triggers*, *Opciones* (motor, auto incremento, juego de caracteres, collation, formato de filas, estadísticas…) y *Comentario*. Si al guardar falla la nueva versión de un trigger, una clave foránea o un CHECK, se restaura la anterior.
-- Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*). Entiende `DELIMITER`, lee todos los resultados de un `CALL` e indica en qué sentencia de un script falló. La barra entre el editor y los resultados se arrastra para repartir la altura (doble clic: altura por defecto).
-- Editor SQL con resaltado de sintaxis, Ctrl+R (o Ctrl+Enter) para ejecutar y autocompletado de instrucciones, bases de datos (DB), tablas (TBL), campos (COL) y alias (ALIAS), con flechas, Enter o clic.
-- Resultados de las consultas en la misma rejilla que las tablas: títulos fijos, selección de celdas, filas y columnas con Ctrl y Shift, orden con un clic en el título (sin volver a consultar; al ejecutar de nuevo vuelve el `ORDER BY` de la consulta) y *Exportar* a txt, csv o xlsx.
-- Consultas guardadas: *Guardar*, *Guardar como*, *Renombrar* y *Exportar a SQL* (script `.sql` con `USE` opcional).
-- En el diseño de tablas, la barra entre la lista de campos y sus propiedades se arrastra; cada campo de texto tiene sus combos de *Conjunto de caracteres* y *Collation*.
-- Editores de vistas, funciones, procedimientos, eventos y triggers.
-- *Exportar a SQL* (clic derecho en vistas, funciones, triggers o eventos, o en la base de datos): se eligen los objetos y se guarda un script con `CREATE OR REPLACE VIEW` (en orden de dependencias), `DROP … IF EXISTS` y `DELIMITER $$`, con opción de quitar el prefijo de la base y el `DEFINER`.
+### Connections
+- MySQL, MariaDB and PostgreSQL servers. The server type is detected on the first connection and shown with its icon.
+- SSH tunnel with password, public key or both, using the system configuration (`~/.ssh/config`, private keys and `known_hosts`).
+- "Trust host" adds the server key to `known_hosts`, also on Windows and macOS (with `ssh-keyscan` or, if it fails, with `ssh` itself).
+- The connection test colours the diagram of the SSH tab (client, SSH server and database): green wires where communication worked and a red cross on the stage that failed.
+- SSL, character set, timeout and database filter per connection.
+- **Import and export connections** as `.ncx` files (XML `<Connections Ver="1.5">`). When exporting you choose the connections and, with the "Export password" box, whether encrypted passwords are included; without it the file holds no password or passphrase.
 
-### Usuarios y roles (MySQL / MariaDB)
-- Lista de usuarios y de roles del servidor (botón *Usuario* → *Usuario* / *Rol*).
-- Crear, editar y eliminar usuarios y roles, en pestañas: *General* (nombre, host, plugin, contraseña), *Avanzado* (límites por hora y requisitos SSL), *Miembros* / *Miembros de* (asignación de roles), *Servidor Permisos* (privilegios globales), *Objeto Permisos* (por base de datos o tabla) y *Vista previa de SQL*. Al guardar solo se aplican los cambios.
+### Browsing and data
+- Tree of connections and databases with tables, views, functions/procedures, events, triggers and saved queries, with search.
+- **Triggers** (MySQL / MariaDB): the tree category lists every trigger of the database with its table, timing, event, order, definer and date; double click or right click to view and edit them, or to open the design of their table.
+- Object list sorted by any column (also from *View → Sort*) with selectable visible columns (*View → Choose columns*). Column titles stay on top while scrolling.
+- **Double panel** (F3, *Double panel* button or *View → Double panel*): two object lists side by side, each with its own connection, database, scroll, selection, filter and sort. The active panel has a blue border; a click or F6 switches panels. The tree opens databases in the active panel, and its context menu has *Open in left panel* / *Open in right panel*. Right click on tables → *To the other panel* copies the structure (and data) to the other panel's database.
+- In the table list: Ctrl+F opens the filter; typing a table name jumps to it without filtering (Esc or a click forget what was typed); arrows, Home/End and Enter to move and open; drop several selected tables at once.
+- Data viewing and editing in a grid, with filters and ASC/DESC sorting.
+- *Form view* (button at the bottom right, next to *Grid view*): one record at a time, one field per line and long texts in a scrollable text area; the arrows move to the previous or next record, across pages too.
+- Grid keyboard: arrows (Ctrl+arrow goes to the edge), Home/End, Ctrl+Home/Ctrl+End, Page Up/Down, Tab/Shift+Tab, F2 or Enter to edit and Esc to cancel. Selection with Shift+arrows, Shift+click and Ctrl+click (cells), click on the row number (rows) and Ctrl/Shift+click on the title (columns); Ctrl+A selects everything. Ctrl+C or *Copy* copy the selected cells separated by a space, one line per row.
+- Column widths fitted to the content and resizable with the mouse in every table.
+- Table designer (fields and indexes) that generates MySQL or PostgreSQL SQL. On MySQL / MariaDB also *Foreign keys*, *Checks* (CHECK), *Triggers*, *Options* (engine, auto increment, character set, collation, row format, statistics…) and *Comment*. If saving a new version of a trigger, foreign key or CHECK fails, the previous one is restored. The bar between the field list and its properties can be dragged; every text field has *Character set* and *Collation* combos.
+- SQL editor with syntax colours, Ctrl+R (or Ctrl+Enter) to run, and autocomplete of keywords, databases (DB), tables (TBL), columns (COL) and aliases (ALIAS), chosen with arrows, Enter or a click. It understands `DELIMITER`, reads every result set of a `CALL` and tells which statement of a script failed. It also opens external `.sql` files (*File → Open external file* and *Open recent*). The bar between editor and results can be dragged (double click: default height).
+- Query results in the same grid as tables: sticky titles, cell, row and column selection with Ctrl and Shift, sorting with a click on a title (without querying again; running the query again brings back its own `ORDER BY`) and *Export* to txt, csv or xlsx.
+- Saved queries: *Save*, *Save as*, *Rename* and *Export to SQL* (a `.sql` script with an optional `USE`).
+- Editors for views, functions, procedures, events and triggers.
+- *Export to SQL* (right click on views, functions, triggers or events, or on the database): choose the objects and save a script with `CREATE OR REPLACE VIEW` (in dependency order), `DROP … IF EXISTS` and `DELIMITER $$`, optionally without the database prefix and the `DEFINER`.
 
-### Importación, exportación y transferencia
-- Asistentes de importación y exportación en txt, csv y xlsx.
-- Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
-- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles: claves foráneas, comprobaciones, triggers, motor, juego de caracteres (destildado, las tablas toman el del destino), bloqueo de tablas, transacción única, `INSERT IGNORE` / `REPLACE` / `DELAYED`, tamaño máximo de sentencia, BLOB en hexadecimal, definidor y vaciado de tablas de destino. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso.
-- Al terminar, el diálogo indica cuántos errores hubo, permite ver solo los errores (con el SQL que falló) y exportarlos a un archivo `.txt`, o guardar el registro completo.
-- Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
+### Users and roles (MySQL / MariaDB)
+- List of server users and roles (*User* button → *User* / *Role*).
+- Create, edit and drop users and roles, in tabs: *General* (name, host, plugin, password), *Advanced* (hourly limits and SSL requirements), *Members* / *Member of* (role assignment), *Server privileges* (global), *Object privileges* (per database or table) and *SQL preview*. Only the changes are applied when saving.
 
-### Interfaz
-- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…).
-- *Herramientas → Opciones*: **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
-- Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
-- Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
+### Import, export and transfer
+- Import and export wizards for txt, csv and xlsx.
+- Copy and paste tables between databases (structure only, or structure and data), one or several at once (Ctrl/Shift+click).
+- "Data transfer" dialog between different connections, with advanced options and profiles: foreign keys, checks, triggers, engine, character set (when unchecked, tables take the target's), table locks, single transaction, `INSERT IGNORE` / `REPLACE` / `DELAYED`, maximum statement size, BLOBs as hex, definer and emptying target tables. Large tables are read by primary key and INSERTs are split so they never exceed the target's `max_allowed_packet`; *Cancel* stops the copy after the current batch.
+- When done, the dialog shows how many errors there were, lets you see only the errors (with the SQL that failed) and export them to a `.txt` file, or save the whole log.
+- SQL dump of databases or tables, and running SQL files.
 
-## Dónde se guarda la configuración
+### Interface
+- *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…).
+- *Tools → Options*: **language** (automatic, Spanish or English), **light or dark theme** and **high DPI** (method and scale factor from 100 % to 300 %). Changes apply instantly, without restarting.
+- System file picker for paths (SQL scripts, dumps, imports, SSH keys and certificates).
+- Lightweight `egui` / `eframe` interface with low resource usage.
 
-Conexiones, preferencias, consultas guardadas y perfiles de transferencia se guardan en la carpeta habitual de cada sistema:
+## Where settings are stored
 
-| Sistema | Carpeta |
+Connections, preferences, saved queries and transfer profiles are stored in each system's usual folder:
+
+| System | Folder |
 |---|---|
-| Linux | `~/.config/navicraft` (o `$XDG_CONFIG_HOME/navicraft`) |
+| Linux | `~/.config/navicraft` (or `$XDG_CONFIG_HOME/navicraft`) |
 | macOS | `~/Library/Application Support/navicraft` |
 | Windows | `%APPDATA%\navicraft` |
 
-## Requisitos para compilar
+## Build requirements
 
-- Rust y Cargo (edición 2021 o superior).
-- Linux: GTK 3 y OpenSSL con sus cabeceras (por ejemplo `libgtk-3-dev libssl-dev pkg-config` en Ubuntu, o `gtk3 openssl` en Arch).
-- Windows y macOS: no hace falta nada más.
+- Rust and Cargo (2021 edition or later).
+- Linux: GTK 3 and OpenSSL with their headers (for example `libgtk-3-dev libssl-dev pkg-config` on Ubuntu, or `gtk3 openssl` on Arch).
+- Windows and macOS: nothing else.
 
-## Compilar y ejecutar
+## Build and run
 
 ```bash
 cargo build --release
 ./target/release/navicraft
 ```
 
-Opciones de línea de comandos:
+Command line options:
 
-- `--theme claro|oscuro` (o `light|dark`): tema solo para esa ejecución.
-- `--screenshot archivo.png`: dibuja la ventana, guarda una captura y se cierra.
-- `--demo <escena>` (con `--screenshot`): se conecta a la primera conexión guardada y abre una pantalla de ejemplo (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). Es lo que se usó para las capturas.
+- `--theme light|dark` (or `claro|oscuro`): theme for that run only.
+- `--lang es|en`: interface language for that run only.
+- `--screenshot file.png`: draws the window, saves a screenshot and exits.
+- `--demo <scene>` (with `--screenshot`): connects to the first saved connection and opens a sample screen (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). This is how the screenshots were made.
 
-## Generar AppImage
+## Translations
+
+Interface texts are written in Spanish in the code and wrapped in `tr("…")`. Each other language is one file in [`locales/`](locales) (`en.txt` for English) with pairs of lines: the Spanish text and its translation. Files are embedded in the binary (a few dozen KB per language). To add a language, copy `locales/en.txt`, translate the second line of each pair and register the file in `src/i18n.rs`. `cargo test` reports texts that are missing from a translation and entries no longer used.
+
+Messages coming from database servers, SSH and the system are shown exactly as received, never translated.
+
+## Building an AppImage
 
 ```bash
 ./build-appimage.sh
 ```
 
-El script compila la versión release, descarga `appimagetool` en `tools/` si no existe y genera `navicraft-x86_64.AppImage` (o el archivo indicado en la variable `APPIMAGE_OUTPUT`).
+The script builds the release version, downloads `appimagetool` into `tools/` if missing and creates `navicraft-x86_64.AppImage` (or the file given in the `APPIMAGE_OUTPUT` variable).
 
-## Publicar una versión
+## Publishing a version
 
-Al subir una etiqueta `v*` (por ejemplo `v0.2.1`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
+Pushing a `v*` tag (for example `v0.3.3`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
 
-## Estructura
+## Layout
 
 ```
 src/
-  main.rs        punto de entrada
-  db.rs          acceso a bases de datos (MySQL/MariaDB y despacho a PostgreSQL)
-  pg.rs          soporte de PostgreSQL
-  users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
-  cnx.rs         importar y exportar conexiones (.ncx)
-  settings.rs    preferencias (tema, escala, columnas, archivos recientes) y carpeta de configuración
-  transfer.rs    copia de tablas entre bases/servidores, importación y exportación
-  fileio.rs      lectura y escritura de txt, csv y xlsx
-  ssh.rs         túneles SSH
-  models.rs      modelos de datos
-  icons.rs       iconos de la interfaz
-  ui/            ventanas, rejilla de datos, editores de diseño y de usuarios, asistentes, tema
-packaging/       archivos para el empaquetado (AppImage, .desktop, icono)
-.github/         flujo de publicación de versiones
+  main.rs        entry point
+  i18n.rs        interface language (system detection, tr())
+  db.rs          database access (MySQL/MariaDB and dispatch to PostgreSQL)
+  pg.rs          PostgreSQL support
+  users.rs       users, roles and privileges (MySQL/MariaDB)
+  cnx.rs         import and export of connections (.ncx)
+  settings.rs    preferences (language, theme, scale, columns, recent files) and settings folder
+  transfer.rs    table copy between databases/servers, import and export
+  fileio.rs      reading and writing txt, csv and xlsx
+  ssh.rs         SSH tunnels
+  models.rs      data models
+  icons.rs       interface icons
+  ui/            windows, data grid, design and user editors, wizards, theme
+locales/         interface translations (one file per language)
+packaging/       packaging files (AppImage, .desktop, icon, AUR PKGBUILD)
+.github/         release workflow
 ```
 
-## Licencia
+## License
 
-Doble licencia, a elección del usuario: [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE).
+Dual licensed, at your option: [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE).

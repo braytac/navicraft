@@ -1,5 +1,8 @@
 //! Table designer: edit fields and indexes, then generate CREATE / ALTER TABLE.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db::{quote_sql_string, Dialect};
 use crate::models::{TableDesignData, TableOptions};
 use std::collections::{HashMap, HashSet};
@@ -1098,20 +1101,20 @@ impl DesignEdit {
                     let ui: &egui::Ui = ui;
                     [
                     30.0,
-                    fit_edit(ui, edit_pad, "Nombre", self.cols.iter().map(|c| c.name.as_str()), 90.0, 360.0),
-                    fit_edit(ui, edit_pad, "Tipo", self.cols.iter().map(|c| c.col_type.as_str()), 80.0, 300.0) + menu_btn,
-                    check_w(ui, "No Nulo"),
-                    check_w(ui, "Clave"),
+                    fit_edit(ui, edit_pad, tr("Nombre"), self.cols.iter().map(|c| c.name.as_str()), 90.0, 360.0),
+                    fit_edit(ui, edit_pad, tr("Tipo"), self.cols.iter().map(|c| c.col_type.as_str()), 80.0, 300.0) + menu_btn,
+                    check_w(ui, tr("No Nulo")),
+                    check_w(ui, tr("Clave")),
                     check_w(ui, "A.I."),
                     fit_edit(
                         ui,
                         edit_pad,
-                        "Por defecto",
-                        self.cols.iter().map(|c| c.default_val.as_str()).chain(std::iter::once("(ninguno)")),
+                        tr("Por defecto"),
+                        self.cols.iter().map(|c| c.default_val.as_str()).chain(std::iter::once(tr("(ninguno)"))),
                         90.0,
                         320.0,
                     ),
-                    fit_edit(ui, edit_pad, "Comentario", self.cols.iter().map(|c| c.comment.as_str()), 140.0, 420.0),
+                    fit_edit(ui, edit_pad, tr("Comentario"), self.cols.iter().map(|c| c.comment.as_str()), 140.0, 420.0),
                     ]
                 };
                 let cols_id = ui.id().with("design_cols_widths");
@@ -1119,7 +1122,7 @@ impl DesignEdit {
                 columns::header(
                     ui,
                     cols_id,
-                    &["", "Nombre", "Tipo", "No Nulo", "Clave", "A.I.", "Por defecto", "Comentario"],
+                    &["", tr("Nombre"), tr("Tipo"), tr("No Nulo"), tr("Clave"), "A.I.", tr("Por defecto"), tr("Comentario")],
                     &mut widths,
                     24.0,
                     12.0,
@@ -1186,7 +1189,7 @@ impl DesignEdit {
                                 ui.add_enabled(
                                     enabled,
                                     egui::TextEdit::singleline(&mut c.default_val)
-                                        .hint_text("(ninguno)")
+                                        .hint_text(tr("(ninguno)"))
                                         .desired_width(fill_w),
                                 );
                             }
@@ -1219,12 +1222,12 @@ impl DesignEdit {
                         resp.context_menu(|ui| {
                             ui.set_min_width(180.0);
                             for (label, a) in [
-                                ("Añadir Campo", ColAction::Add),
-                                ("Insertar Campo", ColAction::Insert),
-                                ("Eliminar Campo", ColAction::Remove),
-                                ("Clave Primaria", ColAction::TogglePk),
-                                ("Subir", ColAction::Up),
-                                ("Bajar", ColAction::Down),
+                                (tr("Añadir Campo"), ColAction::Add),
+                                (tr("Insertar Campo"), ColAction::Insert),
+                                (tr("Eliminar Campo"), ColAction::Remove),
+                                (tr("Clave Primaria"), ColAction::TogglePk),
+                                (tr("Subir"), ColAction::Up),
+                                (tr("Bajar"), ColAction::Down),
                             ] {
                                 if ui.button(label).clicked() {
                                     self.sel = Some(i);
@@ -1241,7 +1244,7 @@ impl DesignEdit {
             self.apply(a);
         }
 
-        let bar = splitter(ui, "Arrastra para repartir la altura entre los campos y sus propiedades (doble clic: por defecto)");
+        let bar = splitter(ui, tr("Arrastra para repartir la altura entre los campos y sus propiedades (doble clic: por defecto)"));
         if bar.dragged() {
             let h = (list_h + bar.drag_delta().y).clamp(60.0, max_h);
             ui.data_mut(|d| d.insert_persisted(split_id, h));
@@ -1261,26 +1264,26 @@ impl DesignEdit {
     fn show_column_props(&mut self, ui: &mut egui::Ui) {
         if let Some(c) = self.sel.and_then(|i| self.cols.get_mut(i)) {
             egui::Grid::new("design_col_props").spacing([8.0, 4.0]).show(ui, |ui| {
-                ui.label(RichText::new(format!("Propiedades de «{}»", c.name)).strong().size(12.0));
+                ui.label(RichText::new(tf!("Propiedades de «{}»", c.name)).strong().size(12.0));
                 ui.end_row();
                 if !self.pg {
                     let text_type = c.is_text();
-                    ui.label("Conjunto de caracteres:");
+                    ui.label(tr("Conjunto de caracteres:"));
                     ui.add_enabled_ui(text_type, |ui| {
                         if self.collations.is_empty() {
                             ui.add(
                                 egui::TextEdit::singleline(&mut c.charset)
                                     .desired_width(220.0)
-                                    .hint_text(if text_type { "(el de la tabla)" } else { "(no aplica)" }),
+                                    .hint_text(if text_type { tr("(el de la tabla)") } else { tr("(no aplica)") }),
                             );
                         } else {
                             let mut charsets: Vec<&str> = self.collations.iter().map(|(cs, _, _)| cs.as_str()).collect();
                             charsets.dedup();
                             let before = c.charset.clone();
                             let shown = if !text_type {
-                                "(no aplica)".to_string()
+                                tr("(no aplica)").to_string()
                             } else if c.charset.is_empty() {
-                                "(el de la tabla)".to_string()
+                                tr("(el de la tabla)").to_string()
                             } else {
                                 c.charset.clone()
                             };
@@ -1289,7 +1292,7 @@ impl DesignEdit {
                                 .width(220.0)
                                 .height(360.0)
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut c.charset, String::new(), "(el de la tabla)");
+                                    ui.selectable_value(&mut c.charset, String::new(), tr("(el de la tabla)"));
                                     for cs in charsets {
                                         ui.selectable_value(&mut c.charset, cs.to_string(), cs);
                                     }
@@ -1306,19 +1309,19 @@ impl DesignEdit {
                         }
                     });
                     ui.end_row();
-                    ui.label("Collation:");
+                    ui.label(tr("Collation:"));
                     ui.add_enabled_ui(text_type, |ui| {
                         if self.collations.is_empty() {
                             ui.add(
                                 egui::TextEdit::singleline(&mut c.collation)
                                     .desired_width(220.0)
-                                    .hint_text(if text_type { "(la del conjunto de caracteres)" } else { "(no aplica)" }),
+                                    .hint_text(if text_type { tr("(la del conjunto de caracteres)") } else { tr("(no aplica)") }),
                             );
                         } else {
                             let shown = if !text_type {
-                                "(no aplica)".to_string()
+                                tr("(no aplica)").to_string()
                             } else if c.collation.is_empty() {
-                                "(predeterminada)".to_string()
+                                tr("(predeterminada)").to_string()
                             } else {
                                 c.collation.clone()
                             };
@@ -1328,12 +1331,12 @@ impl DesignEdit {
                                 .width(220.0)
                                 .height(360.0)
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut c.collation, String::new(), "(predeterminada)");
+                                    ui.selectable_value(&mut c.collation, String::new(), tr("(predeterminada)"));
                                     for (cs, n, d) in &self.collations {
                                         if !c.charset.is_empty() && *cs != c.charset {
                                             continue;
                                         }
-                                        let label = if *d { format!("{n} (predeterminada)") } else { n.clone() };
+                                        let label = if *d { tf!("{} (predeterminada)", n) } else { n.clone() };
                                         ui.selectable_value(&mut c.collation, n.clone(), label);
                                     }
                                 });
@@ -1347,20 +1350,20 @@ impl DesignEdit {
                     });
                     ui.end_row();
                 }
-                ui.label("Extra:");
+                ui.label(tr("Extra:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut c.extra)
                         .desired_width(260.0)
-                        .hint_text("ej. ON UPDATE CURRENT_TIMESTAMP"),
+                        .hint_text(tr("ej. ON UPDATE CURRENT_TIMESTAMP")),
                 );
                 ui.end_row();
                 ui.label("");
-                ui.checkbox(&mut c.default_expr, "El valor por defecto es una expresión");
+                ui.checkbox(&mut c.default_expr, tr("El valor por defecto es una expresión"));
                 ui.end_row();
                 if c.generated {
                     ui.label("");
                     ui.label(
-                        RichText::new("Columna generada: edítala desde una consulta SQL.")
+                        RichText::new(tr("Columna generada: edítala desde una consulta SQL."))
                             .color(theme::TEXT_MUTED()),
                     );
                     ui.end_row();
@@ -1368,7 +1371,7 @@ impl DesignEdit {
             });
         } else {
             ui.label(
-                RichText::new("Selecciona un campo para ver sus propiedades. Clic derecho para más acciones.")
+                RichText::new(tr("Selecciona un campo para ver sus propiedades. Clic derecho para más acciones."))
                     .size(11.5)
                     .color(theme::TEXT_MUTED()),
             );
@@ -1379,7 +1382,7 @@ impl DesignEdit {
         let col_names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
         let mut remove: Option<usize> = None;
         ui.horizontal(|ui| {
-            if ui.button("Añadir Índice").clicked() {
+            if ui.button(tr("Añadir Índice")).clicked() {
                 self.idx.push(IdxDraft {
                     orig_name: None,
                     name: format!("idx_{}", self.idx.len() + 1),
@@ -1389,17 +1392,14 @@ impl DesignEdit {
                 self.sel_idx = Some(self.idx.len() - 1);
             }
             if ui
-                .add_enabled(self.sel_idx.is_some(), egui::Button::new("Eliminar Índice"))
+                .add_enabled(self.sel_idx.is_some(), egui::Button::new(tr("Eliminar Índice")))
                 .clicked()
             {
                 remove = self.sel_idx;
             }
             let pk: Vec<&str> = self.cols.iter().filter(|c| c.pk).map(|c| c.name.as_str()).collect();
             ui.label(
-                RichText::new(format!(
-                    "Clave primaria: {}",
-                    if pk.is_empty() { "(ninguna)".to_string() } else { pk.join(", ") }
-                ))
+                RichText::new(tf!("Clave primaria: {}", if pk.is_empty() { tr("(ninguna)").to_string() } else { pk.join(", ") }))
                 .size(11.5)
                 .color(theme::TEXT_MUTED()),
             );
@@ -1412,8 +1412,8 @@ impl DesignEdit {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
                 let menu_btn = ui.spacing().interact_size.y + 6.0;
-                let mut name_w = columns::text_w(ui, "Nombre", 12.0) + 12.0;
-                let mut cols_w = columns::text_w(ui, "Campos", 12.0) + 12.0;
+                let mut name_w = columns::text_w(ui, tr("Nombre"), 12.0) + 12.0;
+                let mut cols_w = columns::text_w(ui, tr("Campos"), 12.0) + 12.0;
                 for ix in &self.idx {
                     name_w = name_w.max(columns::body_w(ui, &ix.name) + edit_pad);
                     cols_w = cols_w.max(columns::body_w(ui, &ix.columns) + edit_pad);
@@ -1421,12 +1421,12 @@ impl DesignEdit {
                 let auto = [
                     30.0,
                     name_w.clamp(120.0, 360.0),
-                    columns::body_w(ui, "FULLTEXT").max(columns::text_w(ui, "Tipo de índice", 12.0)) + 44.0,
+                    columns::body_w(ui, "FULLTEXT").max(columns::text_w(ui, tr("Tipo de índice"), 12.0)) + 44.0,
                     cols_w.clamp(200.0, 520.0) + menu_btn,
                 ];
                 let cols_id = ui.id().with("design_idx_widths");
                 let mut widths = columns::widths(ui, cols_id, &auto);
-                columns::header(ui, cols_id, &["", "Nombre", "Tipo de índice", "Campos"], &mut widths, 24.0, 12.0);
+                columns::header(ui, cols_id, &["", tr("Nombre"), tr("Tipo de índice"), tr("Campos")], &mut widths, 24.0, 12.0);
                 let row_h = ui.spacing().interact_size.y + 4.0;
                 for (i, ix) in self.idx.iter_mut().enumerate() {
                     let selected = self.sel_idx == Some(i);
@@ -1458,7 +1458,7 @@ impl DesignEdit {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut ix.columns)
                                         .desired_width(fill_w - menu_btn)
-                                        .hint_text("campo1, campo2"),
+                                        .hint_text(tr("campo1, campo2")),
                                 );
                                 ui.menu_button("⏷", |ui| {
                                     for n in &col_names {
@@ -1487,7 +1487,7 @@ impl DesignEdit {
                             self.sel_idx = Some(i);
                         }
                         marker.context_menu(|ui| {
-                            if ui.button("Eliminar Índice").clicked() {
+                            if ui.button(tr("Eliminar Índice")).clicked() {
                                 remove = Some(i);
                                 ui.close_menu();
                             }
@@ -1579,7 +1579,7 @@ impl DesignEdit {
         let own_table = self.table_name.trim().to_string();
         let mut remove: Option<usize> = None;
         ui.horizontal(|ui| {
-            if ui.button("Añadir Clave Foránea").clicked() {
+            if ui.button(tr("Añadir Clave Foránea")).clicked() {
                 let n = self.fks.len() + 1;
                 self.fks.push(FkDraft {
                     orig_name: None,
@@ -1593,10 +1593,10 @@ impl DesignEdit {
                 });
                 self.sel_fk = Some(self.fks.len() - 1);
             }
-            if ui.add_enabled(self.sel_fk.is_some(), egui::Button::new("Eliminar Clave Foránea")).clicked() {
+            if ui.add_enabled(self.sel_fk.is_some(), egui::Button::new(tr("Eliminar Clave Foránea"))).clicked() {
                 remove = self.sel_fk;
             }
-            muted(ui, "Varios campos separados por comas; los referidos, en el mismo orden.");
+            muted(ui, tr("Varios campos separados por comas; los referidos, en el mismo orden."));
         });
         ui.separator();
         egui::ScrollArea::both()
@@ -1616,20 +1616,20 @@ impl DesignEdit {
                 let rule_w = columns::body_w(ui, "SET DEFAULT") + 44.0;
                 let auto = [
                     30.0,
-                    fit(ui, "Nombre", self.fks.iter().map(|f| f.name.as_str()).collect(), 120.0, 320.0),
-                    fit(ui, "Campos", self.fks.iter().map(|f| f.columns.as_str()).collect(), 110.0, 320.0) + menu_btn,
-                    fit(ui, "Base de datos referida", self.fks.iter().map(|f| f.ref_db.as_str()).collect(), 120.0, 260.0) + 24.0,
-                    fit(ui, "Tabla referida", self.fks.iter().map(|f| f.ref_table.as_str()).collect(), 120.0, 320.0) + menu_btn,
-                    fit(ui, "Campos referidos", self.fks.iter().map(|f| f.ref_columns.as_str()).collect(), 110.0, 320.0) + menu_btn,
-                    rule_w.max(columns::text_w(ui, "Al eliminar", 12.0) + 16.0),
-                    rule_w.max(columns::text_w(ui, "Al actualizar", 12.0) + 16.0),
+                    fit(ui, tr("Nombre"), self.fks.iter().map(|f| f.name.as_str()).collect(), 120.0, 320.0),
+                    fit(ui, tr("Campos"), self.fks.iter().map(|f| f.columns.as_str()).collect(), 110.0, 320.0) + menu_btn,
+                    fit(ui, tr("Base de datos referida"), self.fks.iter().map(|f| f.ref_db.as_str()).collect(), 120.0, 260.0) + 24.0,
+                    fit(ui, tr("Tabla referida"), self.fks.iter().map(|f| f.ref_table.as_str()).collect(), 120.0, 320.0) + menu_btn,
+                    fit(ui, tr("Campos referidos"), self.fks.iter().map(|f| f.ref_columns.as_str()).collect(), 110.0, 320.0) + menu_btn,
+                    rule_w.max(columns::text_w(ui, tr("Al eliminar"), 12.0) + 16.0),
+                    rule_w.max(columns::text_w(ui, tr("Al actualizar"), 12.0) + 16.0),
                 ];
                 let cols_id = ui.id().with("design_fk_widths");
                 let mut widths = columns::widths(ui, cols_id, &auto);
                 columns::header(
                     ui,
                     cols_id,
-                    &["", "Nombre", "Campos", "Base de datos referida", "Tabla referida", "Campos referidos", "Al eliminar", "Al actualizar"],
+                    &["", tr("Nombre"), tr("Campos"), tr("Base de datos referida"), tr("Tabla referida"), tr("Campos referidos"), tr("Al eliminar"), tr("Al actualizar")],
                     &mut widths,
                     24.0,
                     12.0,
@@ -1662,7 +1662,7 @@ impl DesignEdit {
                             1 => {
                                 ui.add(egui::TextEdit::singleline(&mut fk.name).desired_width(fill_w));
                             }
-                            2 => edit_with_menu(ui, &mut fk.columns, &col_names, true, "campo1, campo2"),
+                            2 => edit_with_menu(ui, &mut fk.columns, &col_names, true, tr("campo1, campo2")),
                             3 => {
                                 ComboBox::from_id_salt(("fk_db", i))
                                     .selected_text(ref_db.clone())
@@ -1696,7 +1696,7 @@ impl DesignEdit {
                             self.sel_fk = Some(i);
                         }
                         m.context_menu(|ui| {
-                            if ui.button("Eliminar Clave Foránea").clicked() {
+                            if ui.button(tr("Eliminar Clave Foránea")).clicked() {
                                 remove = Some(i);
                                 ui.close_menu();
                             }
@@ -1705,7 +1705,7 @@ impl DesignEdit {
                 }
                 if self.fks.is_empty() {
                     ui.add_space(8.0);
-                    muted(ui, "La tabla no tiene claves foráneas.");
+                    muted(ui, tr("La tabla no tiene claves foráneas."));
                 }
             });
         if let Some(i) = remove {
@@ -1721,7 +1721,7 @@ impl DesignEdit {
         let mut remove: Option<usize> = None;
         let table = self.table_name.trim().to_string();
         ui.horizontal(|ui| {
-            if ui.button("Añadir Comprobación").clicked() {
+            if ui.button(tr("Añadir Comprobación")).clicked() {
                 let n = self.checks.len() + 1;
                 self.checks.push(CheckDraft {
                     orig_name: None,
@@ -1730,10 +1730,10 @@ impl DesignEdit {
                 });
                 self.sel_check = Some(self.checks.len() - 1);
             }
-            if ui.add_enabled(self.sel_check.is_some(), egui::Button::new("Eliminar Comprobación")).clicked() {
+            if ui.add_enabled(self.sel_check.is_some(), egui::Button::new(tr("Eliminar Comprobación"))).clicked() {
                 remove = self.sel_check;
             }
-            muted(ui, "Expresión sin CHECK ni paréntesis exteriores, ej.: precio >= 0");
+            muted(ui, tr("Expresión sin CHECK ni paréntesis exteriores, ej.: precio >= 0"));
         });
         ui.separator();
         egui::ScrollArea::both()
@@ -1742,8 +1742,8 @@ impl DesignEdit {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
-                let mut name_w = columns::text_w(ui, "Nombre", 12.0) + 12.0;
-                let mut expr_w = columns::text_w(ui, "Expresión", 12.0) + 12.0;
+                let mut name_w = columns::text_w(ui, tr("Nombre"), 12.0) + 12.0;
+                let mut expr_w = columns::text_w(ui, tr("Expresión"), 12.0) + 12.0;
                 for c in &self.checks {
                     name_w = name_w.max(columns::body_w(ui, &c.name) + edit_pad);
                     expr_w = expr_w.max(columns::body_w(ui, &c.clause) + edit_pad);
@@ -1751,7 +1751,7 @@ impl DesignEdit {
                 let auto = [30.0, name_w.clamp(140.0, 360.0), expr_w.clamp(320.0, 900.0)];
                 let cols_id = ui.id().with("design_check_widths");
                 let mut widths = columns::widths(ui, cols_id, &auto);
-                columns::header(ui, cols_id, &["", "Nombre", "Expresión"], &mut widths, 24.0, 12.0);
+                columns::header(ui, cols_id, &["", tr("Nombre"), tr("Expresión")], &mut widths, 24.0, 12.0);
                 let row_h = ui.spacing().interact_size.y + 4.0;
                 for (i, c) in self.checks.iter_mut().enumerate() {
                     let selected = self.sel_check == Some(i);
@@ -1768,7 +1768,7 @@ impl DesignEdit {
                                     egui::TextEdit::singleline(&mut c.clause)
                                         .font(egui::TextStyle::Monospace)
                                         .desired_width(fill_w)
-                                        .hint_text("campo > 0"),
+                                        .hint_text(tr("campo > 0")),
                                 );
                             }
                         }
@@ -1781,7 +1781,7 @@ impl DesignEdit {
                             self.sel_check = Some(i);
                         }
                         m.context_menu(|ui| {
-                            if ui.button("Eliminar Comprobación").clicked() {
+                            if ui.button(tr("Eliminar Comprobación")).clicked() {
                                 remove = Some(i);
                                 ui.close_menu();
                             }
@@ -1790,7 +1790,7 @@ impl DesignEdit {
                 }
                 if self.checks.is_empty() {
                     ui.add_space(8.0);
-                    muted(ui, "La tabla no tiene comprobaciones (CHECK).");
+                    muted(ui, tr("La tabla no tiene comprobaciones (CHECK)."));
                 }
             });
         if let Some(i) = remove {
@@ -1806,7 +1806,7 @@ impl DesignEdit {
         let mut remove: Option<usize> = None;
         let table = self.table_name.trim().to_string();
         ui.horizontal(|ui| {
-            if ui.button("Añadir Trigger").clicked() {
+            if ui.button(tr("Añadir Trigger")).clicked() {
                 let n = self.trigs.len() + 1;
                 self.trigs.push(TrigDraft {
                     orig_name: None,
@@ -1817,10 +1817,10 @@ impl DesignEdit {
                 });
                 self.sel_trig = Some(self.trigs.len() - 1);
             }
-            if ui.add_enabled(self.sel_trig.is_some(), egui::Button::new("Eliminar Trigger")).clicked() {
+            if ui.add_enabled(self.sel_trig.is_some(), egui::Button::new(tr("Eliminar Trigger"))).clicked() {
                 remove = self.sel_trig;
             }
-            muted(ui, "Cada trigger responde a un solo evento. Al guardar un cambio se recrea (DROP + CREATE).");
+            muted(ui, tr("Cada trigger responde a un solo evento. Al guardar un cambio se recrea (DROP + CREATE)."));
         });
         ui.separator();
         let list_h = (ui.available_height() * 0.38).clamp(90.0, 260.0);
@@ -1832,7 +1832,7 @@ impl DesignEdit {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
-                let mut name_w = columns::text_w(ui, "Nombre", 12.0) + 12.0;
+                let mut name_w = columns::text_w(ui, tr("Nombre"), 12.0) + 12.0;
                 for t in &self.trigs {
                     name_w = name_w.max(columns::body_w(ui, &t.name) + edit_pad);
                 }
@@ -1841,16 +1841,16 @@ impl DesignEdit {
                     30.0,
                     name_w.clamp(160.0, 420.0),
                     columns::body_w(ui, "BEFORE") + 48.0,
-                    check(ui, "Insertar"),
-                    check(ui, "Actualizar"),
-                    check(ui, "Eliminar"),
+                    check(ui, tr("Insertar")),
+                    check(ui, tr("Actualizar")),
+                    check(ui, tr("Eliminar")),
                 ];
                 let cols_id = ui.id().with("design_trig_widths");
                 let mut widths = columns::widths(ui, cols_id, &auto);
                 columns::header(
                     ui,
                     cols_id,
-                    &["", "Nombre", "Momento", "Insertar", "Actualizar", "Eliminar"],
+                    &["", tr("Nombre"), tr("Momento"), tr("Insertar"), tr("Actualizar"), tr("Eliminar")],
                     &mut widths,
                     24.0,
                     12.0,
@@ -1899,7 +1899,7 @@ impl DesignEdit {
                             self.sel_trig = Some(i);
                         }
                         m.context_menu(|ui| {
-                            if ui.button("Eliminar Trigger").clicked() {
+                            if ui.button(tr("Eliminar Trigger")).clicked() {
                                 remove = Some(i);
                                 ui.close_menu();
                             }
@@ -1908,16 +1908,13 @@ impl DesignEdit {
                 }
                 if self.trigs.is_empty() {
                     ui.add_space(8.0);
-                    muted(ui, "La tabla no tiene triggers.");
+                    muted(ui, tr("La tabla no tiene triggers."));
                 }
             });
         ui.separator();
         if let Some(t) = self.sel_trig.and_then(|i| self.trigs.get_mut(i)) {
             ui.label(
-                RichText::new(format!(
-                    "Definición de «{}»: {} {} ... FOR EACH ROW",
-                    t.name, t.timing, t.event
-                ))
+                RichText::new(tf!("Definición de «{}»: {} {} ... FOR EACH ROW", t.name, t.timing, t.event))
                 .strong()
                 .size(12.0),
             );
@@ -1933,7 +1930,7 @@ impl DesignEdit {
                     );
                 });
         } else {
-            muted(ui, "Selecciona un trigger para ver y editar su definición.");
+            muted(ui, tr("Selecciona un trigger para ver y editar su definición."));
         }
         if let Some(i) = remove {
             if i < self.trigs.len() {
@@ -1964,11 +1961,11 @@ impl DesignEdit {
                         let w = 300.0;
                         let combo = |ui: &mut egui::Ui, id: &str, value: &mut String, items: &[&str]| {
                             ComboBox::from_id_salt(id)
-                                .selected_text(if value.is_empty() { "(predeterminado)".to_string() } else { value.clone() })
+                                .selected_text(if value.is_empty() { tr("(predeterminado)").to_string() } else { value.clone() })
                                 .width(w)
                                 .show_ui(ui, |ui| {
                                     for it in items {
-                                        let label = if it.is_empty() { "(predeterminado)" } else { it };
+                                        let label = if it.is_empty() { tr("(predeterminado)") } else { it };
                                         ui.selectable_value(value, it.to_string(), label);
                                     }
                                 });
@@ -1977,7 +1974,7 @@ impl DesignEdit {
                             ui.add(egui::TextEdit::singleline(value).desired_width(w).hint_text(hint));
                         };
 
-                        ui.label("Motor:");
+                        ui.label(tr("Motor:"));
                         ComboBox::from_id_salt("opt_engine")
                             .selected_text(self.engine.clone())
                             .width(w)
@@ -1988,17 +1985,17 @@ impl DesignEdit {
                             });
                         ui.end_row();
 
-                        ui.label("Auto incremento:");
-                        text(ui, &mut self.opts.auto_increment, "(siguiente valor)");
+                        ui.label(tr("Auto incremento:"));
+                        text(ui, &mut self.opts.auto_increment, tr("(siguiente valor)"));
                         ui.end_row();
 
-                        ui.label("Conjunto de caracteres:");
+                        ui.label(tr("Conjunto de caracteres:"));
                         if charsets.is_empty() {
-                            text(ui, &mut self.opts.charset, "ej. utf8mb4");
+                            text(ui, &mut self.opts.charset, tr("ej. utf8mb4"));
                         } else {
                             let before = self.opts.charset.clone();
                             ComboBox::from_id_salt("opt_charset")
-                                .selected_text(if self.opts.charset.is_empty() { "(predeterminado)".to_string() } else { self.opts.charset.clone() })
+                                .selected_text(if self.opts.charset.is_empty() { tr("(predeterminado)").to_string() } else { self.opts.charset.clone() })
                                 .width(w)
                                 .height(360.0)
                                 .show_ui(ui, |ui| {
@@ -2018,13 +2015,13 @@ impl DesignEdit {
                         }
                         ui.end_row();
 
-                        ui.label("Collation:");
+                        ui.label(tr("Collation:"));
                         if self.collations.is_empty() {
-                            text(ui, &mut self.opts.collation, "ej. utf8mb4_unicode_ci");
+                            text(ui, &mut self.opts.collation, tr("ej. utf8mb4_unicode_ci"));
                         } else {
                             let cs = self.opts.charset.clone();
                             ComboBox::from_id_salt("opt_collation")
-                                .selected_text(if self.opts.collation.is_empty() { "(predeterminada)".to_string() } else { self.opts.collation.clone() })
+                                .selected_text(if self.opts.collation.is_empty() { tr("(predeterminada)").to_string() } else { self.opts.collation.clone() })
                                 .width(w)
                                 .height(360.0)
                                 .show_ui(ui, |ui| {
@@ -2032,7 +2029,7 @@ impl DesignEdit {
                                         if !cs.is_empty() && *c != cs {
                                             continue;
                                         }
-                                        let label = if *d { format!("{n} (predeterminada)") } else { n.clone() };
+                                        let label = if *d { tf!("{} (predeterminada)", n) } else { n.clone() };
                                         ui.selectable_value(&mut self.opts.collation, n.clone(), label);
                                     }
                                 });
@@ -2041,57 +2038,57 @@ impl DesignEdit {
 
                         if !is_new && charset_changed {
                             ui.label("");
-                            ui.checkbox(&mut self.convert_charset, "Convertir también los datos existentes (CONVERT TO)")
-                                .on_hover_text("Sin marcar solo cambia el valor predeterminado para columnas nuevas");
+                            ui.checkbox(&mut self.convert_charset, tr("Convertir también los datos existentes (CONVERT TO)"))
+                                .on_hover_text(tr("Sin marcar solo cambia el valor predeterminado para columnas nuevas"));
                             ui.end_row();
                         }
 
-                        ui.label("Formato de filas:");
+                        ui.label(tr("Formato de filas:"));
                         combo(ui, "opt_row_format", &mut self.opts.row_format, &ROW_FORMATS);
                         ui.end_row();
 
-                        ui.label("Promedio de longitud de fila:");
+                        ui.label(tr("Promedio de longitud de fila:"));
                         text(ui, &mut self.opts.avg_row_length, "0");
                         ui.end_row();
-                        ui.label("Filas máx.:");
+                        ui.label(tr("Filas máx.:"));
                         text(ui, &mut self.opts.max_rows, "0");
                         ui.end_row();
-                        ui.label("Filas mín.:");
+                        ui.label(tr("Filas mín.:"));
                         text(ui, &mut self.opts.min_rows, "0");
                         ui.end_row();
-                        ui.label("Tamaño de bloque de clave:");
+                        ui.label(tr("Tamaño de bloque de clave:"));
                         text(ui, &mut self.opts.key_block_size, "0");
                         ui.end_row();
 
-                        ui.label("Recálculo automático de estadísticas:");
+                        ui.label(tr("Recálculo automático de estadísticas:"));
                         combo(ui, "opt_stats_recalc", &mut self.opts.stats_auto_recalc, &STATS_VALUES);
                         ui.end_row();
-                        ui.label("Estadísticas persistentes:");
+                        ui.label(tr("Estadísticas persistentes:"));
                         combo(ui, "opt_stats_persistent", &mut self.opts.stats_persistent, &STATS_VALUES);
                         ui.end_row();
-                        ui.label("Páginas de muestra de estadísticas:");
-                        text(ui, &mut self.opts.stats_sample_pages, "(predeterminado)");
+                        ui.label(tr("Páginas de muestra de estadísticas:"));
+                        text(ui, &mut self.opts.stats_sample_pages, tr("(predeterminado)"));
                         ui.end_row();
 
                         ui.label("");
-                        ui.checkbox(&mut self.opts.checksum, "Checksum (MyISAM / Aria)");
+                        ui.checkbox(&mut self.opts.checksum, tr("Checksum (MyISAM / Aria)"));
                         ui.end_row();
                     });
                 ui.add_space(8.0);
-                muted(ui, "Un valor vacío deja el predeterminado del servidor. Las particiones se editan con SQL.");
+                muted(ui, tr("Un valor vacío deja el predeterminado del servidor. Las particiones se editan con SQL."));
             });
     }
 
     /// "Comentario" tab: the table comment.
     pub fn show_comment(&mut self, ui: &mut egui::Ui) {
-        muted(ui, "Comentario de la tabla (COMMENT). Se guarda con el botón Guardar (Ctrl+S).");
+        muted(ui, tr("Comentario de la tabla (COMMENT). Se guarda con el botón Guardar (Ctrl+S)."));
         egui::ScrollArea::vertical()
             .id_salt("design_comment")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.add_sized(
                     [ui.available_width(), ui.available_height().max(120.0)],
-                    egui::TextEdit::multiline(&mut self.opts.comment).hint_text("Sin comentario"),
+                    egui::TextEdit::multiline(&mut self.opts.comment).hint_text(tr("Sin comentario")),
                 );
             });
     }

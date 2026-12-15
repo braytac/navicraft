@@ -1,5 +1,8 @@
 //! Editor tab of a server user or role (General, Avanzado, Miembros, Permisos, Vista previa de SQL).
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::icons;
 use crate::ui::app::action_button;
 use crate::ui::theme;
@@ -21,13 +24,13 @@ pub enum SubTab {
 impl SubTab {
     fn label(self) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Advanced => "Avanzado",
-            Self::Members => "Miembros",
-            Self::MemberOf => "Miembros de",
-            Self::ServerPrivs => "Servidor Permisos",
-            Self::ObjectPrivs => "Objeto Permisos",
-            Self::Preview => "Vista previa de SQL",
+            Self::General => tr("General"),
+            Self::Advanced => tr("Avanzado"),
+            Self::Members => tr("Miembros"),
+            Self::MemberOf => tr("Miembros de"),
+            Self::ServerPrivs => tr("Servidor Permisos"),
+            Self::ObjectPrivs => tr("Objeto Permisos"),
+            Self::Preview => tr("Vista previa de SQL"),
         }
     }
 }
@@ -65,17 +68,17 @@ impl AccountEditor {
     }
 
     pub fn title(&self) -> String {
-        let kind = if self.is_role() { "Rol" } else { "Usuario" };
+        let kind = if self.is_role() { tr("Rol") } else { tr("Usuario") };
         match &self.orig {
-            Some(o) if self.is_role() => format!("{} ({}) - Rol", o.name, self.conn_name),
+            Some(o) if self.is_role() => tf!("{} ({}) - Rol", o.name, self.conn_name),
             Some(o) => format!("{} ({})", o.label(), self.conn_name),
-            None => format!("Sin título ({}) - {kind}", self.conn_name),
+            None => tf!("Sin título ({}) - {}", self.conn_name, kind),
         }
     }
 
     pub fn sql(&self) -> Result<Vec<String>, String> {
         if !self.is_role() && self.password != self.confirm {
-            return Err("La contraseña y su confirmación no coinciden.".into());
+            return Err(tr("La contraseña y su confirmación no coinciden.").into());
         }
         users::build_sql(self.orig.as_ref(), &self.edit, &self.password, self.flavor, &self.all_accounts)
     }
@@ -111,20 +114,20 @@ impl AccountEditor {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    if action_button(ui, dirty && !self.saving, 8, "Guardar").clicked() {
+                    if action_button(ui, dirty && !self.saving, 8, tr("Guardar")).clicked() {
                         action = Some(EditorAction::Save);
                     }
                     if self.orig.is_some() {
                         ui.separator();
-                        if action_button(ui, !self.saving, 13, "Recargar").clicked() {
+                        if action_button(ui, !self.saving, 13, tr("Recargar")).clicked() {
                             action = Some(EditorAction::Reload);
                         }
                     }
                     if self.saving {
                         ui.spinner();
-                        ui.label("Guardando...");
+                        ui.label(tr("Guardando..."));
                     } else if dirty {
-                        ui.label(RichText::new("● cambios sin guardar").size(11.5).color(theme::rgb(196, 120, 20)));
+                        ui.label(RichText::new(tr("● cambios sin guardar")).size(11.5).color(theme::rgb(196, 120, 20)));
                     }
                 });
             });
@@ -187,7 +190,7 @@ impl AccountEditor {
                     .filter(|a| a.label() != me)
                     .map(|a| (a.label(), a.is_role))
                     .collect();
-                check_table(ui, ("members", tab_id), "Nombre", "Permitido", &items, &mut self.edit.members, true);
+                check_table(ui, ("members", tab_id), tr("Nombre"), tr("Permitido"), &items, &mut self.edit.members, true);
             }
             SubTab::MemberOf => {
                 let me = self.edit.label();
@@ -198,19 +201,19 @@ impl AccountEditor {
                     .map(|a| (a.label(), true))
                     .collect();
                 if items.is_empty() {
-                    ui.label(RichText::new("No hay roles en el servidor.").color(theme::TEXT_MUTED()));
+                    ui.label(RichText::new(tr("No hay roles en el servidor.")).color(theme::TEXT_MUTED()));
                 }
-                check_table(ui, ("member_of", tab_id), "Nombre", "Permitido", &items, &mut self.edit.member_of, true);
+                check_table(ui, ("member_of", tab_id), tr("Nombre"), tr("Permitido"), &items, &mut self.edit.member_of, true);
             }
             SubTab::ServerPrivs => {
                 let items: Vec<(String, bool)> =
                     users::server_privs(self.flavor).into_iter().map(|p| (p.to_string(), false)).collect();
-                check_table(ui, ("server_privs", tab_id), "Privilegio", "Permitir", &items, &mut self.edit.server_privs, false);
+                check_table(ui, ("server_privs", tab_id), tr("Privilegio"), tr("Permitir"), &items, &mut self.edit.server_privs, false);
             }
             SubTab::ObjectPrivs => self.ui_object_privs(ui, tab_id),
             SubTab::Preview => {
                 let mut text = match &sql {
-                    Ok(v) if v.is_empty() => "-- Sin cambios".to_string(),
+                    Ok(v) if v.is_empty() => tr("-- Sin cambios").to_string(),
                     Ok(v) => v.iter().map(|s| format!("{s};")).collect::<Vec<_>>().join("\n"),
                     Err(e) => format!("-- {e}"),
                 };
@@ -232,31 +235,31 @@ impl AccountEditor {
         Frame::none().inner_margin(Margin::symmetric(14.0, 6.0)).show(ui, |ui| {
             egui::Grid::new("acct_general").num_columns(2).spacing([16.0, 10.0]).show(ui, |ui| {
                 if self.is_role() {
-                    ui.label("Nombre del rol:");
+                    ui.label(tr("Nombre del rol:"));
                     ui.add_enabled(!existing, egui::TextEdit::singleline(&mut self.edit.name).desired_width(320.0));
                     ui.end_row();
                     if self.flavor == Flavor::MySql {
-                        ui.label("Host:");
+                        ui.label(tr("Host:"));
                         ui.add_enabled(!existing, egui::TextEdit::singleline(&mut self.edit.host).desired_width(320.0));
                         ui.end_row();
                     }
                     return;
                 }
-                ui.label("Nombre de usuario:");
+                ui.label(tr("Nombre de usuario:"));
                 ui.add(egui::TextEdit::singleline(&mut self.edit.name).desired_width(320.0));
                 ui.end_row();
-                ui.label("Host:");
+                ui.label(tr("Host:"));
                 ui.add(egui::TextEdit::singleline(&mut self.edit.host).desired_width(320.0).hint_text("%"));
                 ui.end_row();
-                ui.label("Plugin:");
+                ui.label(tr("Plugin:"));
                 let plugins: &[&str] = match self.flavor {
                     Flavor::MariaDb => &["", "mysql_native_password", "ed25519", "unix_socket"],
                     Flavor::MySql => &["", "caching_sha2_password", "mysql_native_password", "sha256_password", "auth_socket"],
                 };
-                let shown = if self.edit.plugin.is_empty() { "(predeterminado)".to_string() } else { self.edit.plugin.clone() };
+                let shown = if self.edit.plugin.is_empty() { tr("(predeterminado)").to_string() } else { self.edit.plugin.clone() };
                 ComboBox::from_id_salt("acct_plugin").width(320.0).selected_text(shown).show_ui(ui, |ui| {
                     for p in plugins {
-                        let l = if p.is_empty() { "(predeterminado)" } else { p };
+                        let l = if p.is_empty() { tr("(predeterminado)") } else { p };
                         ui.selectable_value(&mut self.edit.plugin, p.to_string(), l);
                     }
                     if !plugins.contains(&self.edit.plugin.as_str()) {
@@ -265,17 +268,17 @@ impl AccountEditor {
                     }
                 });
                 ui.end_row();
-                let hint = if existing { "(sin cambios)" } else { "" };
-                ui.label("Contraseña:");
+                let hint = if existing { tr("(sin cambios)") } else { "" };
+                ui.label(tr("Contraseña:"));
                 ui.add(egui::TextEdit::singleline(&mut self.password).password(true).desired_width(320.0).hint_text(hint));
                 ui.end_row();
-                ui.label("Confirmar contraseña:");
+                ui.label(tr("Confirmar contraseña:"));
                 ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true).desired_width(320.0).hint_text(hint));
                 ui.end_row();
             });
             if !self.is_role() && self.password != self.confirm && !self.confirm.is_empty() {
                 ui.add_space(4.0);
-                ui.label(RichText::new("Las contraseñas no coinciden.").size(11.5).color(theme::rgb(168, 34, 34)));
+                ui.label(RichText::new(tr("Las contraseñas no coinciden.")).size(11.5).color(theme::rgb(168, 34, 34)));
             }
         });
     }
@@ -284,10 +287,10 @@ impl AccountEditor {
         Frame::none().inner_margin(Margin::symmetric(14.0, 6.0)).show(ui, |ui| {
             egui::Grid::new("acct_limits").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
                 for (label, v) in [
-                    ("Máximas Consultas por hora:", &mut self.edit.max_queries),
-                    ("Máximas actualizaciones por hora:", &mut self.edit.max_updates),
-                    ("Máximas conexiones por hora:", &mut self.edit.max_connections),
-                    ("Máximas conexiones de usuario:", &mut self.edit.max_user_connections),
+                    (tr("Máximas Consultas por hora:"), &mut self.edit.max_queries),
+                    (tr("Máximas actualizaciones por hora:"), &mut self.edit.max_updates),
+                    (tr("Máximas conexiones por hora:"), &mut self.edit.max_connections),
+                    (tr("Máximas conexiones de usuario:"), &mut self.edit.max_user_connections),
                 ] {
                     ui.label(label);
                     ui.add(egui::TextEdit::singleline(v).desired_width(170.0));
@@ -298,7 +301,7 @@ impl AccountEditor {
             ui.label(RichText::new("SSL").strong());
             ui.add_space(4.0);
             egui::Grid::new("acct_ssl").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
-                ui.label("Tipo SSL:");
+                ui.label(tr("Tipo SSL:"));
                 let label = |t: &str| match t.to_ascii_uppercase().as_str() {
                     "ANY" => "ANY",
                     "X509" => "X509",
@@ -308,16 +311,16 @@ impl AccountEditor {
                 let cur = label(&self.edit.ssl_type).to_string();
                 ComboBox::from_id_salt("acct_ssl_type").width(340.0).selected_text(cur).show_ui(ui, |ui| {
                     for t in ["", "ANY", "X509", "SPECIFIED"] {
-                        let l = if t.is_empty() { "(ninguno)" } else { t };
+                        let l = if t.is_empty() { tr("(ninguno)") } else { t };
                         ui.selectable_value(&mut self.edit.ssl_type, t.to_string(), l);
                     }
                 });
                 ui.end_row();
                 let spec = self.edit.ssl_type.eq_ignore_ascii_case("SPECIFIED");
                 for (label, v) in [
-                    ("Cifra:", &mut self.edit.ssl_cipher),
-                    ("Emisor:", &mut self.edit.x509_issuer),
-                    ("Asunto:", &mut self.edit.x509_subject),
+                    (tr("Cifra:"), &mut self.edit.ssl_cipher),
+                    (tr("Emisor:"), &mut self.edit.x509_issuer),
+                    (tr("Asunto:"), &mut self.edit.x509_subject),
                 ] {
                     ui.add_enabled(spec, egui::Label::new(label));
                     ui.add_enabled(spec, egui::TextEdit::singleline(v).desired_width(340.0));
@@ -330,17 +333,17 @@ impl AccountEditor {
     fn ui_object_privs(&mut self, ui: &mut egui::Ui, tab_id: usize) {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
-            ui.label("Base de datos:");
-            let shown = if self.add_db.is_empty() { "(elegir)".to_string() } else { self.add_db.clone() };
+            ui.label(tr("Base de datos:"));
+            let shown = if self.add_db.is_empty() { tr("(elegir)").to_string() } else { self.add_db.clone() };
             ComboBox::from_id_salt(("acct_add_db", tab_id)).width(170.0).selected_text(shown).show_ui(ui, |ui| {
                 for d in &self.databases {
                     ui.selectable_value(&mut self.add_db, d.clone(), d.as_str());
                 }
             });
-            ui.label("Tabla:");
-            ui.add(egui::TextEdit::singleline(&mut self.add_table).desired_width(140.0).hint_text("* (todas)"));
+            ui.label(tr("Tabla:"));
+            ui.add(egui::TextEdit::singleline(&mut self.add_table).desired_width(140.0).hint_text(tr("* (todas)")));
             let can_add = !self.add_db.trim().is_empty();
-            if action_button(ui, can_add, 2, "Añadir Privilegio").clicked() {
+            if action_button(ui, can_add, 2, tr("Añadir Privilegio")).clicked() {
                 let table = self.add_table.trim().trim_matches('*').to_string();
                 let pos = self
                     .edit
@@ -357,7 +360,7 @@ impl AccountEditor {
                 self.obj_sel = Some(idx);
             }
             let has_sel = self.obj_sel.is_some_and(|i| i < self.edit.object_privs.len());
-            if action_button(ui, has_sel, 3, "Eliminar Privilegio").clicked() {
+            if action_button(ui, has_sel, 3, tr("Eliminar Privilegio")).clicked() {
                 if let Some(i) = self.obj_sel.take() {
                     self.edit.object_privs.remove(i);
                 }
@@ -374,12 +377,12 @@ impl AccountEditor {
                     ui.set_min_size(Vec2::new(240.0, avail.y - 8.0));
                     ui.set_max_width(240.0);
                     ui.vertical(|ui| {
-                        header_row(ui, 240.0, &["Objeto"], &[240.0]);
+                        header_row(ui, 240.0, &[tr("Objeto")], &[240.0]);
                         ScrollArea::vertical().id_salt(("acct_objs", tab_id)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 0.0;
                             if self.edit.object_privs.is_empty() {
                                 ui.add_space(6.0);
-                                ui.label(RichText::new("  Sin privilegios por objeto").size(12.0).color(theme::TEXT_MUTED()));
+                                ui.label(RichText::new(tr("  Sin privilegios por objeto")).size(12.0).color(theme::TEXT_MUTED()));
                             }
                             for (i, o) in self.edit.object_privs.iter().enumerate() {
                                 let (r, resp) = ui.allocate_exact_size(Vec2::new(240.0, 22.0), Sense::click());
@@ -413,7 +416,7 @@ impl AccountEditor {
                 let Some(i) = self.obj_sel.filter(|i| *i < self.edit.object_privs.len()) else {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Selecciona un objeto o añade uno para editar sus privilegios.")
+                        RichText::new(tr("Selecciona un objeto o añade uno para editar sus privilegios."))
                             .color(theme::TEXT_MUTED()),
                     );
                     return;
@@ -425,7 +428,7 @@ impl AccountEditor {
                 };
                 let items: Vec<(String, bool)> = list.into_iter().map(|p| (p.to_string(), false)).collect();
                 let o = &mut self.edit.object_privs[i];
-                check_table(ui, ("obj_privs", tab_id, i), "Privilegio", "Permitir", &items, &mut o.privs, false);
+                check_table(ui, ("obj_privs", tab_id, i), tr("Privilegio"), tr("Permitir"), &items, &mut o.privs, false);
             });
         });
     }
@@ -506,10 +509,10 @@ fn check_table(
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(gutter);
-                if ui.small_button("Marcar todo").clicked() {
+                if ui.small_button(tr("Marcar todo")).clicked() {
                     set.extend(items.iter().map(|(k, _)| k.clone()));
                 }
-                if ui.small_button("Desmarcar todo").clicked() {
+                if ui.small_button(tr("Desmarcar todo")).clicked() {
                     for (k, _) in items {
                         set.remove(k);
                     }

@@ -1,5 +1,8 @@
 //! Reading and writing table data as plain text (txt), CSV and Excel (xlsx).
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -16,9 +19,9 @@ impl FileFormat {
 
     pub fn label(self) -> &'static str {
         match self {
-            FileFormat::Txt => "Archivo de texto (*.txt)",
-            FileFormat::Csv => "Archivo CSV (*.csv)",
-            FileFormat::Xlsx => "Archivo Excel (*.xlsx)",
+            FileFormat::Txt => tr("Archivo de texto (*.txt)"),
+            FileFormat::Csv => tr("Archivo CSV (*.csv)"),
+            FileFormat::Xlsx => tr("Archivo Excel (*.xlsx)"),
         }
     }
     pub fn ext(self) -> &'static str {
@@ -50,11 +53,11 @@ impl FileFormat {
 
 /// Delimiters offered in the wizards.
 pub const DELIMITERS: [(char, &str); 5] = [
-    ('\t', "Tabulación"),
-    (',', "Coma (,)"),
-    (';', "Punto y coma (;)"),
-    ('|', "Barra vertical (|)"),
-    (' ', "Espacio"),
+    ('\t', crate::i18n::n_("Tabulación")),
+    (',', crate::i18n::n_("Coma (,)")),
+    (';', crate::i18n::n_("Punto y coma (;)")),
+    ('|', crate::i18n::n_("Barra vertical (|)")),
+    (' ', crate::i18n::n_("Espacio")),
 ];
 
 #[derive(Clone)]
@@ -117,7 +120,7 @@ pub fn parse_delimited(text: &str, delim: char, quote: bool) -> Vec<Vec<String>>
 
 pub fn sheet_names(path: &Path) -> Result<Vec<String>, String> {
     use calamine::Reader;
-    let wb = calamine::open_workbook_auto(path).map_err(|e| format!("No se pudo abrir el libro: {e}"))?;
+    let wb = calamine::open_workbook_auto(path).map_err(|e| tf!("No se pudo abrir el libro: {}", e))?;
     Ok(wb.sheet_names().to_vec())
 }
 
@@ -178,7 +181,7 @@ pub fn read_file(path: &Path, fmt: FileFormat, opt: &ReadOptions) -> Result<File
         FileFormat::Xlsx => {
             use calamine::Reader;
             let mut wb = calamine::open_workbook_auto(path)
-                .map_err(|e| format!("No se pudo abrir el libro: {e}"))?;
+                .map_err(|e| tf!("No se pudo abrir el libro: {}", e))?;
             let sheet = if opt.sheet.is_empty() {
                 wb.sheet_names().first().cloned().unwrap_or_default()
             } else {
@@ -186,11 +189,11 @@ pub fn read_file(path: &Path, fmt: FileFormat, opt: &ReadOptions) -> Result<File
             };
             let range = wb
                 .worksheet_range(&sheet)
-                .map_err(|e| format!("No se pudo leer la hoja \"{sheet}\": {e}"))?;
+                .map_err(|e| tf!("No se pudo leer la hoja \"{}\": {}", sheet, e))?;
             range.rows().map(|r| r.iter().map(cell_text).collect()).collect()
         }
         _ => {
-            let bytes = std::fs::read(path).map_err(|e| format!("No se pudo leer {}: {e}", path.display()))?;
+            let bytes = std::fs::read(path).map_err(|e| tf!("No se pudo leer {}: {}", path.display(), e))?;
             let text = match String::from_utf8(bytes) {
                 Ok(s) => s,
                 // fallback: Latin-1
@@ -272,7 +275,7 @@ impl TableWriter {
                 })
             }
             _ => {
-                let f = File::create(path).map_err(|e| format!("No se pudo crear {}: {e}", path.display()))?;
+                let f = File::create(path).map_err(|e| tf!("No se pudo crear {}: {}", path.display(), e))?;
                 Ok(TableWriter::Text {
                     out: BufWriter::new(f),
                     delim,
@@ -299,11 +302,11 @@ impl TableWriter {
                     })
                     .collect();
                 writeln!(out, "{}", parts.join(&delim.to_string()))
-                    .map_err(|e| format!("Error escribiendo: {e}"))
+                    .map_err(|e| tf!("Error escribiendo: {}", e))
             }
             TableWriter::Xlsx { sheet, row, widths, .. } => {
                 if *row >= 1_048_576 {
-                    return Err("Excel admite como máximo 1.048.576 filas por hoja.".into());
+                    return Err(tr("Excel admite como máximo 1.048.576 filas por hoja.").into());
                 }
                 let bold = rust_xlsxwriter::Format::new().set_bold();
                 for (i, c) in cells.iter().enumerate() {
@@ -322,7 +325,7 @@ impl TableWriter {
                     } else {
                         Ok(())
                     };
-                    r.map_err(|e| format!("Error escribiendo Excel: {e}"))?;
+                    r.map_err(|e| tf!("Error escribiendo Excel: {}", e))?;
                 }
                 *row += 1;
                 Ok(())
@@ -332,7 +335,7 @@ impl TableWriter {
 
     pub fn finish(self) -> Result<(), String> {
         match self {
-            TableWriter::Text { mut out, .. } => out.flush().map_err(|e| format!("Error escribiendo: {e}")),
+            TableWriter::Text { mut out, .. } => out.flush().map_err(|e| tf!("Error escribiendo: {}", e)),
             TableWriter::Xlsx {
                 mut book,
                 mut sheet,
@@ -344,7 +347,7 @@ impl TableWriter {
                     let _ = sheet.set_column_width(i as u16, (*w as f64 + 2.0).min(62.0));
                 }
                 book.push_worksheet(sheet);
-                book.save(&path).map_err(|e| format!("No se pudo guardar {}: {e}", path.display()))
+                book.save(&path).map_err(|e| tf!("No se pudo guardar {}: {}", path.display(), e))
             }
         }
     }

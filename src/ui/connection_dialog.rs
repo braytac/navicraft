@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db;
 use crate::icons;
 use crate::models::{ConnectionConfig, DbEngine, ServerKind, SshAuthMethod, SslMode};
@@ -29,9 +32,9 @@ impl DialogTab {
 
     fn label(self) -> &'static str {
         match self {
-            Self::General => "General",
-            Self::Avanzado => "Avanzado",
-            Self::BasesDeDatos => "Bases de Datos",
+            Self::General => tr("General"),
+            Self::Avanzado => tr("Avanzado"),
+            Self::BasesDeDatos => tr("Bases de Datos"),
             Self::Ssl => "SSL",
             Self::Ssh => "SSH",
             Self::Http => "HTTP",
@@ -161,8 +164,8 @@ impl ConnectionDialog {
             }
             if which == 1 {
                 d = d
-                    .add_filter("Certificados (*.pem, *.crt)", &["pem", "crt", "cer"])
-                    .add_filter("Todos", &["*"]);
+                    .add_filter(tr("Certificados (*.pem, *.crt)"), &["pem", "crt", "cer"])
+                    .add_filter(tr("Todos"), &["*"]);
             }
             let _ = tx.send((which, d.pick_file()));
             ctx_clone.request_repaint();
@@ -202,9 +205,7 @@ impl ConnectionDialog {
                     Err(err) => {
                         if let Some(detail) = ssh::strip_auth_required_prefix(&err) {
                             self.active_tab = DialogTab::Ssh;
-                            Err(format!(
-                                "Se requiere Passphrase o contraseña SSH en la pestaña SSH ({detail})."
-                            ))
+                            Err(tf!("Se requiere Passphrase o contraseña SSH en la pestaña SSH ({}).", detail))
                         } else {
                             Err(err)
                         }
@@ -219,9 +220,9 @@ impl ConnectionDialog {
 
         let mut outcome = DialogOutcome::None;
         let title = if self.is_edit {
-            "Propiedades de Conexión"
+            tr("Propiedades de Conexión")
         } else {
-            "Nueva Conexión"
+            tr("Nueva Conexión")
         };
 
         let mut open = true;
@@ -322,9 +323,9 @@ impl ConnectionDialog {
                 // Bottom action buttons
                 ui.horizontal(|ui| {
                     let test_label = if self.test_in_progress {
-                        "Probando conexión..."
+                        tr("Probando conexión...")
                     } else {
-                        "Prueba de conexión"
+                        tr("Prueba de conexión")
                     };
                     if ui
                         .add_enabled(
@@ -350,14 +351,14 @@ impl ConnectionDialog {
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui
-                            .add(egui::Button::new("Cancelar").min_size(Vec2::new(84.0, 26.0)))
+                            .add(egui::Button::new(tr("Cancelar")).min_size(Vec2::new(84.0, 26.0)))
                             .clicked()
                         {
                             outcome = DialogOutcome::Cancel;
                         }
 
                         let accept_btn = egui::Button::new(
-                            RichText::new("Aceptar").color(Color32::WHITE),
+                            RichText::new(tr("Aceptar")).color(Color32::WHITE),
                         )
                         .fill(theme::ACCENT_BLUE())
                         .stroke(Stroke::new(1.0, theme::rgb(28, 108, 180)))
@@ -411,14 +412,14 @@ impl ConnectionDialog {
         painter.text(
             egui::Pos2::new(left_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
-            "Cliente",
+            tr("Cliente"),
             egui::FontId::proportional(12.5),
             theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::Pos2::new(right_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
-            "Base de datos",
+            tr("Base de datos"),
             egui::FontId::proportional(12.5),
             theme::TEXT_PRIMARY(),
         );
@@ -429,24 +430,24 @@ impl ConnectionDialog {
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
-                ui.label("Nombre de Conexión:");
+                ui.label(tr("Nombre de Conexión:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.draft.name)
                         .desired_width(335.0)
-                        .hint_text("Ej. MariaDB Producción"),
+                        .hint_text(tr("Ej. MariaDB Producción")),
                 );
                 ui.end_row();
 
-                ui.label("Tipo de servidor:");
+                ui.label(tr("Tipo de servidor:"));
                 let before = self.draft.engine;
                 ComboBox::from_id_salt("engine_combo")
                     .selected_text(match self.draft.engine {
-                        DbEngine::MySql => "MySQL / MariaDB",
+                        DbEngine::MySql => tr("MySQL / MariaDB"),
                         DbEngine::Postgres => "PostgreSQL",
                     })
                     .width(190.0)
                     .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.draft.engine, DbEngine::MySql, "MySQL / MariaDB");
+                        ui.selectable_value(&mut self.draft.engine, DbEngine::MySql, tr("MySQL / MariaDB"));
                         ui.selectable_value(&mut self.draft.engine, DbEngine::Postgres, "PostgreSQL");
                     });
                 if before != self.draft.engine {
@@ -466,19 +467,19 @@ impl ConnectionDialog {
                 }
                 ui.end_row();
 
-                ui.label("Host:");
+                ui.label(tr("Host:"));
                 ui.add(egui::TextEdit::singleline(&mut self.draft.host).desired_width(335.0));
                 ui.end_row();
 
-                ui.label("Puerto:");
+                ui.label(tr("Puerto:"));
                 ui.add(egui::TextEdit::singleline(&mut self.port_text).desired_width(72.0));
                 ui.end_row();
 
-                ui.label("Nombre de usuario:");
+                ui.label(tr("Nombre de usuario:"));
                 ui.add(egui::TextEdit::singleline(&mut self.draft.username).desired_width(190.0));
                 ui.end_row();
 
-                ui.label("Contraseña:");
+                ui.label(tr("Contraseña:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.draft.password)
                         .password(true)
@@ -487,11 +488,11 @@ impl ConnectionDialog {
                 ui.end_row();
 
                 ui.label("");
-                ui.checkbox(&mut self.draft.save_password, "Guardar contraseña");
+                ui.checkbox(&mut self.draft.save_password, tr("Guardar contraseña"));
                 ui.end_row();
 
                 if self.draft.engine == DbEngine::Postgres {
-                    ui.label("Base de datos inicial:");
+                    ui.label(tr("Base de datos inicial:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.initial_db)
                             .desired_width(190.0)
@@ -562,26 +563,26 @@ impl ConnectionDialog {
         painter.text(
             egui::Pos2::new(left_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
-            "Cliente",
+            tr("Cliente"),
             egui::FontId::proportional(12.0),
             theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::Pos2::new(mid_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
-            "Servidor SSH",
+            tr("Servidor SSH"),
             egui::FontId::proportional(12.0),
             theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::Pos2::new(right_x, icon_y + 24.0),
             egui::Align2::CENTER_CENTER,
-            "Base de datos",
+            tr("Base de datos"),
             egui::FontId::proportional(12.0),
             theme::TEXT_PRIMARY(),
         );
 
-        ui.checkbox(&mut self.draft.ssh.enabled, "Uso del túnel SSH");
+        ui.checkbox(&mut self.draft.ssh.enabled, tr("Uso del túnel SSH"));
         ui.add_space(4.0);
 
         let enabled = self.draft.ssh.enabled;
@@ -590,12 +591,12 @@ impl ConnectionDialog {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label("Host:");
+                    ui.label(tr("Host:"));
                     ui.horizontal(|ui| {
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut self.draft.ssh.host)
                                 .desired_width(225.0)
-                                .hint_text("IP o alias de ~/.ssh/config"),
+                                .hint_text(tr("IP o alias de ~/.ssh/config")),
                         );
                         if resp.changed() {
                             self.known_host_checked_for.clear();
@@ -616,7 +617,7 @@ impl ConnectionDialog {
 
                         if !self.ssh_config_hosts.is_empty() {
                             ComboBox::from_id_salt("ssh_config_host_picker")
-                                .selected_text("~/.ssh/config")
+                                .selected_text(tr("~/.ssh/config"))
                                 .width(102.0)
                                 .show_ui(ui, |ui| {
                                     let entries = self.ssh_config_hosts.clone();
@@ -630,19 +631,19 @@ impl ConnectionDialog {
                     });
                     ui.end_row();
 
-                    ui.label("Puerto:");
+                    ui.label(tr("Puerto:"));
                     ui.add(egui::TextEdit::singleline(&mut self.ssh_port_text).desired_width(68.0));
                     ui.end_row();
 
-                    ui.label("Nombre de usuario:");
+                    ui.label(tr("Nombre de usuario:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.ssh.username)
                             .desired_width(190.0)
-                            .hint_text("(opcional si está en ~/.ssh/config)"),
+                            .hint_text(tr("(opcional si está en ~/.ssh/config)")),
                     );
                     ui.end_row();
 
-                    ui.label("Método de autentificación:");
+                    ui.label(tr("Método de autentificación:"));
                     ComboBox::from_id_salt("ssh_auth_method")
                         .selected_text(self.draft.ssh.auth_method.label())
                         .width(190.0)
@@ -661,19 +662,19 @@ impl ConnectionDialog {
                         self.draft.ssh.auth_method,
                         SshAuthMethod::PublicKey | SshAuthMethod::PasswordAndPublicKey
                     );
-                    ui.label("Private Key:");
+                    ui.label(tr("Private Key:"));
                     ui.add_enabled_ui(needs_key, |ui| {
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.draft.ssh.private_key_path)
                                     .desired_width(215.0)
-                                    .hint_text("~/.ssh/id_ed25519"),
+                                    .hint_text(tr("~/.ssh/id_ed25519")),
                             );
-                            if ui.button("Examinar...").on_hover_text("Buscar la clave privada").clicked() {
+                            if ui.button(tr("Examinar...")).on_hover_text(tr("Buscar la clave privada")).clicked() {
                                 let start = ssh::ssh_dir();
-                                self.browse(ctx, 0, start, "Elegir clave privada SSH");
+                                self.browse(ctx, 0, start, tr("Elegir clave privada SSH"));
                             }
-                            if ui.button("⏷").on_hover_text("Claves encontradas en ~/.ssh").clicked() {
+                            if ui.button("⏷").on_hover_text(tr("Claves encontradas en ~/.ssh")).clicked() {
                                 self.ssh_keys = ssh::list_ssh_private_keys();
                                 self.key_picker_dir = ssh::ssh_dir();
                                 self.show_key_picker = true;
@@ -682,7 +683,7 @@ impl ConnectionDialog {
                     });
                     ui.end_row();
 
-                    ui.label("Passphrase:");
+                    ui.label(tr("Passphrase:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.ssh.passphrase)
                             .password(true)
@@ -691,20 +692,20 @@ impl ConnectionDialog {
                     ui.end_row();
 
                     ui.label("");
-                    ui.checkbox(&mut self.draft.ssh.save_passphrase, "Save Passphrase");
+                    ui.checkbox(&mut self.draft.ssh.save_passphrase, tr("Save Passphrase"));
                     ui.end_row();
                 });
 
             ui.add_space(2.0);
             ui.horizontal(|ui| {
-                ui.checkbox(&mut self.draft.ssh.use_compression, "Usar Compresión");
+                ui.checkbox(&mut self.draft.ssh.use_compression, tr("Usar Compresión"));
                 ui.checkbox(
                     &mut self.draft.ssh.use_linux_ssh_config,
-                    "Usar ~/.ssh/config",
+                    tr("Usar ~/.ssh/config"),
                 );
                 ui.checkbox(
                     &mut self.draft.ssh.verify_known_hosts,
-                    "Verificar known_hosts",
+                    tr("Verificar known_hosts"),
                 );
             });
 
@@ -713,18 +714,18 @@ impl ConnectionDialog {
                     match &self.known_host_status {
                         KnownHostStatus::Trusted(info) => {
                             ui.label(
-                                RichText::new(format!("Host SSH: {info}"))
+                                RichText::new(tf!("Host SSH: {}", info))
                                     .size(11.5)
                                     .color(theme::rgb(28, 128, 56)),
                             );
                         }
                         KnownHostStatus::NotTrusted | KnownHostStatus::MissingKnownHosts => {
                             ui.label(
-                                RichText::new("Host no encontrado en ~/.ssh/known_hosts")
+                                RichText::new(tr("Host no encontrado en ~/.ssh/known_hosts"))
                                     .size(11.5)
                                     .color(theme::rgb(180, 100, 18)),
                             );
-                            if ui.small_button("Confiar host").clicked() {
+                            if ui.small_button(tr("Confiar host")).clicked() {
                                 let res = ssh::trust_host_key(
                                     &self.draft.ssh.host,
                                     self.draft.ssh.port,
@@ -753,11 +754,11 @@ impl ConnectionDialog {
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
-                ui.label("Tiempo de espera (seg):");
+                ui.label(tr("Tiempo de espera (seg):"));
                 ui.add(egui::TextEdit::singleline(&mut self.timeout_text).desired_width(80.0));
                 ui.end_row();
 
-                ui.label("Juego de caracteres:");
+                ui.label(tr("Juego de caracteres:"));
                 ComboBox::from_id_salt("charset_combo")
                     .selected_text(&self.draft.charset)
                     .width(160.0)
@@ -773,10 +774,10 @@ impl ConnectionDialog {
                     });
                 ui.end_row();
 
-                ui.label("Hosts SSH confiados:");
+                ui.label(tr("Hosts SSH confiados:"));
                 ui.checkbox(
                     &mut self.draft.ssh.auto_accept_new_host,
-                    "Aceptar automáticamente nuevos hosts (StrictHostKeyChecking=accept-new)",
+                    tr("Aceptar automáticamente nuevos hosts (StrictHostKeyChecking=accept-new)"),
                 );
                 ui.end_row();
             });
@@ -784,12 +785,12 @@ impl ConnectionDialog {
 
     fn ui_databases_tab(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
-        ui.label("Filtrar bases de datos visibles (opcional, separadas por coma):");
+        ui.label(tr("Filtrar bases de datos visibles (opcional, separadas por coma):"));
         ui.add_space(4.0);
         ui.add(
             egui::TextEdit::singleline(&mut self.draft.filter_databases)
                 .desired_width(ui.available_width())
-                .hint_text("Dejar vacío para mostrar todas las bases de datos del servidor"),
+                .hint_text(tr("Dejar vacío para mostrar todas las bases de datos del servidor")),
         );
     }
 
@@ -797,7 +798,7 @@ impl ConnectionDialog {
         ui.add_space(8.0);
         if self.draft.engine == DbEngine::Postgres {
             ui.label(
-                RichText::new("Para PostgreSQL la conexión directa se realiza sin SSL; use la pestaña SSH para cifrarla con un túnel.")
+                RichText::new(tr("Para PostgreSQL la conexión directa se realiza sin SSL; use la pestaña SSH para cifrarla con un túnel."))
                     .size(12.0)
                     .color(theme::TEXT_MUTED()),
             );
@@ -807,7 +808,7 @@ impl ConnectionDialog {
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
-                ui.label("Modo SSL/TLS:");
+                ui.label(tr("Modo SSL/TLS:"));
                 ComboBox::from_id_salt("ssl_mode_combo")
                     .selected_text(self.draft.ssl_mode.label())
                     .width(240.0)
@@ -818,7 +819,7 @@ impl ConnectionDialog {
                     });
                 ui.end_row();
 
-                ui.label("Certificado CA (.pem):");
+                ui.label(tr("Certificado CA (.pem):"));
                 ui.add_enabled_ui(self.draft.ssl_mode == SslMode::Required, |ui| {
                     ui.horizontal(|ui| {
                         ui.add(
@@ -826,13 +827,13 @@ impl ConnectionDialog {
                                 .desired_width(230.0)
                                 .hint_text("/etc/ssl/certs/ca-certificates.crt"),
                         );
-                        if ui.button("Examinar...").clicked() {
+                        if ui.button(tr("Examinar...")).clicked() {
                             let start = std::path::Path::new(self.draft.ssl_ca_path.trim())
                                 .parent()
                                 .map(|p| p.to_path_buf())
                                 .filter(|p| p.is_dir())
                                 .unwrap_or_else(|| PathBuf::from("/etc/ssl/certs"));
-                            self.browse(ctx, 1, start, "Elegir certificado CA");
+                            self.browse(ctx, 1, start, tr("Elegir certificado CA"));
                         }
                     });
                 });
@@ -844,14 +845,14 @@ impl ConnectionDialog {
         ui.add_space(12.0);
         ui.label(
             RichText::new(
-                "Esta aplicación utiliza conexión directa TCP/SSL o túnel SSH nativo de Linux.",
+                tr("Esta aplicación utiliza conexión directa TCP/SSL o túnel SSH nativo de Linux."),
             )
             .color(theme::TEXT_MUTED()),
         );
         ui.add_space(6.0);
         ui.label(
             RichText::new(
-                "Para servidores remotos detrás de firewall, activa \"Uso del túnel SSH\" en la pestaña SSH.",
+                tr("Para servidores remotos detrás de firewall, activa \"Uso del túnel SSH\" en la pestaña SSH."),
             )
             .color(theme::TEXT_MUTED()),
         );
@@ -859,7 +860,7 @@ impl ConnectionDialog {
 
     fn ui_key_picker_modal(&mut self, ctx: &egui::Context) {
         let mut open = true;
-        egui::Window::new("Seleccionar clave privada SSH (~/.ssh)")
+        egui::Window::new(tr("Seleccionar clave privada SSH (~/.ssh)"))
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
@@ -867,14 +868,14 @@ impl ConnectionDialog {
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new("Claves privadas detectadas en ~/.ssh/:")
+                    RichText::new(tr("Claves privadas detectadas en ~/.ssh/:"))
                         .strong()
                         .size(12.5),
                 );
                 ui.add_space(4.0);
                 if self.ssh_keys.is_empty() {
                     ui.label(
-                        RichText::new("No se detectaron claves privadas estándar en ~/.ssh/")
+                        RichText::new(tr("No se detectaron claves privadas estándar en ~/.ssh/"))
                             .color(theme::TEXT_MUTED()),
                     );
                 } else {
@@ -898,14 +899,14 @@ impl ConnectionDialog {
 
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label("Carpeta:");
+                    ui.label(tr("Carpeta:"));
                     ui.label(
                         RichText::new(self.key_picker_dir.display().to_string())
                             .size(11.5)
                             .color(theme::TEXT_MUTED()),
                     );
                     if let Some(parent) = self.key_picker_dir.parent().map(|p| p.to_path_buf()) {
-                        if ui.small_button("Subir").clicked() {
+                        if ui.small_button(tr("Subir")).clicked() {
                             self.key_picker_dir = parent;
                         }
                     }
@@ -940,7 +941,7 @@ impl ConnectionDialog {
 
                 ui.add_space(6.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Cerrar").clicked() {
+                    if ui.button(tr("Cerrar")).clicked() {
                         self.show_key_picker = false;
                     }
                 });

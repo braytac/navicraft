@@ -1,6 +1,9 @@
 //! Copies tables (structure and/or rows) between databases and servers,
 //! translating column types between MySQL/MariaDB and PostgreSQL.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db::{self, Backend, Dialect};
 use crate::models::{ColumnMeta, TableDesignData};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -112,7 +115,7 @@ pub struct TransferJob {
 }
 
 /// Message of a transfer stopped with "Cancelar".
-pub const CANCELLED: &str = "Transferencia cancelada por el usuario.";
+pub const CANCELLED: &str = crate::i18n::n_("Transferencia cancelada por el usuario.");
 
 impl TransferJob {
     fn cancelled(&self) -> bool {
@@ -225,16 +228,16 @@ fn map_pg_to_my(t: &str, auto_inc: bool, keyed: bool) -> String {
         if args.is_empty() {
             text_like()
         } else {
-            format!("varchar({args})")
+            format!("varchar({})", args)
         }
     } else if full_base.starts_with("character") || b == "char" || b == "bpchar" {
         format!("char({})", if args.is_empty() { "1" } else { &args })
     } else if full_base.starts_with("timestamp") {
         let p = args.parse::<u32>().unwrap_or(6).min(6);
-        format!("datetime({p})")
+        format!("datetime({})", p)
     } else if full_base.starts_with("time") {
         let p = args.parse::<u32>().unwrap_or(6).min(6);
-        format!("time({p})")
+        format!("time({})", p)
     } else if full_base.starts_with("double precision") {
         "double".into()
     } else {
@@ -251,7 +254,7 @@ fn map_pg_to_my(t: &str, auto_inc: bool, keyed: bool) -> String {
                 if args.is_empty() {
                     "decimal(38,10)".into()
                 } else {
-                    format!("decimal({args})")
+                    format!("decimal({})", args)
                 }
             }
             "money" => "decimal(19,2)".into(),
@@ -405,7 +408,7 @@ fn literal(dst: Dialect, conv: Conv, v: Option<&str>) -> String {
                 format!("0x{s}")
             }
         }
-        Conv::HexToPg => format!("'\\x{s}'"),
+        Conv::HexToPg => format!("'\\x{}'", s),
         Conv::ByteaToMy => {
             let hex = s.strip_prefix("\\x").unwrap_or("");
             if hex.is_empty() {
@@ -852,7 +855,7 @@ fn ensure_target_db(job: &TransferJob, log: &dyn Fn(String)) -> Result<(), Strin
             }
         }
     }
-    log(format!("Base de datos de destino lista: {}", job.dst_db));
+    log(tf!("Base de datos de destino lista: {}", job.dst_db));
     Ok(())
 }
 
@@ -916,7 +919,7 @@ fn report(o: &TransferOptions, log: &dyn Fn(String), errors: &mut usize, table: 
     if o.continue_on_error {
         Ok(())
     } else {
-        Err(format!("Transferencia detenida en \"{table}\": {e}"))
+        Err(tf!("Transferencia detenida en \"{}\": {}", table, e))
     }
 }
 
@@ -941,8 +944,8 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
     // 1. Structure
     for (i, pair) in job.tables.iter().enumerate() {
         if job.cancelled() {
-            log(CANCELLED.to_string());
-            return Err(CANCELLED.to_string());
+            log(tr(CANCELLED).to_string());
+            return Err(tr(CANCELLED).to_string());
         }
         log(format!("[{}] → [{}]", pair.source, pair.target));
         match prepare_table(job, &mut dst, sd, dd, pair, log) {
@@ -966,8 +969,8 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
         for (i, pair) in job.tables.iter().enumerate() {
             let Some(design) = designs[i].as_ref() else { continue };
             if job.cancelled() {
-                log(CANCELLED.to_string());
-                return Err(CANCELLED.to_string());
+                log(tr(CANCELLED).to_string());
+                return Err(tr(CANCELLED).to_string());
             }
             let (stmts, notes) = extra_statements(job, sd, dd, pair, design);
             for note in notes {
@@ -986,10 +989,7 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
     }
 
     let ok_tables = bad.iter().filter(|b| !**b).count();
-    let msg = format!(
-        "Transferencia terminada: {ok_tables} tabla(s), {total_rows} registro(s){}",
-        if errors > 0 { format!(", {errors} error(es)") } else { String::new() }
-    );
+    let msg = tf!("Transferencia terminada: {} tabla(s), {} registro(s){}", ok_tables, total_rows, if errors > 0 { tf!(", {} error(es)", errors) } else { String::new() });
     log(msg.clone());
     Ok(msg)
 }
@@ -1012,13 +1012,13 @@ fn prepare_table(
     }
     if o.drop_target_first {
         dst.exec(&drop_table_sql(dd, &job.dst_db, &pair.target))?;
-        log("  Tabla de destino eliminada".into());
+        log(tr("  Tabla de destino eliminada").into());
     }
     if o.create_tables {
         for st in create_statements(sd, dd, &job.dst_db, &pair.target, &design, o) {
             dst.exec(&st)?;
         }
-        log("  Estructura creada".into());
+        log(tr("  Estructura creada").into());
     }
     Ok(design)
 }
@@ -1056,7 +1056,7 @@ fn copy_all_rows(
                 src.exec(&format!("LOCK TABLE {} IN SHARE MODE", names.join(", ")))?;
             }
         }
-        log("Tablas de origen bloqueadas".into());
+        log(tr("Tablas de origen bloqueadas").into());
     }
     let my_lock = o.lock_target && dd == Dialect::My;
     if my_lock {
@@ -1067,21 +1067,21 @@ fn copy_all_rows(
         let names: Vec<String> = todo.iter().map(|&i| dd.table(&job.dst_db, &job.tables[i].target)).collect();
         dst.exec(&format!("LOCK TABLES {}", names.iter().map(|t| format!("{t} WRITE")).collect::<Vec<_>>().join(", ")))?;
         dst.locked = true;
-        log("Tablas de destino bloqueadas".into());
+        log(tr("Tablas de destino bloqueadas").into());
     }
     if o.single_transaction {
         dst.begin()?;
-        log("Transacción única iniciada".into());
+        log(tr("Transacción única iniciada").into());
     }
     let mut total = 0u64;
     for &i in &todo {
         let pair = &job.tables[i];
         let design = designs[i].as_ref().unwrap();
         if job.cancelled() {
-            log(CANCELLED.to_string());
-            return Err(CANCELLED.to_string());
+            log(tr(CANCELLED).to_string());
+            return Err(tr(CANCELLED).to_string());
         }
-        log(format!("[{}] registros", pair.target));
+        log(tf!("[{}] registros", pair.target));
         if o.single_transaction {
             dst.exec("SAVEPOINT navicraft_tabla")?;
         }
@@ -1092,9 +1092,9 @@ fn copy_all_rows(
                     dst.exec("RELEASE SAVEPOINT navicraft_tabla")?;
                 }
             }
-            Err(e) if e == CANCELLED => {
-                log(CANCELLED.to_string());
-                return Err(CANCELLED.to_string());
+            Err(e) if e == tr(CANCELLED) => {
+                log(tr(CANCELLED).to_string());
+                return Err(tr(CANCELLED).to_string());
             }
             Err(e) => {
                 bad[i] = true;
@@ -1108,7 +1108,7 @@ fn copy_all_rows(
     if dst.in_tx {
         dst.commit()?;
         if o.single_transaction {
-            log("Transacción única confirmada".into());
+            log(tr("Transacción única confirmada").into());
         }
     }
     if my_lock {
@@ -1202,7 +1202,7 @@ fn copy_rows(
         if my_lock && !outer_tx {
             dst.exec("COMMIT")?;
         }
-        log("  Tabla de destino vaciada".into());
+        log(tr("  Tabla de destino vaciada").into());
     }
 
     // Primary key in index order: rows are read in that order, and a key of
@@ -1273,7 +1273,7 @@ fn copy_rows(
         Dialect::Pg if o.insert_replace => {
             let pk_dst: Vec<String> = pk.iter().map(|n| dd.q(&convert_name(n, o.name_case))).collect();
             if pk_dst.is_empty() {
-                log("  Sin clave primaria: no se puede reemplazar, se insertan los registros.".into());
+                log(tr("  Sin clave primaria: no se puede reemplazar, se insertan los registros.").into());
                 String::new()
             } else {
                 let sets: Vec<String> = target_cols
@@ -1298,7 +1298,7 @@ fn copy_rows(
     let mut count = 0u64;
     loop {
         if job.cancelled() {
-            return Err(CANCELLED.to_string());
+            return Err(tr(CANCELLED).to_string());
         }
         let sql = match (&after, keyset) {
             (Some(last), true) => {
@@ -1331,20 +1331,20 @@ fn copy_rows(
             })
         };
         if job.cancelled() {
-            return Err(CANCELLED.to_string());
+            return Err(tr(CANCELLED).to_string());
         }
         let mut stmts = build(delayed);
         let mut result = write_batch(dst, o, outer_tx, my_lock, pg_lock, &pg_lock_sql, &stmts);
         if delayed && result.as_ref().is_err_and(|e| e.to_ascii_uppercase().contains("DELAYED")) {
             // MariaDB refuses DELAYED on InnoDB and other engines.
-            log("  El motor de la tabla no admite INSERT DELAYED: se usa INSERT normal.".into());
+            log(tr("  El motor de la tabla no admite INSERT DELAYED: se usa INSERT normal.").into());
             delayed = false;
             stmts = build(false);
             result = write_batch(dst, o, outer_tx, my_lock, pg_lock, &pg_lock_sql, &stmts);
         }
         result?;
         count += rows.len() as u64;
-        log(format!("  {count} registro(s) copiados"));
+        log(tf!("  {} registro(s) copiados", count));
         if (rows.len() as u64) < page {
             break;
         }
@@ -1352,7 +1352,7 @@ fn copy_rows(
             let last = rows.last().map(|r| r[plan.len()..].to_vec()).unwrap_or_default();
             match last.into_iter().collect::<Option<Vec<String>>>() {
                 Some(k) if k.len() == pk_q.len() => after = Some(k),
-                _ => return Err("No se pudo leer la clave primaria de la última fila copiada.".into()),
+                _ => return Err(tr("No se pudo leer la clave primaria de la última fila copiada.").into()),
             }
         }
         offset += page;
@@ -1460,7 +1460,7 @@ fn extra_statements(
                     } else if dd == Dialect::My {
                         dd.table(&fk.ref_db, &ref_t)
                     } else {
-                        notes.push(format!("Clave foránea {} omitida: apunta a otra base de datos ({}).", fk.name, fk.ref_db));
+                        notes.push(tf!("Clave foránea {} omitida: apunta a otra base de datos ({}).", fk.name, fk.ref_db));
                         continue;
                     };
                     let cols = |v: &[String]| v.iter().map(|c| dd.q(&convert_name(c, case))).collect::<Vec<_>>().join(", ");
@@ -1475,20 +1475,20 @@ fn extra_statements(
                             sql.push_str(&format!(" ON {k} {rule}"));
                         }
                     }
-                    out.push((format!("Clave foránea {} creada", fk.name), sql));
+                    out.push((tf!("Clave foránea {} creada", fk.name), sql));
                 }
             }
             (Dialect::Pg, Dialect::Pg) => {
                 for (name, def) in pg_constraints("f") {
                     out.push((
-                        format!("Clave foránea {name} creada"),
+                        tf!("Clave foránea {} creada", name),
                         format!("ALTER TABLE {fq} ADD CONSTRAINT {} {def}", dd.q(&convert_name(&name, case))),
                     ));
                 }
             }
             (Dialect::Pg, Dialect::My) => {
                 if !pg_constraints("f").is_empty() {
-                    notes.push("Claves foráneas omitidas: no se traducen de PostgreSQL a MySQL.".into());
+                    notes.push(tr("Claves foráneas omitidas: no se traducen de PostgreSQL a MySQL.").into());
                 }
             }
         }
@@ -1499,7 +1499,7 @@ fn extra_statements(
             (Dialect::My, Dialect::My) => {
                 for c in &design.checks {
                     out.push((
-                        format!("Comprobación {} creada", c.name),
+                        tf!("Comprobación {} creada", c.name),
                         format!("ALTER TABLE {fq} ADD CONSTRAINT {} CHECK ({})", dd.q(&convert_name(&c.name, case)), c.clause),
                     ));
                 }
@@ -1507,19 +1507,19 @@ fn extra_statements(
             (Dialect::Pg, Dialect::Pg) => {
                 for (name, def) in pg_constraints("c") {
                     out.push((
-                        format!("Comprobación {name} creada"),
+                        tf!("Comprobación {} creada", name),
                         format!("ALTER TABLE {fq} ADD CONSTRAINT {} {def}", dd.q(&convert_name(&name, case))),
                     ));
                 }
             }
             (Dialect::My, Dialect::Pg) => {
                 if !design.checks.is_empty() {
-                    notes.push("Comprobaciones omitidas: no se traducen de MySQL a PostgreSQL.".into());
+                    notes.push(tr("Comprobaciones omitidas: no se traducen de MySQL a PostgreSQL.").into());
                 }
             }
             (Dialect::Pg, Dialect::My) => {
                 if !pg_constraints("c").is_empty() {
-                    notes.push("Comprobaciones omitidas: no se traducen de PostgreSQL a MySQL.".into());
+                    notes.push(tr("Comprobaciones omitidas: no se traducen de PostgreSQL a MySQL.").into());
                 }
             }
         }
@@ -1534,7 +1534,7 @@ fn extra_statements(
                         match db::fetch_object_ddl(&job.src, &job.src_db, "TRIGGER", &t.name) {
                             Ok(d) => retarget_trigger(&d, &fq),
                             Err(e) => {
-                                notes.push(format!("Trigger {} omitido: {e}", t.name));
+                                notes.push(tf!("Trigger {} omitido: {}", t.name, e));
                                 continue;
                             }
                         }
@@ -1549,11 +1549,11 @@ fn extra_statements(
                     };
                     if o.drop_target_first {
                         out.push((
-                            format!("Trigger {name} anterior eliminado"),
+                            tf!("Trigger {} anterior eliminado", name),
                             format!("{} {}.{}", ["DROP", "TRIGGER IF EXISTS"].join(" "), dd.q(&job.dst_db), dd.q(&name)),
                         ));
                     }
-                    out.push((format!("Trigger {name} creado"), ddl));
+                    out.push((tf!("Trigger {} creado", name), ddl));
                 }
             }
             (Dialect::Pg, Dialect::Pg) => {
@@ -1566,17 +1566,17 @@ fn extra_statements(
                         let (Some(Some(name)), Some(Some(def))) = (r.first(), r.get(1)) else { continue };
                         if o.drop_target_first {
                             out.push((
-                                format!("Trigger {name} anterior eliminado"),
+                                tf!("Trigger {} anterior eliminado", name),
                                 format!("{} {} ON {fq}", ["DROP", "TRIGGER IF EXISTS"].join(" "), dd.q(name)),
                             ));
                         }
-                        out.push((format!("Trigger {name} creado"), retarget_trigger(def, &fq)));
+                        out.push((tf!("Trigger {} creado", name), retarget_trigger(def, &fq)));
                     }
                 }
             }
             (Dialect::My, Dialect::Pg) => {
                 if !design.triggers.is_empty() {
-                    notes.push("Triggers omitidos: no se traducen de MySQL a PostgreSQL.".into());
+                    notes.push(tr("Triggers omitidos: no se traducen de MySQL a PostgreSQL.").into());
                 }
             }
             // The PostgreSQL design carries no trigger list: nothing to warn about.
@@ -1688,10 +1688,7 @@ pub fn copy_same_mysql(
         db::run_statements(b, None, &st)?;
         done += 1;
     }
-    Ok(format!(
-        "{done} tabla(s) pegada(s) en `{dst_db}` ({})",
-        if with_data { "estructura y datos" } else { "solo estructura" }
-    ))
+    Ok(tf!("{} tabla(s) pegada(s) en `{}` ({})", done, dst_db, if with_data { tr("estructura y datos") } else { tr("solo estructura") }))
 }
 
 /// Picks a free name in the target ("name_copia", "name_copia2", ...).
@@ -1763,7 +1760,7 @@ pub fn import_rows(b: &Backend, db_name: &str, job: &ImportJob, log: &dyn Fn(Str
         .filter_map(|(m, c)| m.map(|i| (i, c)))
         .collect();
     if used.is_empty() {
-        return Err("No hay campos relacionados para importar.".into());
+        return Err(tr("No hay campos relacionados para importar.").into());
     }
     if job.new_table {
         let defs: Vec<String> = used
@@ -1774,10 +1771,10 @@ pub fn import_rows(b: &Backend, db_name: &str, job: &ImportJob, log: &dyn Fn(Str
             })
             .collect();
         db::run_statements(b, Some(db_name), &[format!("CREATE TABLE {fq} (\n  {}\n)", defs.join(",\n  "))])?;
-        log(format!("Tabla {} creada", job.table));
+        log(tf!("Tabla {} creada", job.table));
     } else if job.replace {
         db::run_statements(b, Some(db_name), &[format!("DELETE FROM {fq}")])?;
-        log("Contenido anterior borrado".into());
+        log(tr("Contenido anterior borrado").into());
     }
     let cols: Vec<String> = used.iter().map(|(_, c)| d.q(c)).collect();
     let mut done = 0usize;
@@ -1803,11 +1800,11 @@ pub fn import_rows(b: &Backend, db_name: &str, job: &ImportJob, log: &dyn Fn(Str
                 .collect();
             stmts.push(format!("INSERT INTO {fq} ({}) VALUES {}", cols.join(", "), values.join(", ")));
         }
-        db::run_in_transaction(b, Some(db_name), &stmts).map_err(|e| format!("Error tras {done} registro(s): {e}"))?;
+        db::run_in_transaction(b, Some(db_name), &stmts).map_err(|e| tf!("Error tras {} registro(s): {}", done, e))?;
         done += batch.len();
-        log(format!("{done} registro(s) importados"));
+        log(tf!("{} registro(s) importados", done));
     }
-    Ok(format!("Importación terminada: {done} registro(s) en {}", job.table))
+    Ok(tf!("Importación terminada: {} registro(s) en {}", done, job.table))
 }
 
 pub struct ExportJob {
@@ -1853,7 +1850,7 @@ pub fn export_rows(b: &Backend, db_name: &str, job: &ExportJob, log: &dyn Fn(Str
         }
         count += rows.len() as u64;
         if !rows.is_empty() {
-            log(format!("{count} registro(s) exportados"));
+            log(tf!("{} registro(s) exportados", count));
         }
         if (rows.len() as u64) < page {
             break;
@@ -1861,7 +1858,7 @@ pub fn export_rows(b: &Backend, db_name: &str, job: &ExportJob, log: &dyn Fn(Str
         offset += page;
     }
     writer.finish()?;
-    Ok(format!("Exportados {count} registro(s) a {}", job.path.display()))
+    Ok(tf!("Exportados {} registro(s) a {}", count, job.path.display()))
 }
 
 /// Writes rows already loaded (a query result) to a file.
@@ -1879,12 +1876,12 @@ pub fn export_loaded_rows(
     for (i, r) in rows.iter().enumerate() {
         writer.write_row(r, false, &job.null_text)?;
         if (i + 1) % 5000 == 0 {
-            log(format!("{} registro(s) exportados", i + 1));
+            log(tf!("{} registro(s) exportados", i + 1));
         }
     }
     writer.finish()?;
-    log(format!("{} registro(s) exportados", rows.len()));
-    Ok(format!("Exportados {} registro(s) a {}", rows.len(), job.path.display()))
+    log(tf!("{} registro(s) exportados", rows.len()));
+    Ok(tf!("Exportados {} registro(s) a {}", rows.len(), job.path.display()))
 }
 
 #[cfg(test)]

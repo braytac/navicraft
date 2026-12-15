@@ -5,6 +5,7 @@ mod cnx;
 mod db;
 mod settings;
 mod fileio;
+mod i18n;
 mod pg;
 mod transfer;
 mod users;

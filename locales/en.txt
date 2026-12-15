@@ -1,0 +1,2871 @@
+# English translation of the navicraft interface.
+#
+# Pairs of lines: the Spanish text used in the code, and below it, after "> ",
+# its translation. {} / {0} {1}... are values filled in by the program and
+# must be kept. \n is a line break. `cargo test` lists texts still missing.
+
+Archivo
+> File
+
+Nueva conexión
+> New connection
+
+MySQL...
+> MySQL...
+
+MariaDB...
+> MariaDB...
+
+PostgreSQL...
+> PostgreSQL...
+
+Nuevo
+> New
+
+Consulta
+> Query
+
+Vista
+> View
+
+Función
+> Function
+
+Procedimiento
+> Procedure
+
+Evento
+> Event
+
+Abrir archivo externo
+> Open external file
+
+Consulta (archivo SQL)...
+> Query (SQL file)...
+
+Abrir archivo SQL
+> Open SQL file
+
+Archivos SQL
+> SQL files
+
+Todos
+> All
+
+Abrir Reciente
+> Open Recent
+
+(Sin archivos recientes)
+> (No recent files)
+
+Borrar lista
+> Clear list
+
+Importar Conexiones...
+> Import Connections...
+
+Importar Conexiones
+> Import Connections
+
+Conexiones (*.ncx)
+> Connections (*.ncx)
+
+Exportar Conexiones...
+> Export Connections...
+
+Administrar Cloud...
+> Manage Cloud...
+
+No disponible en esta versión
+> Not available in this version
+
+Cerrar conexión activa
+> Close active connection
+
+Cerrar todo
+> Close all
+
+Cerrar pestaña
+> Close tab
+
+Salir
+> Exit
+
+Editar
+> Edit
+
+Copiar
+> Copy
+
+Pegar
+> Paste
+
+Seleccionar todo
+> Select all
+
+Propiedades de Conexión...
+> Connection Properties...
+
+Ver
+> View
+
+Panel de navegación
+> Navigation pane
+
+Mostrar panel de navegación
+> Show navigation pane
+
+Panel de información
+> Information pane
+
+Mostrar panel de información
+> Show information pane
+
+Panel doble          F3
+> Double panel          F3
+
+Dos listas de objetos lado a lado, cada una con su base de datos
+> Two object lists side by side, each with its own database
+
+Detalle
+> Details
+
+Diagrama ER
+> ER Diagram
+
+Mostrar elementos ocultos
+> Show hidden items
+
+Muestra las bases de datos del sistema (information_schema, mysql, sys...)
+> Shows the system databases (information_schema, mysql, sys...)
+
+Clasificar
+> Sort
+
+{}Ascendente
+> {}Ascending
+
+{}Descendente
+> {}Descending
+
+Elegir Columnas...
+> Choose Columns...
+
+Acoplar lista de objetos
+> Dock object list
+
+La lista de objetos siempre está acoplada
+> The object list is always docked
+
+Favoritos
+> Favorites
+
+Sin conexiones guardadas
+> No saved connections
+
+Herramientas
+> Tools
+
+Actualizar objetos
+> Refresh objects
+
+Archivo de volcado SQL...
+> SQL dump file...
+
+Ejecutar Archivo SQL...
+> Run SQL File...
+
+Transferencia de datos...
+> Data Transfer...
+
+Opciones...
+> Options...
+
+Ventanas
+> Window
+
+Ir a Objetos
+> Go to Objects
+
+Cerrar pestaña actual
+> Close current tab
+
+Ayuda
+> Help
+
+Acerca de navicraft
+> About navicraft
+
+Conexión
+> Connection
+
+Nueva Consulta
+> New Query
+
+PostgreSQL no tiene eventos programados
+> PostgreSQL has no scheduled events
+
+Disponible próximamente
+> Coming soon
+
+Usuario
+> User
+
+Rol
+> Role
+
+Selecciona una base de datos para el volcado.
+> Select a database to dump.
+
+Panel doble
+> Double panel
+
+Dos listas de objetos lado a lado (F3)
+> Two object lists side by side (F3)
+
+Mostrar/Ocultar panel derecho
+> Show/Hide right pane
+
+Mostrar/Ocultar panel de conexiones
+> Show/Hide connections pane
+
+Vista formulario
+> Form view
+
+Vista cuadrícula
+> Grid view
+
+Opciones
+> Options
+
+General
+> General
+
+Pestañas
+> Tabs
+
+Finalización de código
+> Code completion
+
+Editor
+> Editor
+
+Registros
+> Records
+
+Recuperación automática
+> Auto recovery
+
+Conectividad
+> Connectivity
+
+Entorno
+> Environment
+
+Avanzado
+> Advanced
+
+Tema:
+> Theme:
+
+Oscuro
+> Dark
+
+Claro
+> Light
+
+DPI alto
+> High DPI
+
+Método de escala:
+> Scaling method:
+
+Factor de escala:
+> Scale factor:
+
+Los cambios se aplican al instante.
+> Changes apply instantly.
+
+Predeterminado
+> Default
+
+Cancelar
+> Cancel
+
+Aceptar
+> OK
+
+Opciones guardadas.
+> Options saved.
+
+Idioma:
+> Language:
+
+Automático (del sistema: {})
+> Automatic (system: {})
+
+Como es
+> As is
+
+Controles de UI
+> UI controls
+
+Controles de UI + Fuente
+> UI controls + Font
+
+{} (Diseño)
+> {} (Design)
+
+Sin título ({})
+> Untitled ({})
+
+Nombre
+> Name
+
+Valor de Auto Increment
+> Auto Increment Value
+
+Fecha Modificada
+> Modified Date
+
+Longitud de Datos
+> Data Length
+
+Tipo de Tabla
+> Table Type
+
+Filas
+> Rows
+
+Comentario
+> Comment
+
+Conectando a {}...
+> Connecting to {}...
+
+Conexión cerrada.
+> Connection closed.
+
+Cargando objetos de `{}`...
+> Loading objects of `{}`...
+
+Consulta {}
+> Query {}
+
+PostgreSQL
+> PostgreSQL
+
+No hay tablas copiadas.
+> No tables copied.
+
+La conexión no está abierta.
+> The connection is not open.
+
+Pegando tablas...
+> Pasting tables...
+
+Perfil «{}» guardado.
+> Profile "{}" saved.
+
+Perfil «{}» cargado.
+> Profile "{}" loaded.
+
+La conexión de origen no está abierta.
+> The source connection is not open.
+
+Volcando {} tabla(s)...
+> Dumping {} table(s)...
+
+La conexión de destino no está abierta.
+> The target connection is not open.
+
+Navicraft · Transferencia de datos\nOrigen: {} / {}\nDestino: {}\n{}
+> Navicraft · Data transfer\nSource: {} / {}\nTarget: {}\n{}
+
+Errores
+> Errors
+
+Registro completo
+> Full log
+
+Guardado en {}
+> Saved to {}
+
+No se pudo guardar {}: {}
+> Could not save {}: {}
+
+Ejecutando...
+> Running...
+
+Lista de bases de datos actualizada.
+> Database list refreshed.
+
+No hay cambios que guardar.
+> No changes to save.
+
+Tabla `{}` guardada.
+> Table `{}` saved.
+
+Eliminar conexión
+> Delete connection
+
+¿Seguro que deseas eliminar la conexión «{}»?
+> Are you sure you want to delete the connection "{}"?
+
+{} (copia)
+> {} (copy)
+
+Conexión duplicada.
+> Connection duplicated.
+
+Nueva Base de datos
+> New Database
+
+Ejecutar Archivo SQL
+> Run SQL File
+
+Base de datos `{}` cerrada.
+> Database `{}` closed.
+
+Editar Base de Datos «{}»
+> Edit Database "{}"
+
+Eliminar Base de datos
+> Drop Database
+
+¿Seguro que deseas eliminar la base de datos `{}` y TODO su contenido?\nEsta acción no se puede deshacer.
+> Are you sure you want to drop the database `{}` and ALL its content?\nThis cannot be undone.
+
+Base de datos `{}` eliminada.
+> Database `{}` dropped.
+
+Archivo de volcado SQL «{}»
+> SQL dump file "{}"
+
+Panel doble: clic en un panel para usarlo; el árbol abre las bases de datos en el panel activo (F6 cambia de panel).
+> Double panel: click a panel to use it; the tree opens databases in the active panel (F6 switches panels).
+
+Panel doble desactivado.
+> Double panel off.
+
+Izquierdo
+> Left
+
+Derecho
+> Right
+
+{}  /  (elige una base de datos en el árbol)
+> {}  /  (pick a database in the tree)
+
+{} · activo
+> {} · active
+
+Clic en el panel para usarlo · F6 cambia de panel · F3 cierra el panel doble
+> Click the panel to use it · F6 switches panels · F3 closes the double panel
+
+{} tabla(s) copiada(s). Usa «Pegar» sobre otra base de datos.
+> {} table(s) copied. Use "Paste" on another database.
+
+El otro panel no tiene una base de datos abierta.
+> The other panel has no open database.
+
+Los dos paneles muestran la misma base de datos.
+> Both panels show the same database.
+
+Eliminar Tabla
+> Drop Table
+
+¿Seguro que deseas eliminar `{}`.`{}`?
+> Are you sure you want to drop `{}`.`{}`?
+
+Se eliminó `{}`.
+> `{}` dropped.
+
+y {} más
+> and {} more
+
+Eliminar Tablas
+> Drop Tables
+
+¿Seguro que deseas eliminar estas {} tablas de `{}`?\n\n{}
+> Are you sure you want to drop these {} tables of `{}`?\n\n{}
+
+Se eliminaron {} tablas.
+> {} tables dropped.
+
+Vaciar Tabla
+> Truncate Table
+
+¿Vaciar `{}`? Se borran todas las filas y se reinicia el auto incremento.
+> Truncate `{}`? All rows are deleted and the auto increment is reset.
+
+Tabla `{}` vaciada.
+> Table `{}` truncated.
+
+Borrar contenido de la tabla
+> Empty Table
+
+¿Borrar todas las filas de `{}`? (el auto incremento se conserva)
+> Delete all rows of `{}`? (the auto increment is kept)
+
+Contenido de `{}` borrado.
+> Content of `{}` deleted.
+
+Duplicar Tabla «{}»
+> Duplicate Table "{}"
+
+Nombre copiado al portapapeles.
+> Name copied to the clipboard.
+
+Renombrar «{}»
+> Rename "{}"
+
+Eliminar {}
+> Drop {}
+
+¿Seguro que deseas eliminar {} `{}`.`{}`?
+> Are you sure you want to drop {} `{}`.`{}`?
+
+{} `{}` eliminada.
+> {} `{}` dropped.
+
+Completa los parámetros y pulsa Ejecutar.
+> Fill in the parameters and press Run.
+
+Renombrar consulta «{}»
+> Rename query "{}"
+
+Exportar consulta «{}» a SQL
+> Export query "{}" to SQL
+
+Eliminar Consulta
+> Delete Query
+
+¿Eliminar la consulta guardada «{}»?
+> Delete the saved query "{}"?
+
+Autocompletado: no se pudieron leer las tablas: {}
+> Autocomplete: could not read the tables: {}
+
+Selecciona y conecta una base de datos primero.
+> Select and connect a database first.
+
+La conexión seleccionada no está conectada.
+> The selected connection is not connected.
+
+Conectado ({})
+> Connected ({})
+
+`{}` cargado ({} tablas)
+> `{}` loaded ({} tables)
+
+{} (conectando...)
+> {} (connecting...)
+
+Cerrar Conexión
+> Close Connection
+
+Abrir Conexión
+> Open Connection
+
+Editar Conexión
+> Edit Connection
+
+Duplicar conexión
+> Duplicate connection
+
+Recargar (reconectar)
+> Reload (reconnect)
+
+Actualizar
+> Refresh
+
+Cerrar Base de datos
+> Close Database
+
+Abrir Base de datos
+> Open Database
+
+Abrir en panel izquierdo
+> Open in left panel
+
+Abrir en panel derecho
+> Open in right panel
+
+Editar Base de Datos
+> Edit Database
+
+Nueva Tabla
+> New Table
+
+Nueva Vista
+> New View
+
+Pegar solo estructura
+> Paste structure only
+
+Pegar estructura y datos
+> Paste structure and data
+
+Exportar vistas, funciones y triggers a SQL...
+> Export views, functions and triggers to SQL...
+
+Búsqueda
+> Search
+
+Cerrar
+> Close
+
+Cerrar otras pestañas
+> Close other tabs
+
+Cerrar todas las pestañas
+> Close all tabs
+
+Abrir Tabla
+> Open Table
+
+Diseñar Tabla
+> Design Table
+
+Asistente de Importación
+> Import Wizard
+
+Asistente de Exportación
+> Export Wizard
+
+Abrir Vista
+> Open View
+
+Diseñar Vista
+> Design View
+
+Eliminar Vista
+> Drop View
+
+Exportar a SQL
+> Export to SQL
+
+Diseñar Función
+> Design Function
+
+Nueva Función
+> New Function
+
+Nuevo Procedimiento
+> New Procedure
+
+Eliminar Función
+> Drop Function
+
+Ejecutar Función
+> Run Function
+
+Diseñar Evento
+> Design Event
+
+Nuevo Evento
+> New Event
+
+Eliminar Evento
+> Drop Event
+
+Ver / Editar Trigger
+> View / Edit Trigger
+
+Nuevo Trigger
+> New Trigger
+
+Eliminar Trigger
+> Drop Trigger
+
+Abrir Consulta
+> Open Query
+
+Renombrar Consulta
+> Rename Query
+
+Editar Usuario
+> Edit User
+
+Nuevo Usuario
+> New User
+
+Eliminar Usuario
+> Delete User
+
+Editar Rol
+> Edit Role
+
+Nuevo Rol
+> New Role
+
+Eliminar Rol
+> Delete Role
+
+Gestión de privilegios
+> Privilege Manager
+
+Usuarios
+> Users
+
+Roles
+> Roles
+
+Filtrar objetos... (Ctrl+F)
+> Filter objects... (Ctrl+F)
+
+La gestión de usuarios y roles está disponible para MySQL y MariaDB.
+> User and role management is available for MySQL and MariaDB.
+
+Abre una conexión (doble clic en el árbol) para ver sus usuarios y roles.
+> Open a connection (double click in the tree) to see its users and roles.
+
+Abre una base de datos (doble clic en el árbol) para ver sus objetos.
+> Open a database (double click in the tree) to see its objects.
+
+Tipo
+> Type
+
+Retorno
+> Returns
+
+Definidor
+> Definer
+
+Modificado
+> Modified
+
+Estado
+> Status
+
+Ejecución
+> Execution
+
+Tabla
+> Table
+
+Momento
+> Timing
+
+Orden
+> Order
+
+Creado
+> Created
+
+Fecha Modificada (UTC)
+> Modified Date (UTC)
+
+Tamaño
+> Size
+
+{} bytes
+> {} bytes
+
+Valor de Auto Increm
+> Auto Increment Value
+
+Al otro panel ({})
+> To the other panel ({})
+
+Copiar estructura y datos
+> Copy structure and data
+
+Copiar solo estructura
+> Copy structure only
+
+Ir a: {}
+> Go to: {}
+
+Abre una conexión MySQL / MariaDB.
+> Open a MySQL / MariaDB connection.
+
+No se encontró la cuenta {}.
+> Account {} not found.
+
+el rol
+> the role
+
+el usuario
+> the user
+
+¿Seguro que quieres eliminar {} «{}»? Esta acción no se puede deshacer.
+> Are you sure you want to delete {} "{}"? This cannot be undone.
+
+Cuenta {} eliminada.
+> Account {} deleted.
+
+Cuenta {} guardada.
+> Account {} saved.
+
+Host
+> Host
+
+Plugin
+> Plugin
+
+Bloqueada
+> Locked
+
+Sí
+> Yes
+
+No
+> No
+
+Supr
+> Del
+
+Copiar nombre
+> Copy name
+
+Filtro
+> Filter
+
+Importar
+> Import
+
+Exportar
+> Export
+
+ej. id > 10 AND nombre LIKE 'a%'
+> e.g. id > 10 AND name LIKE 'a%'
+
+ej. `id` DESC
+> e.g. `id` DESC
+
+Aplicar
+> Apply
+
+Quitar
+> Remove
+
+Añadir registro
+> Add record
+
+Eliminar registro
+> Delete record
+
+Aplicar cambios (Ctrl+S)
+> Apply changes (Ctrl+S)
+
+Descartar cambios
+> Discard changes
+
+Actualizar (F5)
+> Refresh (F5)
+
+Guardando cambios...
+> Saving changes...
+
+Cargando...
+> Loading...
+
+Cambios sin guardar
+> Unsaved changes
+
+Último registro
+> Last record
+
+Registro siguiente
+> Next record
+
+Registro anterior
+> Previous record
+
+Primer registro
+> First record
+
+Sin registros
+> No records
+
+Registro {} de {}
+> Record {} of {}
+
+Última página
+> Last page
+
+Página siguiente
+> Next page
+
+Página anterior
+> Previous page
+
+Primera página
+> First page
+
+Registro {} de {} en la página {}
+> Record {} of {} on page {}
+
+{} registros en la página {} · {} en total
+> {} records on page {} · {} in total
+
+Hay cambios sin guardar: aplícalos (✓) o descártalos (✕) antes de recargar.
+> There are unsaved changes: apply (✓) or discard (✕) them before reloading.
+
+Guardar
+> Save
+
+Añadir Campo
+> Add Field
+
+Insertar Campo
+> Insert Field
+
+Eliminar Campo
+> Delete Field
+
+Clave Primaria
+> Primary Key
+
+Subir
+> Move Up
+
+Bajar
+> Move Down
+
+Nombre de tabla:
+> Table name:
+
+Motor:
+> Engine:
+
+Guardando...
+> Saving...
+
+● cambios sin guardar
+> ● unsaved changes
+
+Campos
+> Fields
+
+Índices
+> Indexes
+
+Claves foráneas
+> Foreign Keys
+
+Comprobaciones
+> Checks
+
+Triggers
+> Triggers
+
+Vista previa SQL
+> SQL Preview
+
+DDL actual
+> Current DDL
+
+▶ Ejecutar (Ctrl+R)
+> ▶ Run (Ctrl+R)
+
+Limpiar
+> Clear
+
+Guardar consulta (Ctrl+S)
+> Save query (Ctrl+S)
+
+Guardar como...
+> Save as...
+
+Conexión:
+> Connection:
+
+(seleccionar)
+> (select)
+
+Base de datos:
+> Database:
+
+(ninguna)
+> (none)
+
+Ejecutar
+> Run
+
+Copiar todo
+> Copy all
+
+Arrastra para cambiar la altura del editor (doble clic: altura por defecto)
+> Drag to change the editor height (double click: default height)
+
+Exportar el resultado (texto, CSV o Excel)
+> Export the result (text, CSV or Excel)
+
+Ordenado aquí; al ejecutar de nuevo vuelve el orden de la consulta
+> Sorted here; running again restores the query order
+
+Escribe tu consulta SQL y pulsa ▶ Ejecutar (o Ctrl+R / Ctrl+Enter). Al escribir se sugieren instrucciones, bases de datos, tablas, alias y, tras «tabla.» o «alias.», sus campos.
+> Write your SQL query and press ▶ Run (or Ctrl+R / Ctrl+Enter). While typing, keywords, databases, tables and aliases are suggested and, after "table." or "alias.", its columns.
+
+Detalles
+> Details
+
+Host: {}:{}
+> Host: {}:{}
+
+Usuario: {}
+> User: {}
+
+Servidor: {}
+> Server: {}
+
+Túnel SSH: {}:{}
+> SSH tunnel: {}:{}
+
+Versión: {}
+> Version: {}
+
+Base activa: {}
+> Active database: {}
+
+Objeto: {}
+> Object: {}
+
+Motor: {}
+> Engine: {}
+
+Filas aprox.: {}
+> Approx. rows: {}
+
+Tamaño: {}
+> Size: {}
+
+Conexión guardada.
+> Connection saved.
+
+Consulta «{}» eliminada.
+> Query "{}" deleted.
+
+Conexión eliminada.
+> Connection deleted.
+
+Nombre de la consulta:
+> Query name:
+
+ej. Alumnos por carrera 2024
+> e.g. Students per degree 2024
+
+Guardar en:
+> Save to:
+
+Examinar...
+> Browse...
+
+Exportar consulta a SQL
+> Export query to SQL
+
+SQL (*.sql)
+> SQL (*.sql)
+
+Empezar el script con «USE `{}`;»
+> Start the script with "USE `{}`;"
+
+Nuevo nombre:
+> New name:
+
+Nombre de la copia:
+> Name of the copy:
+
+Estructura y datos
+> Structure and data
+
+Solo estructura
+> Structure only
+
+Nombre de base de datos:
+> Database name:
+
+Codificación:
+> Encoding:
+
+Juego de caracteres:
+> Character set:
+
+(predeterminado)
+> (default)
+
+Colación:
+> Collation:
+
+(predeterminada)
+> (default)
+
+Elige un juego de caracteres
+> Pick a character set
+
+Archivo .sql:
+> .sql file:
+
+Pulse «Examinar...» para elegir el archivo
+> Press "Browse..." to pick the file
+
+Elegir archivo SQL
+> Choose SQL file
+
+Se ejecutará en `{}`.
+> It will run on `{}`.
+
+Guardar volcado SQL
+> Save SQL dump
+
+Contenido:
+> Content:
+
+Cliente nativo ligero en Rust para MySQL, MariaDB y PostgreSQL.
+> Lightweight native Rust client for MySQL, MariaDB and PostgreSQL.
+
+Soporte para túnel SSH nativo (~/.ssh/config, claves PK y known_hosts).
+> Native SSH tunnel support (~/.ssh/config, keys and known_hosts).
+
+Consulta renombrada a «{}».
+> Query renamed to "{}".
+
+Indica el archivo de destino.
+> Enter the target file.
+
+No se pudo escribir {}: {}
+> Could not write {}: {}
+
+Consulta «{}» exportada a {}
+> Query "{}" exported to {}
+
+`{}` renombrada a `{}`.
+> `{}` renamed to `{}`.
+
+Tabla `{}` duplicada como `{}`.
+> Table `{}` duplicated as `{}`.
+
+Base de datos `{}` creada.
+> Database `{}` created.
+
+Base de datos «{}» renombrada a «{}».
+> Database "{}" renamed to "{}".
+
+Base de datos `{}` actualizada.
+> Database `{}` updated.
+
+Ejecutando archivo SQL...
+> Running SQL file...
+
+No se pudo leer {}: {}
+> Could not read {}: {}
+
+Archivo ejecutado: {}
+> File executed: {}
+
+Generando volcado SQL...
+> Creating SQL dump...
+
+Archivo abierto: {}
+> File opened: {}
+
+No se pudo abrir {}: {}
+> Could not open {}: {}
+
+Conexiones importadas: {} nuevas, {} actualizadas
+> Connections imported: {} new, {} updated
+
+, {} omitidas (tipo no soportado)
+> , {} skipped (unsupported type)
+
+, {} sin contraseña (no se pudo descifrar)
+> , {} without password (could not decrypt)
+
+{} conexiones exportadas a {}
+> {} connections exported to {}
+
+Abre la base de datos para exportar sus objetos.
+> Open the database to export its objects.
+
+`{}` no tiene vistas, funciones, triggers ni eventos.
+> `{}` has no views, functions, triggers or events.
+
+Exportar objetos a SQL
+> Export objects to SQL
+
+Base de datos: {}
+> Database: {}
+
+No seleccionar nada
+> Select none
+
+{} seleccionado(s)
+> {} selected
+
+Quitar el prefijo `{}`. (para ejecutar el script en otra base)
+> Remove the `{}`. prefix (to run the script on another database)
+
+Usar DELIMITER $$ en los cuerpos con ; (cliente mysql, NaviCraft)
+> Use DELIMITER $$ for bodies with ; (mysql client, NaviCraft)
+
+Quitar DEFINER= (los objetos quedan a nombre de quien ejecute el script)
+> Remove DEFINER= (objects belong to whoever runs the script)
+
+Las vistas se escriben como CREATE OR REPLACE VIEW, ordenadas según dependan unas de otras.
+> Views are written as CREATE OR REPLACE VIEW, ordered by their dependencies.
+
+Exportando...
+> Exporting...
+
+{} objeto(s) exportados a {}; {} no se pudieron leer (ver comentarios ERROR en el archivo).
+> {} object(s) exported to {}; {} could not be read (see the ERROR comments in the file).
+
+{} objeto(s) exportados a {}
+> {} object(s) exported to {}
+
+Exportar Conexiones
+> Export Connections
+
+Conexiones:
+> Connections:
+
+Exportar a:
+> Export to:
+
+Exportar Contraseña
+> Export Password
+
+Incluye las contraseñas y frases de paso guardadas (cifradas) en el archivo
+> Includes the saved (encrypted) passwords and passphrases in the file
+
+Elegir Columnas
+> Choose Columns
+
+Columnas visibles en la lista de objetos:
+> Visible columns of the object list:
+
+Mostrar todas
+> Show all
+
+Conexión «{}» cerrada.
+> Connection "{}" closed.
+
+No hay una conexión abierta para cerrar.
+> There is no open connection to close.
+
+Hay cambios sin guardar en la tabla.
+> The table has unsaved changes.
+
+{} `{}` guardada.
+> {} `{}` saved.
+
+Elige conexión y base de datos de la consulta antes de guardarla.
+> Choose the connection and database of the query before saving it.
+
+Consulta «{}» guardada.
+> Query "{}" saved.
+
+Guardar Consulta
+> Save Query
+
+-- Consulta: {}\n
+> -- Query: {}\n
+
+-- Base de datos: {}\n
+> -- Database: {}\n
+
+Duplicar Tabla...
+> Duplicate Table...
+
+Copiar todas las tablas
+> Copy all tables
+
+Asistente de Importación...
+> Import Wizard...
+
+Asistente de Exportación...
+> Export Wizard...
+
+Mantener
+> Maintain
+
+Analizar Tabla
+> Analyze Table
+
+Vacuum (limpiar y analizar)
+> Vacuum (clean and analyze)
+
+Reindexar Tabla
+> Reindex Table
+
+Comprobar Tabla
+> Check Table
+
+Optimizar Tabla
+> Optimize Table
+
+Reparar Tabla
+> Repair Table
+
+Renombrar
+> Rename
+
+Diseñar {}
+> Design {}
+
+Ejecutar {}
+> Run {}
+
+Diseñar la tabla del trigger
+> Design the trigger's table
+
+Exportar a SQL...
+> Export to SQL...
+
+Exportar «{}» a SQL...
+> Export "{}" to SQL...
+
+Exportar {} a SQL...
+> Export {} to SQL...
+
+Exportar objetos a SQL (elegir)...
+> Export objects to SQL (choose)...
+
+No se encontró la carpeta de configuración
+> The settings folder was not found
+
+No se pudo guardar el perfil: {}
+> Could not save the profile: {}
+
+No existe el perfil «{}»
+> Profile "{}" does not exist
+
+Objetos
+> Objects
+
+Sin título (Tabla)
+> Untitled (Table)
+
+Conexión no activa.
+> Connection not active.
+
+(elige una base de datos en el árbol)
+> (pick a database in the tree)
+
+Se ejecutará en la conexión (sin base de datos activa).
+> It will run on the connection (no active database).
+
+DROP ... IF EXISTS antes de cada función, procedimiento, trigger y evento
+> DROP ... IF EXISTS before each function, procedure, trigger and event
+
+Edita la sentencia CREATE OR REPLACE VIEW y pulsa Guardar (Ctrl+S).
+> Edit the CREATE OR REPLACE VIEW statement and press Save (Ctrl+S).
+
+Edita la sentencia CREATE EVENT completa y pulsa Guardar (Ctrl+S).
+> Edit the full CREATE EVENT statement and press Save (Ctrl+S).
+
+Edita la sentencia CREATE completa (sin DELIMITER) y pulsa Guardar (Ctrl+S).
+> Edit the full CREATE statement (without DELIMITER) and press Save (Ctrl+S).
+
+Trigger
+> Trigger
+
+Contraseña
+> Password
+
+clave Pública
+> Public key
+
+Contraseña y clave pública
+> Password and public key
+
+Deshabilitado
+> Disabled
+
+Preferido
+> Preferred
+
+Requerido (Verificar certificado)
+> Required (verify certificate)
+
+Nueva Conexión
+> New Connection
+
+Copia de seguridad
+> Backup
+
+Automatización
+> Automation
+
+Modelo
+> Model
+
+Gráficos
+> Charts
+
+Tablas
+> Tables
+
+Vistas
+> Views
+
+Funciones
+> Functions
+
+Eventos
+> Events
+
+Consultas
+> Queries
+
+Copias de seguridad
+> Backups
+
+Automatizaciones
+> Automations
+
+Modelos
+> Models
+
+No se pudo crear carpeta de configuración: {}
+> Could not create the settings folder: {}
+
+Error al serializar conexiones: {}
+> Error serializing connections: {}
+
+Error al guardar conexiones: {}
+> Error saving connections: {}
+
+Servidor SQL
+> SQL server
+
+No se pudo leer la consulta «{}»: {}
+> Could not read the query "{}": {}
+
+No se pudo crear {}: {}
+> Could not create {}: {}
+
+No se pudo guardar la consulta «{}»: {}
+> Could not save the query "{}": {}
+
+No se pudo eliminar la consulta «{}»: {}
+> Could not delete the query "{}": {}
+
+No se pudo renombrar la consulta: {}
+> Could not rename the query: {}
+
+Bases de Datos
+> Databases
+
+Certificados (*.pem, *.crt)
+> Certificates (*.pem, *.crt)
+
+Se requiere Passphrase o contraseña SSH en la pestaña SSH ({}).
+> A passphrase or SSH password is required in the SSH tab ({}).
+
+Propiedades de Conexión
+> Connection Properties
+
+Probando conexión...
+> Testing connection...
+
+Prueba de conexión
+> Test Connection
+
+Cliente
+> Client
+
+Base de datos
+> Database
+
+Nombre de Conexión:
+> Connection Name:
+
+Ej. MariaDB Producción
+> e.g. MariaDB Production
+
+Tipo de servidor:
+> Server type:
+
+MySQL / MariaDB
+> MySQL / MariaDB
+
+Host:
+> Host:
+
+Puerto:
+> Port:
+
+Nombre de usuario:
+> User Name:
+
+Contraseña:
+> Password:
+
+Guardar contraseña
+> Save password
+
+Base de datos inicial:
+> Initial database:
+
+Servidor SSH
+> SSH server
+
+Uso del túnel SSH
+> Use SSH tunnel
+
+IP o alias de ~/.ssh/config
+> IP or alias from ~/.ssh/config
+
+~/.ssh/config
+> ~/.ssh/config
+
+(opcional si está en ~/.ssh/config)
+> (optional if it is in ~/.ssh/config)
+
+Método de autentificación:
+> Authentication method:
+
+Private Key:
+> Private Key:
+
+~/.ssh/id_ed25519
+> ~/.ssh/id_ed25519
+
+Buscar la clave privada
+> Find the private key
+
+Elegir clave privada SSH
+> Choose SSH private key
+
+Claves encontradas en ~/.ssh
+> Keys found in ~/.ssh
+
+Passphrase:
+> Passphrase:
+
+Save Passphrase
+> Save Passphrase
+
+Usar Compresión
+> Use Compression
+
+Usar ~/.ssh/config
+> Use ~/.ssh/config
+
+Verificar known_hosts
+> Check known_hosts
+
+Host SSH: {}
+> SSH host: {}
+
+Host no encontrado en ~/.ssh/known_hosts
+> Host not found in ~/.ssh/known_hosts
+
+Confiar host
+> Trust host
+
+Tiempo de espera (seg):
+> Timeout (sec):
+
+Hosts SSH confiados:
+> Trusted SSH hosts:
+
+Aceptar automáticamente nuevos hosts (StrictHostKeyChecking=accept-new)
+> Accept new hosts automatically (StrictHostKeyChecking=accept-new)
+
+Filtrar bases de datos visibles (opcional, separadas por coma):
+> Filter visible databases (optional, comma separated):
+
+Dejar vacío para mostrar todas las bases de datos del servidor
+> Leave empty to show all the server's databases
+
+Para PostgreSQL la conexión directa se realiza sin SSL; use la pestaña SSH para cifrarla con un túnel.
+> For PostgreSQL the direct connection has no SSL; use the SSH tab to encrypt it with a tunnel.
+
+Modo SSL/TLS:
+> SSL/TLS mode:
+
+Certificado CA (.pem):
+> CA certificate (.pem):
+
+Elegir certificado CA
+> Choose CA certificate
+
+Esta aplicación utiliza conexión directa TCP/SSL o túnel SSH nativo de Linux.
+> This application uses a direct TCP/SSL connection or a native SSH tunnel.
+
+Para servidores remotos detrás de firewall, activa "Uso del túnel SSH" en la pestaña SSH.
+> For remote servers behind a firewall, turn on "Use SSH tunnel" in the SSH tab.
+
+Seleccionar clave privada SSH (~/.ssh)
+> Select SSH private key (~/.ssh)
+
+Claves privadas detectadas en ~/.ssh/:
+> Private keys found in ~/.ssh/:
+
+No se detectaron claves privadas estándar en ~/.ssh/
+> No standard private keys found in ~/.ssh/
+
+Carpeta:
+> Folder:
+
+No hay registros en esta página.
+> There are no records on this page.
+
+(Null)
+> (Null)
+
+Configurar para Vacío
+> Set to Empty String
+
+Configurar para NULL
+> Set to NULL
+
+Generar UUID
+> Generate UUID
+
+Copiar valor
+> Copy value
+
+Copiar nombre de campo
+> Copy field name
+
+Registro marcado para eliminar: aplica (✓) o descarta (✕) los cambios.
+> Record marked for deletion: apply (✓) or discard (✕) the changes.
+
+1 fila seleccionada
+> 1 row selected
+
+{} filas seleccionadas
+> {} rows selected
+
+{} celdas seleccionadas
+> {} cells selected
+
+Clasificación Ascendente
+> Sort Ascending
+
+Clasificación Descendente
+> Sort Descending
+
+Eliminar la Clasificación
+> Remove Sort
+
+Restaurar Registro
+> Restore Record
+
+Eliminar Registro
+> Delete Record
+
+Copiar fila (tabulaciones)
+> Copy row (tab separated)
+
+Copiar como sentencia INSERT
+> Copy as INSERT statement
+
+Copiar como sentencia UPDATE
+> Copy as UPDATE statement
+
+Copiar como
+> Copy as
+
+Valores separados por tabulaciones
+> Tab separated values
+
+Nombre de campo
+> Field name
+
+Editar valor
+> Edit value
+
+Sentencia INSERT
+> INSERT statement
+
+Sentencia UPDATE
+> UPDATE statement
+
+{} es NULL
+> {} is NULL
+
+{} no es NULL
+> {} is not NULL
+
+Eliminar Toda la Clasificación y los Filtros
+> Remove All Sorting and Filters
+
+Este campo no se puede editar como texto.
+> This field cannot be edited as text.
+
+No Nulo
+> Not Null
+
+Clave
+> Key
+
+Por defecto
+> Default
+
+(ninguno)
+> (none)
+
+Arrastra para repartir la altura entre los campos y sus propiedades (doble clic: por defecto)
+> Drag to share the height between the fields and their properties (double click: default)
+
+Propiedades de «{}»
+> Properties of "{}"
+
+Conjunto de caracteres:
+> Character set:
+
+(el de la tabla)
+> (the table's)
+
+(no aplica)
+> (not applicable)
+
+Collation:
+> Collation:
+
+(la del conjunto de caracteres)
+> (the character set's)
+
+{} (predeterminada)
+> {} (default)
+
+Extra:
+> Extra:
+
+ej. ON UPDATE CURRENT_TIMESTAMP
+> e.g. ON UPDATE CURRENT_TIMESTAMP
+
+El valor por defecto es una expresión
+> The default value is an expression
+
+Columna generada: edítala desde una consulta SQL.
+> Generated column: edit it from a SQL query.
+
+Selecciona un campo para ver sus propiedades. Clic derecho para más acciones.
+> Select a field to see its properties. Right click for more actions.
+
+Añadir Índice
+> Add Index
+
+Eliminar Índice
+> Delete Index
+
+Clave primaria: {}
+> Primary key: {}
+
+Tipo de índice
+> Index type
+
+campo1, campo2
+> field1, field2
+
+Añadir Clave Foránea
+> Add Foreign Key
+
+Eliminar Clave Foránea
+> Delete Foreign Key
+
+Varios campos separados por comas; los referidos, en el mismo orden.
+> Several fields separated by commas; the referenced ones in the same order.
+
+Base de datos referida
+> Referenced database
+
+Tabla referida
+> Referenced table
+
+Campos referidos
+> Referenced fields
+
+Al eliminar
+> On delete
+
+Al actualizar
+> On update
+
+La tabla no tiene claves foráneas.
+> The table has no foreign keys.
+
+Añadir Comprobación
+> Add Check
+
+Eliminar Comprobación
+> Delete Check
+
+Expresión sin CHECK ni paréntesis exteriores, ej.: precio >= 0
+> Expression without CHECK or outer parentheses, e.g.: price >= 0
+
+Expresión
+> Expression
+
+campo > 0
+> field > 0
+
+La tabla no tiene comprobaciones (CHECK).
+> The table has no checks (CHECK).
+
+Añadir Trigger
+> Add Trigger
+
+Cada trigger responde a un solo evento. Al guardar un cambio se recrea (DROP + CREATE).
+> Each trigger answers one event. Saving a change recreates it (DROP + CREATE).
+
+Insertar
+> Insert
+
+Eliminar
+> Delete
+
+La tabla no tiene triggers.
+> The table has no triggers.
+
+Definición de «{}»: {} {} ... FOR EACH ROW
+> Definition of "{}": {} {} ... FOR EACH ROW
+
+Selecciona un trigger para ver y editar su definición.
+> Select a trigger to view and edit its definition.
+
+Auto incremento:
+> Auto increment:
+
+(siguiente valor)
+> (next value)
+
+ej. utf8mb4
+> e.g. utf8mb4
+
+ej. utf8mb4_unicode_ci
+> e.g. utf8mb4_unicode_ci
+
+Convertir también los datos existentes (CONVERT TO)
+> Also convert the existing data (CONVERT TO)
+
+Sin marcar solo cambia el valor predeterminado para columnas nuevas
+> Unchecked, only the default for new columns changes
+
+Formato de filas:
+> Row format:
+
+Promedio de longitud de fila:
+> Average row length:
+
+Filas máx.:
+> Max rows:
+
+Filas mín.:
+> Min rows:
+
+Tamaño de bloque de clave:
+> Key block size:
+
+Recálculo automático de estadísticas:
+> Stats auto recalc:
+
+Estadísticas persistentes:
+> Stats persistent:
+
+Páginas de muestra de estadísticas:
+> Stats sample pages:
+
+Checksum (MyISAM / Aria)
+> Checksum (MyISAM / Aria)
+
+Un valor vacío deja el predeterminado del servidor. Las particiones se editan con SQL.
+> An empty value keeps the server's default. Partitions are edited with SQL.
+
+Comentario de la tabla (COMMENT). Se guarda con el botón Guardar (Ctrl+S).
+> Table comment (COMMENT). Saved with the Save button (Ctrl+S).
+
+Sin comentario
+> No comment
+
+Miembros
+> Members
+
+Miembros de
+> Member Of
+
+Servidor Permisos
+> Server Privileges
+
+Objeto Permisos
+> Object Privileges
+
+Vista previa de SQL
+> SQL Preview
+
+{} ({}) - Rol
+> {} ({}) - Role
+
+Sin título ({}) - {}
+> Untitled ({}) - {}
+
+La contraseña y su confirmación no coinciden.
+> The password and its confirmation do not match.
+
+Recargar
+> Reload
+
+Permitido
+> Granted
+
+No hay roles en el servidor.
+> There are no roles on the server.
+
+Privilegio
+> Privilege
+
+Permitir
+> Grant
+
+-- Sin cambios
+> -- No changes
+
+Nombre del rol:
+> Role name:
+
+Plugin:
+> Plugin:
+
+(sin cambios)
+> (unchanged)
+
+Confirmar contraseña:
+> Confirm password:
+
+Las contraseñas no coinciden.
+> The passwords do not match.
+
+Máximas Consultas por hora:
+> Max queries per hour:
+
+Máximas actualizaciones por hora:
+> Max updates per hour:
+
+Máximas conexiones por hora:
+> Max connections per hour:
+
+Máximas conexiones de usuario:
+> Max user connections:
+
+Tipo SSL:
+> SSL type:
+
+Cifra:
+> Cipher:
+
+Emisor:
+> Issuer:
+
+Asunto:
+> Subject:
+
+(elegir)
+> (choose)
+
+Tabla:
+> Table:
+
+* (todas)
+> * (all)
+
+Añadir Privilegio
+> Add Privilege
+
+Eliminar Privilegio
+> Delete Privilege
+
+Objeto
+> Object
+
+  Sin privilegios por objeto
+>   No object privileges
+
+Selecciona un objeto o añade uno para editar sus privilegios.
+> Select an object or add one to edit its privileges.
+
+Marcar todo
+> Check all
+
+Desmarcar todo
+> Uncheck all
+
+{} … [{} bytes más]
+> {} … [{} more bytes]
+
+Texto (*.txt)
+> Text (*.txt)
+
+CSV (*.csv)
+> CSV (*.csv)
+
+Excel (*.xlsx)
+> Excel (*.xlsx)
+
+Otro
+> Other
+
+Iniciar
+> Start
+
+Siguiente >
+> Next >
+
+< Anterior
+> < Back
+
+Procesando...
+> Processing...
+
+Importar Tipo
+> Import Type
+
+Base de datos de destino: {}
+> Target database: {}
+
+Elija el archivo de origen y cómo leerlo.
+> Choose the source file and how to read it.
+
+Archivo:
+> File:
+
+Abrir archivo para importar
+> Open file to import
+
+Hoja:
+> Sheet:
+
+(primera)
+> (first)
+
+Leer las hojas del libro
+> Read the workbook's sheets
+
+Delimitador de campo:
+> Field delimiter:
+
+Calificador de texto:
+> Text qualifier:
+
+Comillas dobles (")
+> Double quotes (")
+
+Encabezado:
+> Header:
+
+La primera fila contiene los nombres de campo
+> The first row has the field names
+
+Valores vacíos:
+> Empty values:
+
+Importar como NULL
+> Import as NULL
+
+Elija la tabla de destino y revise los datos leídos.
+> Choose the target table and review the data read.
+
+Tabla existente:
+> Existing table:
+
+Nueva tabla:
+> New table:
+
+Leyendo archivo...
+> Reading file...
+
+{} fila(s), {} campo(s). Vista previa:
+> {} row(s), {} field(s). Preview:
+
+Relacione los campos de origen con los campos de la tabla de destino.
+> Map the source fields to the fields of the target table.
+
+Leyendo campos de la tabla...
+> Reading table fields...
+
+Campo de destino
+> Target field
+
+Campo de origen
+> Source field
+
+(omitir)
+> (skip)
+
+Modo de importación:
+> Import mode:
+
+Añadir registros
+> Append records
+
+Vaciar la tabla y añadir
+> Empty the table and append
+
+Pulse «Iniciar» para importar los datos.
+> Press "Start" to import the data.
+
+Archivo: {}\nDestino: {}.{}{}\nRegistros: {}
+> File: {}\nTarget: {}.{}{}\nRecords: {}
+
+ (nueva)
+>  (new)
+
+Resultado de la consulta
+> Query result
+
+Asistente de Exportación · {}
+> Export Wizard · {}
+
+Este asistente le permite exportar el resultado de la consulta. ¿Qué formato de exportación desea?
+> This wizard exports the query result. Which export format do you want?
+
+Este asistente le permite exportar los datos de la tabla. ¿Qué formato de exportación desea?
+> This wizard exports the table's data. Which export format do you want?
+
+Exportar Tipo
+> Export Type
+
+Elija el archivo de destino y las opciones.
+> Choose the target file and the options.
+
+Guardar exportación como
+> Save export as
+
+Incluir los nombres de campo en la primera fila
+> Include the field names in the first row
+
+Comillas dobles (") cuando haga falta
+> Double quotes (") when needed
+
+Valor de NULL:
+> NULL value:
+
+(vacío)
+> (empty)
+
+Registros:
+> Records:
+
+Todos los registros
+> All records
+
+Solo los del filtro actual ({})
+> Only those of the current filter ({})
+
+Pulse «Iniciar» para exportar.
+> Press "Start" to export.
+
+Origen: resultado de la consulta ({} registro(s), en el orden mostrado)\nDestino: {}
+> Source: query result ({} record(s), in the order shown)\nTarget: {}
+
+Origen: {}.{}\nDestino: {}
+> Source: {}.{}\nTarget: {}
+
+{} (sin conectar)
+> {} (not connected)
+
+(conectando...)
+> (connecting...)
+
+(sin conectar)
+> (not connected)
+
+o escriba:
+> or type:
+
+Información
+> Information
+
+Tipo de Conexión
+> Connection Type
+
+Nombre de Conexión
+> Connection Name
+
+Puerto
+> Port
+
+Versión de Servidor
+> Server Version
+
+Volcado SQL
+> SQL dump
+
+Transferencia de datos
+> Data Transfer
+
+Guardar Perfil ⏷
+> Save Profile ⏷
+
+Nombre del perfil:
+> Profile name:
+
+Cargar Perfil ⏷
+> Load Profile ⏷
+
+No hay perfiles guardados
+> No saved profiles
+
+Eliminar perfil
+> Delete profile
+
+Siguiente
+> Next
+
+Cancelando...
+> Cancelling...
+
+(sin base de datos)
+> (no database)
+
+Origen
+> Source
+
+Destino: archivo {}
+> Target: file {}
+
+Destino
+> Target
+
+Fuente
+> Source
+
+Intercambiar fuente y destino
+> Swap source and target
+
+La fuente y el destino son la misma base de datos.
+> The source and the target are the same database.
+
+Opciones de Tabla
+> Table Options
+
+Crear Tablas
+> Create Tables
+
+Incluir índices
+> Include indexes
+
+Incluir restricciones de clave foránea
+> Include foreign key constraints
+
+Incluir comprobaciones
+> Include checks
+
+Solo entre servidores del mismo motor.
+> Only between servers of the same engine.
+
+Incluir motor / tipo de tabla
+> Include engine / table type
+
+Incluir conjunto de caracteres
+> Include character set
+
+Incluir incremento automático
+> Include auto increment
+
+Incluir otras opciones de tabla
+> Include other table options
+
+ROW_FORMAT, KEY_BLOCK_SIZE, STATS_..., CHECKSUM, etc.
+> ROW_FORMAT, KEY_BLOCK_SIZE, STATS_..., CHECKSUM, etc.
+
+Incluir triggers
+> Include triggers
+
+Incluir valores por defecto
+> Include default values
+
+Convertir nombre de objeto a
+> Convert object name to
+
+Minúscula
+> Lower case
+
+Mayúsculas
+> Upper case
+
+Opciones de Registro
+> Record Options
+
+Crear Registros
+> Create Records
+
+Bloquear tablas de destino
+> Lock target tables
+
+Usar Transacción
+> Use Transaction
+
+Una transacción por lote de registros.
+> One transaction per batch of records.
+
+Utilizar comandos de inserción completos
+> Use complete insert statements
+
+Utilizar comandos de inserción prolongados
+> Use extended insert statements
+
+Tamaño máximo de la sentencia:
+> Max statement size:
+
+Registros por sentencia:
+> Records per statement:
+
+Utilizar comandos de inserción retrasados
+> Use delayed insert statements
+
+Solo MySQL / MariaDB.
+> MySQL / MariaDB only.
+
+Utilice el ignorar en sentencias de inserción
+> Use ignore in insert statements
+
+Utilice el reemplazo en sentencias de inserción
+> Use replace in insert statements
+
+ON CONFLICT (clave primaria) DO UPDATE
+> ON CONFLICT (primary key) DO UPDATE
+
+Utilizar formato hexadecimal de BLOB
+> Use hexadecimal format for BLOB
+
+Otras opciones
+> Other Options
+
+Continuar en error
+> Continue on error
+
+Bloquear tablas de origen
+> Lock source tables
+
+Crear Base de datos de destino / esquema si no existe
+> Create target database / schema if it does not exist
+
+Utilice DDL para SHOW CREATE TABLE
+> Use DDL from SHOW CREATE TABLE
+
+Incluir definidor
+> Include definer
+
+DEFINER de los triggers copiados.
+> DEFINER of the copied triggers.
+
+Utilizar transacción única
+> Use single transaction
+
+Eliminar objetos de destino antes de crear
+> Drop target objects before creating
+
+Vaciar tablas de destino antes de crear registros
+> Empty target tables before creating records
+
+Seleccione las tablas que desea transferir.
+> Select the tables to transfer.
+
+Leyendo tablas...
+> Reading tables...
+
+Deseleccionar todo
+> Deselect all
+
+{} de {} seleccionada(s)
+> {} of {} selected
+
+Pulse «Iniciar» para comenzar la transferencia.
+> Press "Start" to begin the transfer.
+
+estructura y datos
+> structure and data
+
+solo estructura
+> structure only
+
+solo datos
+> data only
+
+{} tabla(s) · {}
+> {} table(s) · {}
+
+1 error
+> 1 error
+
+{} errores
+> {} errors
+
+Ver registro completo
+> Show full log
+
+Ver solo errores
+> Show errors only
+
+Exportar errores...
+> Export errors...
+
+Guarda los errores en un archivo de texto
+> Saves the errors to a text file
+
+Exportar errores
+> Export errors
+
+Sin errores
+> No errors
+
+Guardar registro...
+> Save log...
+
+Guarda todo el registro en un archivo de texto
+> Saves the whole log to a text file
+
+Guardar registro
+> Save log
+
+Transferencia cancelada por el usuario.
+> Transfer cancelled by the user.
+
+El archivo no es un archivo de conexiones .ncx válido.
+> The file is not a valid .ncx connections file.
+
+Error de conexión MySQL/MariaDB: {}
+> MySQL/MariaDB connection error: {}
+
+Error conectando a MySQL/MariaDB: {}
+> Error connecting to MySQL/MariaDB: {}
+
+ vía túnel SSH
+>  via SSH tunnel
+
+Conexión exitosa{} · Servidor: {}
+> Connection successful{} · Server: {}
+
+Conectado, pero falló consulta de versión: {}
+> Connected, but the version query failed: {}
+
+Conexión exitosa vía túnel SSH · Servidor: {}
+> Connection successful via SSH tunnel · Server: {}
+
+Conexión exitosa · Servidor: {}
+> Connection successful · Server: {}
+
+No se pudo obtener conexión del pool: {}
+> Could not get a connection from the pool: {}
+
+Error listando bases de datos: {}
+> Error listing databases: {}
+
+Error obteniendo conexión: {}
+> Error getting a connection: {}
+
+Error leyendo tablas de {}: {}
+> Error reading tables of {}: {}
+
+Error contando filas: {}
+> Error counting rows: {}
+
+Error leyendo filas: {}
+> Error reading rows: {}
+
+Error leyendo fila: {}
+> Error reading row: {}
+
+Error leyendo columnas: {}
+> Error reading columns: {}
+
+Archivo de texto (*.txt)
+> Text file (*.txt)
+
+Archivo CSV (*.csv)
+> CSV file (*.csv)
+
+Archivo Excel (*.xlsx)
+> Excel file (*.xlsx)
+
+Tabulación
+> Tab
+
+Coma (,)
+> Comma (,)
+
+Punto y coma (;)
+> Semicolon (;)
+
+Barra vertical (|)
+> Vertical bar (|)
+
+Espacio
+> Space
+
+No se pudo abrir el libro: {}
+> Could not open the workbook: {}
+
+No se pudo leer la hoja "{}": {}
+> Could not read the sheet "{}": {}
+
+Error escribiendo: {}
+> Write error: {}
+
+Excel admite como máximo 1.048.576 filas por hoja.
+> Excel allows at most 1,048,576 rows per sheet.
+
+Error escribiendo Excel: {}
+> Error writing Excel: {}
+
+No se encontró «{}». Instala el cliente OpenSSH (openssh-client).
+> "{}" was not found. Install the OpenSSH client (openssh-client).
+
+No se pudo ejecutar {}: {}
+> Could not run {}: {}
+
+Host verificado en ~/.ssh/known_hosts
+> Host verified in ~/.ssh/known_hosts
+
+Confiado ({})
+> Trusted ({})
+
+Debes indicar un Host SSH primero.
+> Enter an SSH host first.
+
+Se agregaron {} clave(s) de {} a ~/.ssh/known_hosts.
+> {} key(s) of {} added to ~/.ssh/known_hosts.
+
+Se agregó la clave de {} a ~/.ssh/known_hosts.
+> The key of {} was added to ~/.ssh/known_hosts.
+
+El servidor SSH no devolvió ninguna clave pública (ssh-keyscan).
+> The SSH server returned no public key (ssh-keyscan).
+
+Error escaneando clave del host: {}
+> Error scanning the host key: {}
+
+Error guardando {}: {}
+> Error saving {}: {}
+
+ssh tampoco pudo registrar la clave del host.
+> ssh could not record the host key either.
+
+No se pudo asignar puerto local para túnel SSH: {}
+> Could not get a local port for the SSH tunnel: {}
+
+Error leyendo puerto local: {}
+> Error reading the local port: {}
+
+El Host SSH está vacío.
+> The SSH host is empty.
+
+El túnel SSH finalizó con código {}
+> The SSH tunnel exited with code {}
+
+Error en túnel SSH: {}
+> SSH tunnel error: {}
+
+Tiempo de espera agotado al abrir el túnel SSH.
+> Timed out opening the SSH tunnel.
+
+No se pudo crear script askpass: {}
+> Could not create the askpass script: {}
+
+No se pudo escribir script askpass: {}
+> Could not write the askpass script: {}
+
+No se pudo asignar permisos a askpass: {}
+> Could not set the askpass permissions: {}
+
+Base de datos de destino lista: {}
+> Target database ready: {}
+
+Transferencia detenida en "{}": {}
+> Transfer stopped at "{}": {}
+
+Transferencia terminada: {} tabla(s), {} registro(s){}
+> Transfer finished: {} table(s), {} record(s){}
+
+, {} error(es)
+> , {} error(s)
+
+  Tabla de destino eliminada
+>   Target table dropped
+
+  Estructura creada
+>   Structure created
+
+Tablas de origen bloqueadas
+> Source tables locked
+
+Tablas de destino bloqueadas
+> Target tables locked
+
+Transacción única iniciada
+> Single transaction started
+
+[{}] registros
+> [{}] records
+
+Transacción única confirmada
+> Single transaction committed
+
+  Tabla de destino vaciada
+>   Target table emptied
+
+  Sin clave primaria: no se puede reemplazar, se insertan los registros.
+>   No primary key: cannot replace, the records are inserted.
+
+  El motor de la tabla no admite INSERT DELAYED: se usa INSERT normal.
+>   The table's engine does not support INSERT DELAYED: plain INSERT is used.
+
+  {} registro(s) copiados
+>   {} record(s) copied
+
+No se pudo leer la clave primaria de la última fila copiada.
+> Could not read the primary key of the last copied row.
+
+Clave foránea {} omitida: apunta a otra base de datos ({}).
+> Foreign key {} skipped: it points to another database ({}).
+
+Clave foránea {} creada
+> Foreign key {} created
+
+Comprobación {} creada
+> Check {} created
+
+Trigger {} omitido: {}
+> Trigger {} skipped: {}
+
+Trigger {} anterior eliminado
+> Previous trigger {} dropped
+
+Trigger {} creado
+> Trigger {} created
+
+{} tabla(s) pegada(s) en `{}` ({})
+> {} table(s) pasted into `{}` ({})
+
+No hay campos relacionados para importar.
+> No mapped fields to import.
+
+Tabla {} creada
+> Table {} created
+
+Contenido anterior borrado
+> Previous content deleted
+
+Error tras {} registro(s): {}
+> Error after {} record(s): {}
+
+{} registro(s) importados
+> {} record(s) imported
+
+Importación terminada: {} registro(s) en {}
+> Import finished: {} record(s) into {}
+
+{} registro(s) exportados
+> {} record(s) exported
+
+Exportados {} registro(s) a {}
+> Exported {} record(s) to {}
+
+No se pudo leer mysql.user: {}
+> Could not read mysql.user: {}
+
+No se pudieron leer los permisos de {}: {}
+> Could not read the privileges of {}: {}
+
+«{}» debe ser un número entero.
+> "{}" must be an integer.
+
+Indica el nombre del rol.
+> Enter the role name.
+
+Indica el nombre de usuario.
+> Enter the user name.
+
+Máximas Consultas por hora
+> Max queries per hour
+
+Máximas actualizaciones por hora
+> Max updates per hour
+
+Máximas conexiones por hora
+> Max connections per hour
+
+Máximas conexiones de usuario
+> Max user connections
+
+Cargando columnas de {}...
+> Loading columns of {}...
+
+Cargando tablas...
+> Loading tables...
+
+Cargando tablas de {}...
+> Loading tables of {}...
+
+↑↓ elegir · Enter/Tab insertar · Esc cerrar
+> ↑↓ choose · Enter/Tab insert · Esc close
+
+Error seleccionando base `{}`: {}
+> Error selecting database `{}`: {}
+
+No hay sentencias SQL para ejecutar.
+> There are no SQL statements to run.
+
+Error SQL: {}
+> SQL error: {}
+
+Error leyendo resultados: {}
+> Error reading results: {}
+
+Error SQL en la sentencia {} ({} ejecutada(s) antes): {}\n\nSQL: {}
+> SQL error in statement {} ({} run before): {}\n\nSQL: {}
+
+OK · {} fila(s) · {} sentencia(s) · {} ms
+> OK · {} row(s) · {} statement(s) · {} ms
+
+OK · {} fila(s) afectada(s) · {} sentencia(s) · {} ms
+> OK · {} row(s) affected · {} statement(s) · {} ms
+
+Error listando tablas: {}
+> Error listing tables: {}
+
+Error escribiendo el volcado: {}
+> Error writing the dump: {}
+
+Error leyendo DDL de `{}`: {}
+> Error reading the DDL of `{}`: {}
+
+Error leyendo `{}`: {}
+> Error reading `{}`: {}
+
+Volcado de {} tabla(s) y {} fila(s) guardado en {}
+> Dump of {} table(s) and {} row(s) saved to {}
+
+Volcado de estructura de {} tabla(s) guardado en {}
+> Structure dump of {} table(s) saved to {}
+
+{} … [{} bytes más sin mostrar]
+> {} … [{} more bytes not shown]
+
+No se pudo usar `{}`: {}
+> Could not use `{}`: {}
+
+No se pudieron leer las claves foráneas: {}
+> Could not read the foreign keys: {}
+
+Error leyendo opciones de `{}`: {}
+> Error reading the options of `{}`: {}
+
+No se encontró la base de datos `{}`
+> Database `{}` not found
+
+No se pudo iniciar la transacción: {}
+> Could not start the transaction: {}
+
+Error insertando registro: {}
+> Error inserting record: {}
+
+Error actualizando registro: {}
+> Error updating record: {}
+
+Error eliminando registro: {}
+> Error deleting record: {}
+
+Error confirmando cambios: {}
+> Error committing changes: {}
+
+Cambios guardados en `{}`: {} insertado(s), {} actualizado(s), {} eliminado(s).
+> Changes saved in `{}`: {} inserted, {} updated, {} deleted.
+
+Error leyendo la definición de `{}`: {}
+> Error reading the definition of `{}`: {}
+
+No se encontró `{}`
+> `{}` not found
+
+El servidor no devolvió la definición de `{}` (¿faltan privilegios?)
+> The server returned no definition for `{}` (missing privileges?)
+
+No se encontró el nombre en la sentencia CREATE {}.
+> The name was not found in the CREATE {} statement.
+
+Vista creada, pero no se pudo quitar `{}`: {}
+> View created, but `{}` could not be dropped: {}
+
+No se pudo reemplazar `{}`: {}
+> Could not replace `{}`: {}
+
+{}\n(Se restauró la versión anterior.)
+> {}\n(The previous version was restored.)
+
+\n\n(Se restauró la definición anterior.)
+> \n\n(The previous definition was restored.)
+
+\n\n(No se pudo restaurar la definición anterior.)
+> \n\n(The previous definition could not be restored.)
+
+\n\nSentencias ya aplicadas antes del error: {}.
+> \n\nStatements already applied before the error: {}.
+
+\nSugerencia: {}
+> \nHint: {}
+
+Error de conexión PostgreSQL ({}): {}
+> PostgreSQL connection error ({}): {}
+
+Conexión bloqueada
+> Connection locked
+
+Error de conexión PostgreSQL: {}
+> PostgreSQL connection error: {}
+
+No se encontró la base de datos "{}"
+> Database "{}" not found
+
+Cambios guardados en "{}": {} insertado(s), {} actualizado(s), {} eliminado(s).
+> Changes saved in "{}": {} inserted, {} updated, {} deleted.
+
+No se encontró "{}"
+> "{}" not found
+
+PostgreSQL no tiene eventos programados.
+> PostgreSQL has no scheduled events.
+
+No se pudo guardar la configuración: {}
+> Could not save the settings: {}
+
+resultado_consulta
+> query_result
+
+errores_transferencia.txt
+> transfer_errors.txt
+
+registro_transferencia.txt
+> transfer_log.txt
+
+conexiones.ncx
+> connections.ncx
+
+{}_objetos.sql
+> {}_objects.sql
+
+Claves foráneas omitidas: no se traducen de PostgreSQL a MySQL.
+> Foreign keys skipped: they are not converted from PostgreSQL to MySQL.
+
+Comprobaciones omitidas: no se traducen de MySQL a PostgreSQL.
+> Checks skipped: they are not converted from MySQL to PostgreSQL.
+
+Comprobaciones omitidas: no se traducen de PostgreSQL a MySQL.
+> Checks skipped: they are not converted from PostgreSQL to MySQL.
+
+Triggers omitidos: no se traducen de MySQL a PostgreSQL.
+> Triggers skipped: they are not converted from MySQL to PostgreSQL.
+
+INSERT DELAYED (si el motor de la tabla no lo admite, se usa INSERT).
+> INSERT DELAYED (if the table's engine does not support it, INSERT is used).
+
+Archivo SQL
+> SQL file
+
+-- Volcado SQL de `{}` generado por navicraft
+> -- SQL dump of `{}` generated by navicraft
+
+-- Volcado SQL de "{}" generado por navicraft
+> -- SQL dump of "{}" generated by navicraft
+
+-- Objetos de la base de datos {}\n-- Generado por NaviCraft: {} objeto(s)\n\n
+> -- Objects of the database {}\n-- Generated by NaviCraft: {} object(s)\n\n
+

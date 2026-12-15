@@ -1,8 +1,11 @@
+use crate::i18n::n_;
+#[allow(unused_imports)]
+use crate::tf;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// Scaling method of Herramientas → Opciones → DPI alto.
-pub const SCALE_METHODS: [&str; 3] = ["Como es", "Controles de UI", "Controles de UI + Fuente"];
+pub const SCALE_METHODS: [&str; 3] = [n_("Como es"), n_("Controles de UI"), n_("Controles de UI + Fuente")];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -18,6 +21,8 @@ pub struct AppSettings {
     pub recent_files: Vec<String>,
     /// Height of the SQL editor of the query tabs (dragged with the splitter).
     pub query_editor_h: f32,
+    /// Interface language: "auto" (the system's), "es" or "en".
+    pub language: String,
 }
 
 impl Default for AppSettings {
@@ -30,6 +35,7 @@ impl Default for AppSettings {
             visible_cols: [true; 7],
             recent_files: Vec::new(),
             query_editor_h: 210.0,
+            language: "auto".to_string(),
         }
     }
 }
@@ -84,5 +90,5 @@ pub fn save(s: &AppSettings) -> Result<(), String> {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(&path, json).map_err(|e| format!("No se pudo guardar la configuración: {e}"))
+    std::fs::write(&path, json).map_err(|e| tf!("No se pudo guardar la configuración: {}", e))
 }

@@ -291,7 +291,7 @@ pub struct ImportResult {
 
 pub fn import(xml: &str) -> Result<ImportResult, String> {
     if !xml.contains("<Connections") {
-        return Err("El archivo no es un archivo de conexiones .ncx válido.".into());
+        return Err(crate::i18n::tr("El archivo no es un archivo de conexiones .ncx válido.").into());
     }
     let mut res = ImportResult { conns: Vec::new(), skipped: 0, bad_passwords: 0 };
     for attrs in parse_elements(xml) {

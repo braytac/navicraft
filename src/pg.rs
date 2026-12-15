@@ -1,5 +1,8 @@
 //! PostgreSQL support. Tables outside the `public` schema are named "schema.table".
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db::{Dialect, RowOp};
 use crate::models::{
     ColumnMeta, ConnectionConfig, DatabaseObjects, IndexMeta, QueryResult, RoutineSummary,
@@ -29,7 +32,7 @@ pub fn err_text(e: &postgres::Error) -> String {
                 s.push_str(&format!("\n{d}"));
             }
             if let Some(h) = db.hint() {
-                s.push_str(&format!("\nSugerencia: {h}"));
+                s.push_str(&tf!("\nSugerencia: {}", h));
             }
             s
         }
@@ -42,7 +45,7 @@ impl PgHub {
         let mut c = self.base.clone();
         c.dbname(db);
         c.connect(NoTls)
-            .map_err(|e| format!("Error de conexión PostgreSQL ({db}): {}", err_text(&e)))
+            .map_err(|e| tf!("Error de conexión PostgreSQL ({}): {}", db, err_text(&e)))
     }
 
     /// A connection of its own (not shared with the rest of the app): for
@@ -53,7 +56,7 @@ impl PgHub {
 
     pub fn client(&self, db: Option<&str>) -> Result<Arc<Mutex<Client>>, String> {
         let db = db.filter(|d| !d.trim().is_empty()).unwrap_or(&self.default_db).to_string();
-        let mut map = self.clients.lock().map_err(|_| "Conexión bloqueada".to_string())?;
+        let mut map = self.clients.lock().map_err(|_| tr("Conexión bloqueada").to_string())?;
         if let Some(c) = map.get(&db) {
             let closed = c.lock().map(|g| g.is_closed()).unwrap_or(true);
             if !closed {
@@ -67,7 +70,7 @@ impl PgHub {
 
     fn with<T>(&self, db: Option<&str>, f: impl FnOnce(&mut Client) -> Result<T, String>) -> Result<T, String> {
         let c = self.client(db)?;
-        let mut g = c.lock().map_err(|_| "Conexión bloqueada".to_string())?;
+        let mut g = c.lock().map_err(|_| tr("Conexión bloqueada").to_string())?;
         f(&mut g)
     }
 
@@ -172,7 +175,7 @@ pub fn connect(cfg: &ConnectionConfig, host: &str, port: u16) -> Result<(PgHub, 
             }
         }
     }
-    Err(format!("Error de conexión PostgreSQL: {last_err}"))
+    Err(tf!("Error de conexión PostgreSQL: {}", last_err))
 }
 
 fn apply_filter(all: Vec<String>, filter_csv: &str) -> Vec<String> {
@@ -313,11 +316,11 @@ pub fn fetch_table_rows(
             format!(" ORDER BY {}", order_by.trim())
         };
         let (_, cnt) = query(c, &format!("SELECT COUNT(*) FROM {fq}{w}"))
-            .map_err(|e| format!("Error contando filas: {e}"))?;
+            .map_err(|e| tf!("Error contando filas: {}", e))?;
         let total_rows = cell(&cnt, 0, 0).parse().unwrap_or(0);
         let pk = primary_key(c, table);
         let (columns, rows) = query(c, &format!("SELECT * FROM {fq}{w}{o} LIMIT {limit} OFFSET {offset}"))
-            .map_err(|e| format!("Error leyendo filas: {e}"))?;
+            .map_err(|e| tf!("Error leyendo filas: {}", e))?;
         let pk_cols = pk.iter().filter_map(|n| columns.iter().position(|c| c == n)).collect();
         let readonly = vec![false; columns.len()];
         Ok(TableDataPage {
@@ -346,7 +349,7 @@ pub fn fetch_table_design(hub: &PgHub, db: &str, table: &str) -> Result<TableDes
                  WHERE a.attrelid = {rc} AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum"
             ),
         )
-        .map_err(|e| format!("Error leyendo columnas: {e}"))?;
+        .map_err(|e| tf!("Error leyendo columnas: {}", e))?;
         let pk = primary_key(c, table);
         let mut columns = Vec::new();
         for i in 0..rows.len() {
@@ -486,7 +489,7 @@ fn qr_err(start: Instant, msg: String) -> QueryResult {
 pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
     let start = Instant::now();
     if sql.trim().is_empty() {
-        return qr_err(start, "No hay sentencias SQL para ejecutar.".into());
+        return qr_err(start, tr("No hay sentencias SQL para ejecutar.").into());
     }
     let client = match hub.client(db) {
         Ok(c) => c,
@@ -494,11 +497,11 @@ pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
     };
     let mut c = match client.lock() {
         Ok(g) => g,
-        Err(_) => return qr_err(start, "Conexión bloqueada".into()),
+        Err(_) => return qr_err(start, tr("Conexión bloqueada").into()),
     };
     let msgs = match c.simple_query(sql) {
         Ok(m) => m,
-        Err(e) => return qr_err(start, format!("Error SQL: {}", err_text(&e))),
+        Err(e) => return qr_err(start, tf!("Error SQL: {}", err_text(&e))),
     };
     let mut last_cols: Vec<String> = Vec::new();
     let mut last_rows: Vec<Vec<Option<String>>> = Vec::new();
@@ -532,9 +535,9 @@ pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
     }
     let elapsed_ms = start.elapsed().as_millis();
     let message = if !last_cols.is_empty() {
-        format!("OK · {} fila(s) · {count} sentencia(s) · {elapsed_ms} ms", last_rows.len())
+        tf!("OK · {} fila(s) · {} sentencia(s) · {} ms", last_rows.len(), count, elapsed_ms)
     } else {
-        format!("OK · {affected} fila(s) afectada(s) · {count} sentencia(s) · {elapsed_ms} ms")
+        tf!("OK · {} fila(s) afectada(s) · {} sentencia(s) · {} ms", affected, count, elapsed_ms)
     };
     QueryResult {
         columns: last_cols,
@@ -580,7 +583,7 @@ pub fn database_charset(hub: &PgHub, db: &str) -> Result<(String, String), Strin
             ),
         )?;
         if r.is_empty() {
-            return Err(format!("No se encontró la base de datos \"{db}\""));
+            return Err(tf!("No se encontró la base de datos \"{}\"", db));
         }
         Ok((cell(&r, 0, 0), cell(&r, 0, 1)))
     })
@@ -593,7 +596,7 @@ pub fn apply_row_changes(hub: &PgHub, db: &str, table: &str, ops: Vec<RowOp>) ->
             .iter()
             .map(|(c, v)| format!("{} IS NOT DISTINCT FROM {}", D.q(c), D.lit(v.as_deref())))
             .collect();
-        format!("ctid = (SELECT ctid FROM {fq} WHERE {} LIMIT 1)", cond.join(" AND "))
+        format!("ctid = (SELECT ctid FROM {} WHERE {} LIMIT 1)", fq, cond.join(" AND "))
     };
     let (mut n_ins, mut n_upd, mut n_rem) = (0, 0, 0);
     let mut stmts = Vec::new();
@@ -627,9 +630,7 @@ pub fn apply_row_changes(hub: &PgHub, db: &str, table: &str, ops: Vec<RowOp>) ->
         }
     }
     run_in_transaction(hub, Some(db), &stmts)?;
-    Ok(format!(
-        "Cambios guardados en \"{table}\": {n_ins} insertado(s), {n_upd} actualizado(s), {n_rem} eliminado(s)."
-    ))
+    Ok(tf!("Cambios guardados en \"{}\": {} insertado(s), {} actualizado(s), {} eliminado(s).", table, n_ins, n_upd, n_rem))
 }
 
 pub fn fetch_object_ddl(hub: &PgHub, db: &str, kind: &str, name: &str) -> Result<String, String> {
@@ -656,12 +657,12 @@ pub fn fetch_object_ddl(hub: &PgHub, db: &str, kind: &str, name: &str) -> Result
             )?;
             let ddl = cell(&r, 0, 0);
             if ddl.is_empty() {
-                Err(format!("No se encontró \"{name}\""))
+                Err(tf!("No se encontró \"{}\"", name))
             } else {
                 Ok(ddl)
             }
         }
-        _ => Err("PostgreSQL no tiene eventos programados.".into()),
+        _ => Err(tr("PostgreSQL no tiene eventos programados.").into()),
     })
 }
 
@@ -727,7 +728,7 @@ pub fn replace_object(
     new_ddl: &str,
 ) -> Result<String, String> {
     let new_name = parse_object_name(new_ddl, kind)
-        .ok_or_else(|| format!("No se encontró el nombre en la sentencia CREATE {kind}."))?;
+        .ok_or_else(|| tf!("No se encontró el nombre en la sentencia CREATE {}.", kind))?;
     let mut stmts = Vec::new();
     if let Some(o) = orig_name {
         stmts.push(format!("DROP {kind} IF EXISTS {}", D.table(db, o)));

@@ -1,6 +1,9 @@
 //! SQL editor with autocompletion: SQL words of the server, tables of the
 //! active database and, after "table." (or "alias."), the columns of that table.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db::Dialect;
 use crate::ui::theme;
 use egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
@@ -527,14 +530,14 @@ impl SqlAutocomplete {
                             }
                         }
                     }
-                    Some(None) => pending = Some(format!("Cargando columnas de {t}...")),
+                    Some(None) => pending = Some(tf!("Cargando columnas de {}...", t)),
                     None => {
-                        pending = Some(format!("Cargando columnas de {t}..."));
+                        pending = Some(tf!("Cargando columnas de {}...", t));
                         need = Some(Need::Columns(d, t));
                     }
                 },
                 Look::Pending(n) => {
-                    pending = Some("Cargando tablas...".to_string());
+                    pending = Some(tr("Cargando tablas...").to_string());
                     need = n;
                 }
                 Look::Missing => {}
@@ -549,9 +552,9 @@ impl SqlAutocomplete {
                             }
                         }
                     }
-                    Some(_) => pending = Some(format!("Cargando tablas de {d}...")),
+                    Some(_) => pending = Some(tf!("Cargando tablas de {}...", d)),
                     None => {
-                        pending = Some(format!("Cargando tablas de {d}..."));
+                        pending = Some(tf!("Cargando tablas de {}...", d));
                         if need.is_none() {
                             need = Some(Need::Tables(d));
                         }
@@ -842,7 +845,7 @@ pub fn sql_editor(
                             });
                         });
                     ui.label(
-                        egui::RichText::new("↑↓ elegir · Enter/Tab insertar · Esc cerrar")
+                        egui::RichText::new(tr("↑↓ elegir · Enter/Tab insertar · Esc cerrar"))
                             .size(10.0)
                             .color(theme::TEXT_MUTED()),
                     );

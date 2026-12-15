@@ -1,6 +1,9 @@
 //! Editable grid for table data: view rows, edit cells, add / remove rows,
 //! and the right-click menu of a cell.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db::{Dialect, RowOp};
 use crate::models::TableDataPage;
 use crate::ui::{columns, theme};
@@ -176,7 +179,7 @@ impl DataGrid {
         let (nr, nc) = (self.rows.len(), self.columns.len());
         if nr == 0 || nc == 0 {
             ui.add_space(8.0);
-            ui.label(egui::RichText::new("No hay registros en esta página.").color(theme::TEXT_MUTED()));
+            ui.label(egui::RichText::new(tr("No hay registros en esta página.")).color(theme::TEXT_MUTED()));
             return;
         }
         let r = match self.sel_row {
@@ -227,7 +230,7 @@ impl DataGrid {
                         );
                         let w = (ui.available_width() - 12.0).max(120.0);
                         let mut text = value.clone().unwrap_or_default();
-                        let hint = if value.is_none() { "(Null)" } else { "" };
+                        let hint = if value.is_none() { tr("(Null)") } else { "" };
                         let resp = if multiline[c] {
                             ScrollArea::vertical()
                                 .id_salt(("form_area", id_salt, c))
@@ -261,24 +264,24 @@ impl DataGrid {
                         }
                         resp.context_menu(|ui| {
                             ui.set_min_width(200.0);
-                            if ui.add_enabled(editable, egui::Button::new("Configurar para Vacío")).clicked() {
+                            if ui.add_enabled(editable, egui::Button::new(tr("Configurar para Vacío"))).clicked() {
                                 set_req = Some((c, Some(String::new())));
                                 ui.close_menu();
                             }
-                            if ui.add_enabled(editable, egui::Button::new("Configurar para NULL")).clicked() {
+                            if ui.add_enabled(editable, egui::Button::new(tr("Configurar para NULL"))).clicked() {
                                 set_req = Some((c, None));
                                 ui.close_menu();
                             }
-                            if ui.add_enabled(editable, egui::Button::new("Generar UUID")).clicked() {
+                            if ui.add_enabled(editable, egui::Button::new(tr("Generar UUID"))).clicked() {
                                 set_req = Some((c, Some(generate_uuid())));
                                 ui.close_menu();
                             }
                             ui.separator();
-                            if ui.button("Copiar valor").clicked() {
+                            if ui.button(tr("Copiar valor")).clicked() {
                                 ui.ctx().copy_text(value.clone().unwrap_or_default());
                                 ui.close_menu();
                             }
-                            if ui.button("Copiar nombre de campo").clicked() {
+                            if ui.button(tr("Copiar nombre de campo")).clicked() {
                                 ui.ctx().copy_text(self.columns[c].clone());
                                 ui.close_menu();
                             }
@@ -289,7 +292,7 @@ impl DataGrid {
                 if removed {
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new("Registro marcado para eliminar: aplica (✓) o descarta (✕) los cambios.")
+                        egui::RichText::new(tr("Registro marcado para eliminar: aplica (✓) o descarta (✕) los cambios."))
                             .color(theme::rgb(168, 34, 34)),
                     );
                 }
@@ -685,14 +688,14 @@ impl DataGrid {
             let rows = self.selected_rows();
             if rows.iter().all(|r| self.row_fully_selected(*r)) {
                 return match rows.len() {
-                    1 => "1 fila seleccionada".to_string(),
-                    n => format!("{n} filas seleccionadas"),
+                    1 => tr("1 fila seleccionada").to_string(),
+                    n => tf!("{} filas seleccionadas", n),
                 };
             }
-            return format!("{} celdas seleccionadas", self.selected.len());
+            return tf!("{} celdas seleccionadas", self.selected.len());
         }
         match self.sel_row {
-            Some(_) => "1 fila seleccionada".to_string(),
+            Some(_) => tr("1 fila seleccionada").to_string(),
             None => String::new(),
         }
     }
@@ -834,7 +837,7 @@ impl DataGrid {
                         "",
                         12.0,
                         self.rows.iter().map(|r| match &r.orig[c] {
-                            None => "(Null)",
+                            None => tr("(Null)"),
                             Some(s) => s.lines().next().unwrap_or(""),
                         }),
                         12.0,
@@ -967,20 +970,20 @@ impl DataGrid {
                     }
                     resp.context_menu(|ui| {
                         ui.set_min_width(200.0);
-                        if ui.button("Clasificación Ascendente").clicked() {
+                        if ui.button(tr("Clasificación Ascendente")).clicked() {
                             actions.push(GridAction::SetOrder(asc.clone()));
                             ui.close_menu();
                         }
-                        if ui.button("Clasificación Descendente").clicked() {
+                        if ui.button(tr("Clasificación Descendente")).clicked() {
                             actions.push(GridAction::SetOrder(desc.clone()));
                             ui.close_menu();
                         }
-                        if ui.button("Eliminar la Clasificación").clicked() {
+                        if ui.button(tr("Eliminar la Clasificación")).clicked() {
                             actions.push(GridAction::SetOrder(String::new()));
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Copiar nombre de campo").clicked() {
+                        if ui.button(tr("Copiar nombre de campo")).clicked() {
                             ui.ctx().copy_text(name.clone());
                             ui.close_menu();
                         }
@@ -1069,9 +1072,9 @@ impl DataGrid {
                                 if !local {
                                     if ui
                                         .button(if removed {
-                                            "Restaurar Registro"
+                                            tr("Restaurar Registro")
                                         } else {
-                                            "Eliminar Registro"
+                                            tr("Eliminar Registro")
                                         })
                                         .clicked()
                                     {
@@ -1080,27 +1083,27 @@ impl DataGrid {
                                     }
                                     ui.separator();
                                 }
-                                if ui.add(egui::Button::new("Copiar").shortcut_text("Ctrl+C")).clicked() {
+                                if ui.add(egui::Button::new(tr("Copiar")).shortcut_text("Ctrl+C")).clicked() {
                                     copy_req = true;
                                     ui.close_menu();
                                 }
-                                if ui.button("Copiar fila (tabulaciones)").clicked() {
+                                if ui.button(tr("Copiar fila (tabulaciones)")).clicked() {
                                     ui.ctx().copy_text(self.row_as_tsv(r));
                                     ui.close_menu();
                                 }
                                 if local {
                                     return;
                                 }
-                                if ui.button("Copiar como sentencia INSERT").clicked() {
+                                if ui.button(tr("Copiar como sentencia INSERT")).clicked() {
                                     ui.ctx().copy_text(self.row_as_insert(r, table));
                                     ui.close_menu();
                                 }
-                                if ui.button("Copiar como sentencia UPDATE").clicked() {
+                                if ui.button(tr("Copiar como sentencia UPDATE")).clicked() {
                                     ui.ctx().copy_text(self.row_as_update(r, table));
                                     ui.close_menu();
                                 }
                                 ui.separator();
-                                if ui.button("Actualizar").clicked() {
+                                if ui.button(tr("Actualizar")).clicked() {
                                     actions.push(GridAction::Refresh);
                                     ui.close_menu();
                                 }
@@ -1152,7 +1155,7 @@ impl DataGrid {
 
                                 let value = self.rows[r].cur[c].clone();
                                 let (text, color) = match &value {
-                                    None => ("(Null)".to_string(), theme::rgb(160, 160, 160)),
+                                    None => (tr("(Null)").to_string(), theme::rgb(160, 160, 160)),
                                     Some(s) => {
                                         let first_line: String =
                                             s.lines().next().unwrap_or("").chars().take(300).collect();
@@ -1197,33 +1200,33 @@ impl DataGrid {
                                 if self.local {
                                     resp.context_menu(|ui| {
                                         ui.set_min_width(250.0);
-                                        if ui.add(egui::Button::new("Copiar").shortcut_text("Ctrl+C")).clicked() {
+                                        if ui.add(egui::Button::new(tr("Copiar")).shortcut_text("Ctrl+C")).clicked() {
                                             copy_req = true;
                                             ui.close_menu();
                                         }
-                                        ui.menu_button("Copiar como", |ui| {
-                                            if ui.button("Valores separados por tabulaciones").clicked() {
+                                        ui.menu_button(tr("Copiar como"), |ui| {
+                                            if ui.button(tr("Valores separados por tabulaciones")).clicked() {
                                                 ui.ctx().copy_text(self.row_as_tsv(r));
                                                 ui.close_menu();
                                             }
-                                            if ui.button("Nombre de campo").clicked() {
+                                            if ui.button(tr("Nombre de campo")).clicked() {
                                                 ui.ctx().copy_text(col_name.clone());
                                                 ui.close_menu();
                                             }
                                         });
                                         ui.separator();
-                                        ui.menu_button("Clasificar", |ui| {
-                                            if ui.button("Clasificación Ascendente").clicked() {
+                                        ui.menu_button(tr("Clasificar"), |ui| {
+                                            if ui.button(tr("Clasificación Ascendente")).clicked() {
                                                 actions.push(GridAction::SetOrder(format!("{col_key} ASC")));
                                                 ui.close_menu();
                                             }
-                                            if ui.button("Clasificación Descendente").clicked() {
+                                            if ui.button(tr("Clasificación Descendente")).clicked() {
                                                 actions.push(GridAction::SetOrder(format!("{col_key} DESC")));
                                                 ui.close_menu();
                                             }
                                             ui.separator();
                                             if ui
-                                                .add_enabled(!current_order.is_empty(), egui::Button::new("Eliminar la Clasificación"))
+                                                .add_enabled(!current_order.is_empty(), egui::Button::new(tr("Eliminar la Clasificación")))
                                                 .clicked()
                                             {
                                                 actions.push(GridAction::SetOrder(String::new()));
@@ -1236,7 +1239,7 @@ impl DataGrid {
                                 resp.context_menu(|ui| {
                                     ui.set_min_width(250.0);
                                     if ui
-                                        .add_enabled(editable, egui::Button::new("Editar valor"))
+                                        .add_enabled(editable, egui::Button::new(tr("Editar valor")))
                                         .clicked()
                                     {
                                         start_edit = Some((r, c));
@@ -1245,7 +1248,7 @@ impl DataGrid {
                                     if ui
                                         .add_enabled(
                                             editable,
-                                            egui::Button::new("Configurar para Vacío"),
+                                            egui::Button::new(tr("Configurar para Vacío")),
                                         )
                                         .clicked()
                                     {
@@ -1253,14 +1256,14 @@ impl DataGrid {
                                         ui.close_menu();
                                     }
                                     if ui
-                                        .add_enabled(editable, egui::Button::new("Configurar para NULL"))
+                                        .add_enabled(editable, egui::Button::new(tr("Configurar para NULL")))
                                         .clicked()
                                     {
                                         set_req = Some((r, c, None));
                                         ui.close_menu();
                                     }
                                     if ui
-                                        .add_enabled(editable, egui::Button::new("Generar UUID"))
+                                        .add_enabled(editable, egui::Button::new(tr("Generar UUID")))
                                         .clicked()
                                     {
                                         set_req = Some((r, c, Some(generate_uuid())));
@@ -1269,9 +1272,9 @@ impl DataGrid {
                                     ui.separator();
                                     if ui
                                         .button(if removed {
-                                            "Restaurar Registro"
+                                            tr("Restaurar Registro")
                                         } else {
-                                            "Eliminar Registro"
+                                            tr("Eliminar Registro")
                                         })
                                         .clicked()
                                     {
@@ -1280,27 +1283,27 @@ impl DataGrid {
                                     }
                                     ui.separator();
                                     if ui
-                                        .add(egui::Button::new("Copiar").shortcut_text("Ctrl+C"))
+                                        .add(egui::Button::new(tr("Copiar")).shortcut_text("Ctrl+C"))
                                         .clicked()
                                     {
                                         // The whole selection (cells separated by a space).
                                         copy_req = true;
                                         ui.close_menu();
                                     }
-                                    ui.menu_button("Copiar como", |ui| {
-                                        if ui.button("Sentencia INSERT").clicked() {
+                                    ui.menu_button(tr("Copiar como"), |ui| {
+                                        if ui.button(tr("Sentencia INSERT")).clicked() {
                                             ui.ctx().copy_text(self.row_as_insert(r, table));
                                             ui.close_menu();
                                         }
-                                        if ui.button("Sentencia UPDATE").clicked() {
+                                        if ui.button(tr("Sentencia UPDATE")).clicked() {
                                             ui.ctx().copy_text(self.row_as_update(r, table));
                                             ui.close_menu();
                                         }
-                                        if ui.button("Valores separados por tabulaciones").clicked() {
+                                        if ui.button(tr("Valores separados por tabulaciones")).clicked() {
                                             ui.ctx().copy_text(self.row_as_tsv(r));
                                             ui.close_menu();
                                         }
-                                        if ui.button("Nombre de campo").clicked() {
+                                        if ui.button(tr("Nombre de campo")).clicked() {
                                             ui.ctx().copy_text(col_name.clone());
                                             ui.close_menu();
                                         }
@@ -1308,7 +1311,7 @@ impl DataGrid {
                                     if ui
                                         .add_enabled(
                                             editable && clipboard.is_some(),
-                                            egui::Button::new("Pegar").shortcut_text("Ctrl+V"),
+                                            egui::Button::new(tr("Pegar")).shortcut_text("Ctrl+V"),
                                         )
                                         .clicked()
                                     {
@@ -1316,15 +1319,15 @@ impl DataGrid {
                                         ui.close_menu();
                                     }
                                     ui.separator();
-                                    ui.menu_button("Clasificar", |ui| {
-                                        if ui.button("Clasificación Ascendente").clicked() {
+                                    ui.menu_button(tr("Clasificar"), |ui| {
+                                        if ui.button(tr("Clasificación Ascendente")).clicked() {
                                             actions.push(GridAction::SetOrder(format!(
                                                 "{} ASC",
                                                 q(pg, &col_name)
                                             )));
                                             ui.close_menu();
                                         }
-                                        if ui.button("Clasificación Descendente").clicked() {
+                                        if ui.button(tr("Clasificación Descendente")).clicked() {
                                             actions.push(GridAction::SetOrder(format!(
                                                 "{} DESC",
                                                 q(pg, &col_name)
@@ -1333,14 +1336,14 @@ impl DataGrid {
                                         }
                                         ui.separator();
                                         if ui
-                                            .add_enabled(!current_order.is_empty(), egui::Button::new("Eliminar la Clasificación"))
+                                            .add_enabled(!current_order.is_empty(), egui::Button::new(tr("Eliminar la Clasificación")))
                                             .clicked()
                                         {
                                             actions.push(GridAction::SetOrder(String::new()));
                                             ui.close_menu();
                                         }
                                     });
-                                    ui.menu_button("Filtro", |ui| {
+                                    ui.menu_button(tr("Filtro"), |ui| {
                                         let shown: String = value
                                             .clone()
                                             .unwrap_or_else(|| "NULL".into())
@@ -1349,7 +1352,7 @@ impl DataGrid {
                                             .collect();
                                         match &value {
                                             None => {
-                                                if ui.button(format!("{col_name} es NULL")).clicked() {
+                                                if ui.button(tf!("{} es NULL", col_name)).clicked() {
                                                     actions.push(GridAction::AddFilter(format!(
                                                         "{} IS NULL",
                                                         q(pg, &col_name)
@@ -1357,7 +1360,7 @@ impl DataGrid {
                                                     ui.close_menu();
                                                 }
                                                 if ui
-                                                    .button(format!("{col_name} no es NULL"))
+                                                    .button(tf!("{} no es NULL", col_name))
                                                     .clicked()
                                                 {
                                                     actions.push(GridAction::AddFilter(format!(
@@ -1388,14 +1391,14 @@ impl DataGrid {
                                         }
                                     });
                                     if ui
-                                        .button("Eliminar Toda la Clasificación y los Filtros")
+                                        .button(tr("Eliminar Toda la Clasificación y los Filtros"))
                                         .clicked()
                                     {
                                         actions.push(GridAction::ClearSortAndFilter);
                                         ui.close_menu();
                                     }
                                     ui.separator();
-                                    if ui.add(egui::Button::new("Actualizar").shortcut_text("F5")).clicked() {
+                                    if ui.add(egui::Button::new(tr("Actualizar")).shortcut_text("F5")).clicked() {
                                         actions.push(GridAction::Refresh);
                                         ui.close_menu();
                                     }
@@ -1509,7 +1512,7 @@ impl DataGrid {
                 });
             } else {
                 actions.push(GridAction::Status(
-                    "Este campo no se puede editar como texto.".to_string(),
+                    tr("Este campo no se puede editar como texto.").to_string(),
                 ));
             }
         }

@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::models::{SshAuthMethod, SshConfig};
 use std::fs;
 use std::io::Write;
@@ -77,10 +80,10 @@ fn spawn_error(program: &str, e: &std::io::Error) -> String {
                  y reinicia navicraft."
             )
         } else {
-            format!("No se encontró «{program}». Instala el cliente OpenSSH (openssh-client).")
+            tf!("No se encontró «{}». Instala el cliente OpenSSH (openssh-client).", program)
         }
     } else {
-        format!("No se pudo ejecutar {program}: {e}")
+        tf!("No se pudo ejecutar {}: {}", program, e)
     }
 }
 
@@ -100,7 +103,7 @@ fn ssh_opt_path(p: &Path) -> String {
 fn ensure_ssh_dir() -> Result<PathBuf, String> {
     let dir = ssh_dir();
     if !dir.is_dir() {
-        fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear {}: {e}", dir.display()))?;
+        fs::create_dir_all(&dir).map_err(|e| tf!("No se pudo crear {}: {}", dir.display(), e))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -323,9 +326,9 @@ pub fn check_known_host(host: &str, port: u16) -> KnownHostStatus {
                 let first = stdout
                     .lines()
                     .find(|l| !l.starts_with('#') && !l.trim().is_empty())
-                    .unwrap_or("Host verificado en ~/.ssh/known_hosts");
+                    .unwrap_or(tr("Host verificado en ~/.ssh/known_hosts"));
                 let summary = first.split_whitespace().nth(1).unwrap_or("clave");
-                KnownHostStatus::Trusted(format!("Confiado ({summary})"))
+                KnownHostStatus::Trusted(tf!("Confiado ({})", summary))
             } else {
                 KnownHostStatus::NotTrusted
             }
@@ -333,7 +336,7 @@ pub fn check_known_host(host: &str, port: u16) -> KnownHostStatus {
         // No ssh-keygen (e.g. Windows without the OpenSSH client): read the
         // file ourselves. Hashed entries can't be matched this way.
         Err(e) => match plain_known_host_key(&kh, &query_target) {
-            Some(kind) => KnownHostStatus::Trusted(format!("Confiado ({kind})")),
+            Some(kind) => KnownHostStatus::Trusted(tf!("Confiado ({})", kind)),
             None if e.kind() == std::io::ErrorKind::NotFound => KnownHostStatus::NotTrusted,
             None => KnownHostStatus::Error(spawn_error("ssh-keygen", &e)),
         },
@@ -361,7 +364,7 @@ fn plain_known_host_key(kh: &Path, target: &str) -> Option<String> {
 pub fn trust_host_key(host: &str, port: u16) -> Result<String, String> {
     let (_, host_only) = split_user_host(host);
     if host_only.is_empty() {
-        return Err("Debes indicar un Host SSH primero.".to_string());
+        return Err(tr("Debes indicar un Host SSH primero.").to_string());
     }
     let resolved_host = resolve_ssh_host(host_only)
         .map(|r| r.hostname)
@@ -374,10 +377,7 @@ pub fn trust_host_key(host: &str, port: u16) -> Result<String, String> {
     let scan_err = match scan_host_keys(&resolved_host, port) {
         Ok(key_lines) => {
             append_known_hosts(&kh, &key_lines)?;
-            return Ok(format!(
-                "Se agregaron {} clave(s) de {resolved_host} a ~/.ssh/known_hosts.",
-                key_lines.len()
-            ));
+            return Ok(tf!("Se agregaron {} clave(s) de {} a ~/.ssh/known_hosts.", key_lines.len(), resolved_host));
         }
         Err(e) => e,
     };
@@ -387,9 +387,7 @@ pub fn trust_host_key(host: &str, port: u16) -> Result<String, String> {
     //    accept-new it saves it before authenticating, and the login attempt
     //    is then refused at once (BatchMode, no keys, no prompts).
     match accept_new_with_ssh(&resolved_host, port, &kh) {
-        Ok(()) => Ok(format!(
-            "Se agregó la clave de {resolved_host} a ~/.ssh/known_hosts."
-        )),
+        Ok(()) => Ok(tf!("Se agregó la clave de {} a ~/.ssh/known_hosts.", resolved_host)),
         Err(ssh_err) => Err(format!("{scan_err}\n{ssh_err}")),
     }
 }
@@ -416,9 +414,9 @@ fn scan_host_keys(host: &str, port: u16) -> Result<Vec<String>, String> {
         let err = String::from_utf8_lossy(&output.stderr);
         let err = err.trim();
         return Err(if err.is_empty() {
-            "El servidor SSH no devolvió ninguna clave pública (ssh-keyscan).".to_string()
+            tr("El servidor SSH no devolvió ninguna clave pública (ssh-keyscan).").to_string()
         } else {
-            format!("Error escaneando clave del host: {err}")
+            tf!("Error escaneando clave del host: {}", err)
         });
     }
     Ok(key_lines)
@@ -435,7 +433,7 @@ fn append_known_hosts(kh: &Path, lines: &[String]) -> Result<(), String> {
         .create(true)
         .append(true)
         .open(kh)
-        .map_err(|e| format!("No se pudo escribir {}: {e}", kh.display()))?;
+        .map_err(|e| tf!("No se pudo escribir {}: {}", kh.display(), e))?;
     let mut text = String::new();
     if needs_newline {
         text.push('\n');
@@ -445,7 +443,7 @@ fn append_known_hosts(kh: &Path, lines: &[String]) -> Result<(), String> {
         text.push('\n');
     }
     file.write_all(text.as_bytes())
-        .map_err(|e| format!("Error guardando {}: {e}", kh.display()))?;
+        .map_err(|e| tf!("Error guardando {}: {}", kh.display(), e))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -484,9 +482,9 @@ fn accept_new_with_ssh(host: &str, port: u16, kh: &Path) -> Result<(), String> {
     let err = String::from_utf8_lossy(&output.stderr);
     let err = err.trim();
     Err(if err.is_empty() {
-        "ssh tampoco pudo registrar la clave del host.".to_string()
+        tr("ssh tampoco pudo registrar la clave del host.").to_string()
     } else {
-        format!("ssh: {err}")
+        format!("ssh: {}", err)
     })
 }
 
@@ -514,16 +512,16 @@ impl SshTunnel {
         timeout_secs: u32,
     ) -> Result<Self, String> {
         let listener = TcpListener::bind("127.0.0.1:0")
-            .map_err(|e| format!("No se pudo asignar puerto local para túnel SSH: {e}"))?;
+            .map_err(|e| tf!("No se pudo asignar puerto local para túnel SSH: {}", e))?;
         let local_port = listener
             .local_addr()
-            .map_err(|e| format!("Error leyendo puerto local: {e}"))?
+            .map_err(|e| tf!("Error leyendo puerto local: {}", e))?
             .port();
         drop(listener);
 
         let (inline_user, ssh_host) = split_user_host(&ssh_cfg.host);
         if ssh_host.is_empty() {
-            return Err("El Host SSH está vacío.".to_string());
+            return Err(tr("El Host SSH está vacío.").to_string());
         }
 
         let mut cmd = command("ssh");
@@ -666,9 +664,9 @@ impl SshTunnel {
                 return Err(if is_auth_failure {
                     format!("{AUTH_REQUIRED_PREFIX}{detail}")
                 } else if detail.is_empty() {
-                    format!("El túnel SSH finalizó con código {status}")
+                    tf!("El túnel SSH finalizó con código {}", status)
                 } else {
-                    format!("Error en túnel SSH: {detail}")
+                    tf!("Error en túnel SSH: {}", detail)
                 });
             }
 
@@ -678,7 +676,7 @@ impl SshTunnel {
                 if let Some(script) = askpass_script.take() {
                     let _ = fs::remove_file(script);
                 }
-                return Err("Tiempo de espera agotado al abrir el túnel SSH.".to_string());
+                return Err(tr("Tiempo de espera agotado al abrir el túnel SSH.").to_string());
             }
 
             std::thread::sleep(Duration::from_millis(80));
@@ -702,7 +700,7 @@ fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
     ));
 
     let escaped = secret.replace('\'', "'\"'\"'");
-    let body = format!("#!/bin/sh\nprintf '%s\\n' '{escaped}'\n");
+    let body = format!("#!/bin/sh\nprintf '%s\\n' '{}'\n", escaped);
     // Create the file with owner-only permissions from the start (no window where it is world-readable).
     use std::os::unix::fs::OpenOptionsExt;
     let mut f = fs::OpenOptions::new()
@@ -710,12 +708,12 @@ fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
         .create_new(true)
         .mode(0o700)
         .open(&path)
-        .map_err(|e| format!("No se pudo crear script askpass: {e}"))?;
+        .map_err(|e| tf!("No se pudo crear script askpass: {}", e))?;
     f.write_all(body.as_bytes())
-        .map_err(|e| format!("No se pudo escribir script askpass: {e}"))?;
+        .map_err(|e| tf!("No se pudo escribir script askpass: {}", e))?;
     drop(f);
     fs::set_permissions(&path, fs::Permissions::from_mode(0o700))
-        .map_err(|e| format!("No se pudo asignar permisos a askpass: {e}"))?;
+        .map_err(|e| tf!("No se pudo asignar permisos a askpass: {}", e))?;
     Ok(path)
 }
 
@@ -741,14 +739,14 @@ fn create_askpass_script(secret: &str) -> Result<PathBuf, String> {
             _ => vec![c],
         })
         .collect();
-    let body = format!("@echo off\r\necho {escaped}\r\n");
+    let body = format!("@echo off\r\necho {}\r\n", escaped);
     let mut f = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
-        .map_err(|e| format!("No se pudo crear script askpass: {e}"))?;
+        .map_err(|e| tf!("No se pudo crear script askpass: {}", e))?;
     f.write_all(body.as_bytes())
-        .map_err(|e| format!("No se pudo escribir script askpass: {e}"))?;
+        .map_err(|e| tf!("No se pudo escribir script askpass: {}", e))?;
     Ok(path)
 }
 

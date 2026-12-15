@@ -1,5 +1,8 @@
 //! Users and roles of a MySQL / MariaDB server: listing, details and the SQL to save them.
 
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::db::{self, Backend};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -67,7 +70,7 @@ impl AccountList {
 
 pub fn list_accounts(b: &Backend) -> Result<AccountList, String> {
     let (cols, rows) = db::query_rows(b, None, "SELECT * FROM mysql.user")
-        .map_err(|e| format!("No se pudo leer mysql.user: {e}"))?;
+        .map_err(|e| tf!("No se pudo leer mysql.user: {}", e))?;
     let idx = |n: &str| cols.iter().position(|c| c.eq_ignore_ascii_case(n));
     let (i_user, i_host) = (idx("User"), idx("Host"));
     let i_plugin = idx("plugin");
@@ -453,7 +456,7 @@ pub fn fetch_details(b: &Backend, acc: &Account, f: Flavor) -> Result<AccountDet
         }
     }
     let (_, rows) = db::query_rows(b, None, &format!("SHOW GRANTS FOR {}", acc.sql()))
-        .map_err(|e| format!("No se pudieron leer los permisos de {}: {e}", acc.label()))?;
+        .map_err(|e| tf!("No se pudieron leer los permisos de {}: {}", acc.label(), e))?;
     let lines: Vec<String> = rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect();
     apply_grants(&mut d, &lines, f);
     if acc.is_role {
@@ -524,7 +527,7 @@ fn limit(v: &str, what: &str) -> Result<u64, String> {
     if t.is_empty() {
         return Ok(0);
     }
-    t.parse::<u64>().map_err(|_| format!("«{what}» debe ser un número entero."))
+    t.parse::<u64>().map_err(|_| tf!("«{}» debe ser un número entero.", what))
 }
 
 fn require_clause(d: &AccountDetails) -> String {
@@ -561,7 +564,7 @@ pub fn build_sql(
     all: &[Account],
 ) -> Result<Vec<String>, String> {
     if new.name.trim().is_empty() && orig.map_or(true, |o| !o.name.is_empty()) {
-        return Err(if new.is_role { "Indica el nombre del rol." } else { "Indica el nombre de usuario." }.into());
+        return Err(if new.is_role { tr("Indica el nombre del rol.") } else { tr("Indica el nombre de usuario.") }.into());
     }
     let mut out = Vec::new();
     let acct = new.sql();
@@ -590,10 +593,10 @@ pub fn build_sql(
     }
     if !new.is_role {
         let nums = [
-            limit(&new.max_queries, "Máximas Consultas por hora")?,
-            limit(&new.max_updates, "Máximas actualizaciones por hora")?,
-            limit(&new.max_connections, "Máximas conexiones por hora")?,
-            limit(&new.max_user_connections, "Máximas conexiones de usuario")?,
+            limit(&new.max_queries, tr("Máximas Consultas por hora"))?,
+            limit(&new.max_updates, tr("Máximas actualizaciones por hora"))?,
+            limit(&new.max_connections, tr("Máximas conexiones por hora"))?,
+            limit(&new.max_user_connections, tr("Máximas conexiones de usuario"))?,
         ];
         let old_nums = [
             limit(&base.max_queries, "").unwrap_or(0),

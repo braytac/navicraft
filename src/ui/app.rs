@@ -1,5 +1,7 @@
 use crate::db::{self, ActiveConnection};
 use crate::icons;
+use crate::i18n::{n_, tr};
+use crate::tf;
 use crate::models::{
     self, ConnectionConfig, DatabaseObjects, DbEngine, ObjectKind, QueryResult, ServerKind,
     TableDataPage, TableDesignData, TableSummary,
@@ -291,14 +293,14 @@ impl WorkspaceTab {
 
     fn label(&self) -> String {
         match self {
-            Self::Objects => "Objetos".to_string(),
+            Self::Objects => tr("Objetos").to_string(),
             Self::TableData { table, db, .. } => format!("{table} @{db}"),
-            Self::TableDesign { table, .. } if table.is_empty() => "Sin título (Tabla)".to_string(),
-            Self::TableDesign { table, .. } => format!("{table} (Diseño)"),
+            Self::TableDesign { table, .. } if table.is_empty() => tr("Sin título (Tabla)").to_string(),
+            Self::TableDesign { table, .. } => tf!("{} (Diseño)", table),
             Self::SqlQuery { title, .. } => title.clone(),
             Self::ObjectEditor { kind, orig_name, .. } => match orig_name {
                 Some(n) => format!("{n} ({})", object_kind_label(kind)),
-                None => format!("Sin título ({})", object_kind_label(kind)),
+                None => tf!("Sin título ({})", object_kind_label(kind)),
             },
             Self::Account { ed, .. } => ed.title(),
         }
@@ -307,13 +309,13 @@ impl WorkspaceTab {
 
 /// Columns of the objects list (Ver → Clasificar / Elegir Columnas).
 const OBJ_COLUMNS: [&str; 7] = [
-    "Nombre",
-    "Valor de Auto Increment",
-    "Fecha Modificada",
-    "Longitud de Datos",
-    "Tipo de Tabla",
-    "Filas",
-    "Comentario",
+    n_("Nombre"),
+    n_("Valor de Auto Increment"),
+    n_("Fecha Modificada"),
+    n_("Longitud de Datos"),
+    n_("Tipo de Tabla"),
+    n_("Filas"),
+    n_("Comentario"),
 ];
 
 /// Herramientas → Opciones; `snapshot` restores the settings on "Cancelar".
@@ -580,6 +582,13 @@ impl NavicraftApp {
                         _ => {}
                     }
                 }
+                // `--lang es|en` overrides the language for this run.
+                if let Some(pos) = args.iter().position(|a| a == "--lang") {
+                    if let Some(l) = args.get(pos + 1).and_then(|c| crate::i18n::Lang::from_code(c)) {
+                        st.language = l.code().to_string();
+                    }
+                }
+                crate::i18n::set_lang(crate::i18n::resolve(&st.language));
                 st
             },
             applied_settings: None,
@@ -632,7 +641,7 @@ impl NavicraftApp {
         };
         self.connecting_conns.insert(conn_id.to_string());
         self.expanded_conns.insert(conn_id.to_string());
-        self.set_status(format!("Conectando a {}...", cfg.display_name()), false);
+        self.set_status(tf!("Conectando a {}...", cfg.display_name()), false);
 
         let tx = self.bg_tx.clone();
         let ctx_clone = ctx.clone();
@@ -654,14 +663,14 @@ impl NavicraftApp {
             self.selected_db = None;
             self.selected_object = None;
         }
-        self.set_status("Conexión cerrada.", false);
+        self.set_status(tr("Conexión cerrada."), false);
     }
 
     fn start_load_objects(&mut self, ctx: &egui::Context, conn_id: &str, db_name: &str) {
         let Some(pool) = self.active.get(conn_id).map(|s| s.conn.pool.clone()) else {
             return;
         };
-        self.set_status(format!("Cargando objetos de `{db_name}`..."), false);
+        self.set_status(tf!("Cargando objetos de `{}`...", db_name), false);
         let tx = self.bg_tx.clone();
         let ctx_clone = ctx.clone();
         let cid = conn_id.to_string();
@@ -680,7 +689,7 @@ impl NavicraftApp {
     fn open_new_query_tab(&mut self, initial_sql: Option<String>) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        let title = format!("Consulta {}", self.query_counter);
+        let title = tf!("Consulta {}", self.query_counter);
         self.query_counter += 1;
         let sql = initial_sql.unwrap_or_else(|| {
             let d = self
@@ -765,7 +774,7 @@ impl NavicraftApp {
         };
         let Some(pool) = self.active.get(conn_id).map(|s| s.conn.pool.clone()) else {
             *loading = false;
-            *error = Some("Conexión no activa.".to_string());
+            *error = Some(tr("Conexión no activa.").to_string());
             return;
         };
         *loading = true;
@@ -858,7 +867,7 @@ impl NavicraftApp {
         };
         let Some(pool) = self.active.get(conn_id.as_str()).map(|s| s.conn.pool.clone()) else {
             *loading = false;
-            *error = Some("Conexión no activa.".to_string());
+            *error = Some(tr("Conexión no activa.").to_string());
             return;
         };
         *loading = true;
@@ -929,7 +938,7 @@ impl NavicraftApp {
                     id: c.id.clone(),
                     name: c.display_name().to_string(),
                     kind: if c.is_postgres() {
-                        "PostgreSQL".into()
+                        tr("PostgreSQL").into()
                     } else {
                         c.server_kind.label().to_string()
                     },
@@ -1074,7 +1083,7 @@ impl NavicraftApp {
     /// "Pegar" of copied tables on a database.
     fn paste_tables(&mut self, ctx: &egui::Context, conn_id: &str, db_name: &str, with_data: bool) {
         let Some(clip) = self.table_clip.clone() else {
-            self.set_status("No hay tablas copiadas.", true);
+            self.set_status(tr("No hay tablas copiadas."), true);
             return;
         };
         if clip.conn_id != conn_id {
@@ -1086,14 +1095,14 @@ impl NavicraftApp {
             return;
         }
         let Some(pool) = self.pool_of(conn_id) else {
-            self.set_status("La conexión no está abierta.", true);
+            self.set_status(tr("La conexión no está abierta."), true);
             return;
         };
         let (src_db, dst_db) = (clip.db.clone(), db_name.to_string());
         let tables = clip.tables.clone();
         let cid = conn_id.to_string();
         let dst_name = db_name.to_string();
-        self.set_status("Pegando tablas...", false);
+        self.set_status(tr("Pegando tablas..."), false);
         self.spawn_task(
             ctx,
             move || {
@@ -1254,7 +1263,7 @@ impl NavicraftApp {
                 }
                 ImportOut::Start => {
                     let Some(pool) = self.active.get(&w.conn_id).map(|s| s.conn.pool.clone()) else {
-                        w.done = Some(Err("La conexión no está abierta.".into()));
+                        w.done = Some(Err(tr("La conexión no está abierta.").into()));
                         return;
                     };
                     let job = transfer::ImportJob {
@@ -1350,7 +1359,7 @@ impl NavicraftApp {
                 }
                 ExportOut::Start => {
                     let Some(pool) = self.active.get(&w.conn_id).map(|s| s.conn.pool.clone()) else {
-                        w.done = Some(Err("La conexión no está abierta.".into()));
+                        w.done = Some(Err(tr("La conexión no está abierta.").into()));
                         return;
                     };
                     let mut path = std::path::PathBuf::from(w.path.trim());
@@ -1410,14 +1419,14 @@ impl NavicraftApp {
                 let r = save_transfer_profile(&name, t);
                 t.profiles = transfer_profile_names();
                 match r {
-                    Ok(()) => self.set_status(format!("Perfil «{name}» guardado."), false),
+                    Ok(()) => self.set_status(tf!("Perfil «{}» guardado.", name), false),
                     Err(e) => self.set_status(e, true),
                 }
             }
             TransferOut::LoadProfile(name) => match load_transfer_profile(&name, t) {
                 Ok(()) => {
                     let ids = [t.src_conn.clone(), t.dst_conn.clone()];
-                    self.set_status(format!("Perfil «{name}» cargado."), false);
+                    self.set_status(tf!("Perfil «{}» cargado.", name), false);
                     for id in ids {
                         if !self.active.contains_key(&id) && !id.is_empty() {
                             self.start_connect(ctx, &id);
@@ -1432,7 +1441,7 @@ impl NavicraftApp {
             }
             TransferOut::Start => {
                 let Some(src) = self.active.get(&t.src_conn).map(|s| s.conn.pool.clone()) else {
-                    t.done = Some(Err("La conexión de origen no está abierta.".into()));
+                    t.done = Some(Err(tr("La conexión de origen no está abierta.").into()));
                     return;
                 };
                 let tables = t.selected_tables();
@@ -1447,7 +1456,8 @@ impl NavicraftApp {
                     if let Ok(mut l) = log.lock() {
                         // "N registro(s) copiados" replaces the line before it
                         // of the same table instead of piling up.
-                        let progress = |x: &str| x.starts_with("  ") && x.ends_with(" registro(s) copiados");
+                        let suffix = tr("  {} registro(s) copiados").rsplit("{}").next().unwrap_or_default();
+                        let progress = |x: &str| x.starts_with("  ") && x.ends_with(suffix);
                         match l.last_mut() {
                             Some(last) if progress(last) && progress(&m) => *last = m,
                             _ => l.push(m),
@@ -1460,7 +1470,7 @@ impl NavicraftApp {
                     self.spawn_task(
                         ctx,
                         move || {
-                            push(format!("Volcando {} tabla(s)...", tables.len()));
+                            push(tf!("Volcando {} tabla(s)...", tables.len()));
                             let r = db::dump_sql(&src, &src_db, Some(&tables), with_data, std::path::Path::new(&path));
                             if let Ok(m) = &r {
                                 push(m.clone());
@@ -1472,7 +1482,7 @@ impl NavicraftApp {
                 } else {
                     let Some(dst) = self.active.get(&t.dst_conn).map(|s| s.conn.pool.clone()) else {
                         t.running = false;
-                        t.done = Some(Err("La conexión de destino no está abierta.".into()));
+                        t.done = Some(Err(tr("La conexión de destino no está abierta.").into()));
                         return;
                     };
                     let (sd, dd) = (src.dialect(), dst.dialect());
@@ -1518,17 +1528,12 @@ impl NavicraftApp {
         } else {
             format!("{} / {}", name(&t.dst_conn), t.dst_db.trim())
         };
-        let header = format!(
-            "Navicraft · Transferencia de datos\nOrigen: {} / {}\nDestino: {target}\n{}",
-            name(&t.src_conn),
-            t.src_db,
-            if only_errors { "Errores" } else { "Registro completo" }
-        );
+        let header = tf!("Navicraft · Transferencia de datos\nOrigen: {} / {}\nDestino: {}\n{}", name(&t.src_conn), t.src_db, target, if only_errors { tr("Errores") } else { tr("Registro completo") });
         let lines = t.log.lock().map(|l| l.clone()).unwrap_or_default();
         let text = crate::ui::wizards::transfer_report(&lines, &t.done, &header, only_errors);
         match std::fs::write(path, text) {
-            Ok(()) => self.set_status(format!("Guardado en {path}"), false),
-            Err(e) => self.set_status(format!("No se pudo guardar {path}: {e}"), true),
+            Ok(()) => self.set_status(tf!("Guardado en {}", path), false),
+            Err(e) => self.set_status(tf!("No se pudo guardar {}: {}", path, e), true),
         }
     }
 
@@ -1569,10 +1574,10 @@ impl NavicraftApp {
         after: AfterJob,
     ) {
         let Some(pool) = self.pool_of(conn_id) else {
-            self.set_status("La conexión no está abierta.", true);
+            self.set_status(tr("La conexión no está abierta."), true);
             return;
         };
-        self.set_status("Ejecutando...", false);
+        self.set_status(tr("Ejecutando..."), false);
         self.spawn_task(
             ctx,
             move || db::run_statements(&pool, db.as_deref(), &stmts),
@@ -1588,10 +1593,10 @@ impl NavicraftApp {
 
     fn drop_tables_job(&mut self, ctx: &egui::Context, conn_id: &str, db: String, tables: Vec<String>, ok_msg: String) {
         let Some(pool) = self.pool_of(conn_id) else {
-            self.set_status("La conexión no está abierta.", true);
+            self.set_status(tr("La conexión no está abierta."), true);
             return;
         };
-        self.set_status("Ejecutando...", false);
+        self.set_status(tr("Ejecutando..."), false);
         let after = AfterJob::Objects(conn_id.to_string(), db.clone());
         self.spawn_task(
             ctx,
@@ -1642,7 +1647,7 @@ impl NavicraftApp {
                             app.selected_object = None;
                         }
                     }
-                    app.set_status("Lista de bases de datos actualizada.", false);
+                    app.set_status(tr("Lista de bases de datos actualizada."), false);
                 }
                 Err(e) => app.set_status(e, true),
             },
@@ -1719,11 +1724,11 @@ impl NavicraftApp {
         let plan: Vec<(String, Option<String>)> =
             edit.plan(db).into_iter().map(|st| (st.sql, st.restore)).collect();
         if plan.is_empty() {
-            self.set_status("No hay cambios que guardar.", false);
+            self.set_status(tr("No hay cambios que guardar."), false);
             return;
         }
         let Some(pool) = self.active.get(conn_id.as_str()).map(|s| s.conn.pool.clone()) else {
-            self.set_status("La conexión no está abierta.", true);
+            self.set_status(tr("La conexión no está abierta."), true);
             return;
         };
         *saving = true;
@@ -1744,7 +1749,7 @@ impl NavicraftApp {
                 }
                 match res {
                     Ok(()) => {
-                        app.set_status(format!("Tabla `{new_name}` guardada."), false);
+                        app.set_status(tf!("Tabla `{}` guardada.", new_name), false);
                         app.fetch_design_for_tab(ctx, tab_id);
                         app.start_load_objects(ctx, &cid, &db_s);
                     }
@@ -1853,18 +1858,18 @@ impl NavicraftApp {
                     .map(|c| c.display_name().to_string())
                     .unwrap_or_default();
                 self.confirm = Some(ConfirmModal {
-                    title: "Eliminar conexión".into(),
-                    message: format!("¿Seguro que deseas eliminar la conexión «{name}»?"),
+                    title: tr("Eliminar conexión").into(),
+                    message: tf!("¿Seguro que deseas eliminar la conexión «{}»?", name),
                     action: ConfirmAction::RemoveConnection(id),
                 });
             }
             TreeAction::DuplicateConn(idx) => {
                 if let Some(mut cfg) = self.connections.get(idx).cloned() {
                     cfg.id = models::generate_id();
-                    cfg.name = format!("{} (copia)", cfg.display_name());
+                    cfg.name = tf!("{} (copia)", cfg.display_name());
                     self.connections.insert(idx + 1, cfg);
                     match models::save_connections(&self.connections) {
-                        Ok(()) => self.set_status("Conexión duplicada.", false),
+                        Ok(()) => self.set_status(tr("Conexión duplicada."), false),
                         Err(e) => self.set_status(e, true),
                     }
                 }
@@ -1872,7 +1877,7 @@ impl NavicraftApp {
             TreeAction::NewDb(id) => {
                 let pg = self.dialect_of(&id) == Dialect::Pg;
                 self.prompt = Some(PromptModal {
-                    title: "Nueva Base de datos".into(),
+                    title: tr("Nueva Base de datos").into(),
                     kind: PromptKind::NewDatabase { conn_id: id },
                     value: String::new(),
                     charset: if pg { "UTF8".into() } else { "utf8mb4".into() },
@@ -1888,7 +1893,7 @@ impl NavicraftApp {
             }
             TreeAction::RunSqlFile(id, db) => {
                 self.prompt = Some(PromptModal {
-                    title: "Ejecutar Archivo SQL".into(),
+                    title: tr("Ejecutar Archivo SQL").into(),
                     kind: PromptKind::RunSqlFile { conn_id: id, db },
                     value: String::new(),
                     charset: String::new(),
@@ -1925,7 +1930,7 @@ impl NavicraftApp {
                     self.selected_db = None;
                     self.selected_object = None;
                 }
-                self.set_status(format!("Base de datos `{d}` cerrada."), false);
+                self.set_status(tf!("Base de datos `{}` cerrada.", d), false);
             }
             TreeAction::EditDb(id, d) => {
                 let Some(pool) = self.pool_of(&id) else { return };
@@ -1936,7 +1941,7 @@ impl NavicraftApp {
                     move |app, _ctx, res| match res {
                         Ok((cs, col)) => {
                             app.prompt = Some(PromptModal {
-                                title: format!("Editar Base de Datos «{d}»"),
+                                title: tf!("Editar Base de Datos «{}»", d),
                                 value: d.clone(),
                                 kind: PromptKind::EditDatabase { conn_id: id, db: d },
                                 charset: cs,
@@ -1953,22 +1958,20 @@ impl NavicraftApp {
                     db::forget_db(&p, &d);
                 }
                 self.confirm = Some(ConfirmModal {
-                    title: "Eliminar Base de datos".into(),
-                    message: format!(
-                        "¿Seguro que deseas eliminar la base de datos `{d}` y TODO su contenido?\nEsta acción no se puede deshacer."
-                    ),
+                    title: tr("Eliminar Base de datos").into(),
+                    message: tf!("¿Seguro que deseas eliminar la base de datos `{}` y TODO su contenido?\nEsta acción no se puede deshacer.", d),
                     action: ConfirmAction::Sql {
                         conn_id: id.clone(),
                         db: None,
                         stmts: vec![format!("DROP DATABASE {}", self.dialect_of(&id).q(&d))],
-                        ok_msg: format!("Base de datos `{d}` eliminada."),
+                        ok_msg: tf!("Base de datos `{}` eliminada.", d),
                         after: AfterJob::Databases(id),
                     },
                 });
             }
             TreeAction::DumpDb(id, d) => {
                 self.prompt = Some(PromptModal {
-                    title: format!("Archivo de volcado SQL «{d}»"),
+                    title: tf!("Archivo de volcado SQL «{}»", d),
                     value: default_file_path(&format!("{d}.sql")),
                     kind: PromptKind::DumpSql {
                         conn_id: id,
@@ -2040,9 +2043,9 @@ impl NavicraftApp {
                 self.other_pane = Some(p);
             }
             self.active_tab_idx = 0;
-            self.set_status("Panel doble: clic en un panel para usarlo; el árbol abre las bases de datos en el panel activo (F6 cambia de panel).", false);
+            self.set_status(tr("Panel doble: clic en un panel para usarlo; el árbol abre las bases de datos en el panel activo (F6 cambia de panel)."), false);
         } else {
-            self.set_status("Panel doble desactivado.", false);
+            self.set_status(tr("Panel doble desactivado."), false);
         }
         self.type_ahead.clear();
     }
@@ -2129,11 +2132,11 @@ impl NavicraftApp {
         let bg = if active { theme::SELECTION_BG() } else { theme::BG_HEADER() };
         p.rect_filled(rect, 0.0, bg);
         p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::BORDER_LIGHT()));
-        let side = if self.pane_side == 0 { "Izquierdo" } else { "Derecho" };
+        let side = if self.pane_side == 0 { tr("Izquierdo") } else { tr("Derecho") };
         let place = match (&self.selected_conn_id, &self.selected_db) {
             (Some(c), Some(d)) => format!("{}  /  {d}", self.conn_name(c)),
-            (Some(c), None) => format!("{}  /  (elige una base de datos en el árbol)", self.conn_name(c)),
-            _ => "(elige una base de datos en el árbol)".to_string(),
+            (Some(c), None) => tf!("{}  /  (elige una base de datos en el árbol)", self.conn_name(c)),
+            _ => tr("(elige una base de datos en el árbol)").to_string(),
         };
         draw_db_icon(p, Pos2::new(rect.left() + 14.0, rect.center().y), self.selected_db.is_some());
         let color = if active { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
@@ -2144,7 +2147,7 @@ impl NavicraftApp {
             egui::FontId::proportional(12.5),
             color,
         );
-        let tag = if active { format!("{side} · activo") } else { side.to_string() };
+        let tag = if active { tf!("{} · activo", side) } else { side.to_string() };
         p.text(
             Pos2::new(rect.right() - 8.0, rect.center().y),
             egui::Align2::RIGHT_CENTER,
@@ -2152,7 +2155,7 @@ impl NavicraftApp {
             egui::FontId::proportional(11.0),
             if active { theme::ACCENT_BLUE() } else { theme::TEXT_MUTED() },
         );
-        resp.on_hover_text("Clic en el panel para usarlo · F6 cambia de panel · F3 cierra el panel doble");
+        resp.on_hover_text(tr("Clic en el panel para usarlo · F6 cambia de panel · F3 cierra el panel doble"));
     }
 
     fn sel_ctx_key(&self) -> (String, String) {
@@ -2284,7 +2287,7 @@ impl NavicraftApp {
                     tables: list,
                 });
                 self.set_status(
-                    format!("{n} tabla(s) copiada(s). Usa «Pegar» sobre otra base de datos."),
+                    tf!("{} tabla(s) copiada(s). Usa «Pegar» sobre otra base de datos.", n),
                     false,
                 );
             }
@@ -2295,11 +2298,11 @@ impl NavicraftApp {
                     .as_ref()
                     .and_then(|p| Some((p.conn_id.clone()?, p.db.clone()?)))
                 else {
-                    self.set_status("El otro panel no tiene una base de datos abierta.", true);
+                    self.set_status(tr("El otro panel no tiene una base de datos abierta."), true);
                     return;
                 };
                 if ocid == cid && odb == dbn {
-                    self.set_status("Los dos paneles muestran la misma base de datos.", true);
+                    self.set_status(tr("Los dos paneles muestran la misma base de datos."), true);
                     return;
                 }
                 let sel = self.selected_tables();
@@ -2328,23 +2331,20 @@ impl NavicraftApp {
                 let (title, message, ok_msg) = if n == 1 {
                     let t = &list[0];
                     (
-                        "Eliminar Tabla".to_string(),
-                        format!("¿Seguro que deseas eliminar `{dbn}`.`{t}`?"),
-                        format!("Se eliminó `{t}`."),
+                        tr("Eliminar Tabla").to_string(),
+                        tf!("¿Seguro que deseas eliminar `{}`.`{}`?", dbn, t),
+                        tf!("Se eliminó `{}`.", t),
                     )
                 } else {
                     const SHOWN: usize = 15;
                     let mut names: Vec<String> = list.iter().take(SHOWN).map(|t| format!("`{t}`")).collect();
                     if n > SHOWN {
-                        names.push(format!("y {} más", n - SHOWN));
+                        names.push(tf!("y {} más", n - SHOWN));
                     }
                     (
-                        "Eliminar Tablas".to_string(),
-                        format!(
-                            "¿Seguro que deseas eliminar estas {n} tablas de `{dbn}`?\n\n{}",
-                            names.join(", ")
-                        ),
-                        format!("Se eliminaron {n} tablas."),
+                        tr("Eliminar Tablas").to_string(),
+                        tf!("¿Seguro que deseas eliminar estas {} tablas de `{}`?\n\n{}", n, dbn, names.join(", ")),
+                        tf!("Se eliminaron {} tablas.", n),
                     )
                 };
                 // One DROP TABLE for all, ordered by their foreign keys (db::drop_tables).
@@ -2361,10 +2361,8 @@ impl NavicraftApp {
             }
             ObjAction::Truncate(t) => {
                 self.confirm = Some(ConfirmModal {
-                    title: "Vaciar Tabla".into(),
-                    message: format!(
-                        "¿Vaciar `{t}`? Se borran todas las filas y se reinicia el auto incremento."
-                    ),
+                    title: tr("Vaciar Tabla").into(),
+                    message: tf!("¿Vaciar `{}`? Se borran todas las filas y se reinicia el auto incremento.", t),
                     action: ConfirmAction::Sql {
                         conn_id: cid.clone(),
                         db: None,
@@ -2373,29 +2371,27 @@ impl NavicraftApp {
                         } else {
                             format!("TRUNCATE TABLE {}", fq(&t))
                         }],
-                        ok_msg: format!("Tabla `{t}` vaciada."),
+                        ok_msg: tf!("Tabla `{}` vaciada.", t),
                         after: AfterJob::Objects(cid.clone(), dbn.clone()),
                     },
                 });
             }
             ObjAction::Empty(t) => {
                 self.confirm = Some(ConfirmModal {
-                    title: "Borrar contenido de la tabla".into(),
-                    message: format!(
-                        "¿Borrar todas las filas de `{t}`? (el auto incremento se conserva)"
-                    ),
+                    title: tr("Borrar contenido de la tabla").into(),
+                    message: tf!("¿Borrar todas las filas de `{}`? (el auto incremento se conserva)", t),
                     action: ConfirmAction::Sql {
                         conn_id: cid.clone(),
                         db: None,
                         stmts: vec![format!("DELETE FROM {}", fq(&t))],
-                        ok_msg: format!("Contenido de `{t}` borrado."),
+                        ok_msg: tf!("Contenido de `{}` borrado.", t),
                         after: AfterJob::Objects(cid.clone(), dbn.clone()),
                     },
                 });
             }
             ObjAction::Duplicate(t) => {
                 self.prompt = Some(PromptModal {
-                    title: format!("Duplicar Tabla «{t}»"),
+                    title: tf!("Duplicar Tabla «{}»", t),
                     value: format!("{t}_copy1"),
                     kind: PromptKind::DuplicateTable {
                         conn_id: cid,
@@ -2420,7 +2416,7 @@ impl NavicraftApp {
             }
             ObjAction::Dump(t) => {
                 self.prompt = Some(PromptModal {
-                    title: format!("Archivo de volcado SQL «{t}»"),
+                    title: tf!("Archivo de volcado SQL «{}»", t),
                     value: default_file_path(&format!("{t}.sql")),
                     kind: PromptKind::DumpSql {
                         conn_id: cid,
@@ -2451,11 +2447,11 @@ impl NavicraftApp {
             ObjAction::CopyName(t) => {
                 ctx.copy_text(t.clone());
                 self.clipboard = Some(t);
-                self.set_status("Nombre copiado al portapapeles.", false);
+                self.set_status(tr("Nombre copiado al portapapeles."), false);
             }
             ObjAction::Rename(t) => {
                 self.prompt = Some(PromptModal {
-                    title: format!("Renombrar «{t}»"),
+                    title: tf!("Renombrar «{}»", t),
                     value: t.clone(),
                     kind: PromptKind::RenameTable {
                         conn_id: cid,
@@ -2489,13 +2485,13 @@ impl NavicraftApp {
             ObjAction::DropObject(k, n) => {
                 let what = object_kind_label(k);
                 self.confirm = Some(ConfirmModal {
-                    title: format!("Eliminar {what}"),
-                    message: format!("¿Seguro que deseas eliminar {} `{dbn}`.`{n}`?", what.to_lowercase()),
+                    title: tf!("Eliminar {}", what),
+                    message: tf!("¿Seguro que deseas eliminar {} `{}`.`{}`?", what.to_lowercase(), dbn, n),
                     action: ConfirmAction::Sql {
                         conn_id: cid.clone(),
                         db: None,
                         stmts: vec![format!("DROP {k} {}", fq(&n))],
-                        ok_msg: format!("{what} `{n}` eliminada."),
+                        ok_msg: tf!("{} `{}` eliminada.", what, n),
                         after: AfterJob::Objects(cid.clone(), dbn.clone()),
                     },
                 });
@@ -2507,7 +2503,7 @@ impl NavicraftApp {
                     format!("SELECT {}(/* parámetros */) AS resultado;", fq(&n))
                 };
                 self.open_new_query_tab(Some(sql));
-                self.set_status("Completa los parámetros y pulsa Ejecutar.", false);
+                self.set_status(tr("Completa los parámetros y pulsa Ejecutar."), false);
             }
             ObjAction::OpenQuery(n) => self.open_saved_query(&n),
             ObjAction::NewQuery => {
@@ -2516,7 +2512,7 @@ impl NavicraftApp {
             }
             ObjAction::RenameQuery(n) => {
                 self.prompt = Some(PromptModal {
-                    title: format!("Renombrar consulta «{n}»"),
+                    title: tf!("Renombrar consulta «{}»", n),
                     value: n.clone(),
                     kind: PromptKind::RenameQuery { conn_id: cid, db: dbn, name: n },
                     charset: String::new(),
@@ -2530,7 +2526,7 @@ impl NavicraftApp {
                     .map(|c| if c.is_alphanumeric() || "-_ .".contains(c) { c } else { '_' })
                     .collect();
                 self.prompt = Some(PromptModal {
-                    title: format!("Exportar consulta «{n}» a SQL"),
+                    title: tf!("Exportar consulta «{}» a SQL", n),
                     value: default_file_path(&format!("{}.sql", file.trim())),
                     kind: PromptKind::ExportQuery { conn_id: cid.clone(), db: dbn, name: n },
                     charset: String::new(),
@@ -2541,8 +2537,8 @@ impl NavicraftApp {
             }
             ObjAction::DropQuery(n) => {
                 self.confirm = Some(ConfirmModal {
-                    title: "Eliminar Consulta".into(),
-                    message: format!("¿Eliminar la consulta guardada «{n}»?"),
+                    title: tr("Eliminar Consulta").into(),
+                    message: tf!("¿Eliminar la consulta guardada «{}»?", n),
                     action: ConfirmAction::RemoveQuery { conn_id: cid, db: dbn, name: n },
                 });
             }
@@ -2569,7 +2565,7 @@ impl NavicraftApp {
                         c.loading = false;
                         match res {
                             Ok(t) => c.tables = t,
-                            Err(e) => app.set_status(format!("Autocompletado: no se pudieron leer las tablas: {e}"), true),
+                            Err(e) => app.set_status(tf!("Autocompletado: no se pudieron leer las tablas: {}", e), true),
                         }
                     }
                 })));
@@ -2637,7 +2633,7 @@ impl NavicraftApp {
                 rows: Vec::new(),
                 affected_rows: 0,
                 elapsed_ms: 0,
-                message: "Selecciona y conecta una base de datos primero.".to_string(),
+                message: tr("Selecciona y conecta una base de datos primero.").to_string(),
                 is_error: true,
             });
             return;
@@ -2648,7 +2644,7 @@ impl NavicraftApp {
                 rows: Vec::new(),
                 affected_rows: 0,
                 elapsed_ms: 0,
-                message: "La conexión seleccionada no está conectada.".to_string(),
+                message: tr("La conexión seleccionada no está conectada.").to_string(),
                 is_error: true,
             });
             return;
@@ -2700,7 +2696,7 @@ impl NavicraftApp {
                             self.selected_object = None;
                             self.tree_level = 0;
                             self.expanded_conns.insert(conn_id.clone());
-                            self.set_status(format!("Conectado ({ver})"), false);
+                            self.set_status(tf!("Conectado ({})", ver), false);
                             let mut changed = false;
                             if let Some(c) = self.connections.iter_mut().find(|c| c.id == conn_id) {
                                 if kind != models::ServerKind::Unknown && c.server_kind != kind {
@@ -2732,7 +2728,7 @@ impl NavicraftApp {
                         if let Some(state) = self.active.get_mut(&conn_id) {
                             state.objects_by_db.insert(db.clone(), objs);
                         }
-                        self.set_status(format!("`{db}` cargado ({count} tablas)"), false);
+                        self.set_status(tf!("`{}` cargado ({} tablas)", db, count), false);
                     }
                     Err(err) => self.set_status(err, true),
                 },
@@ -2861,15 +2857,15 @@ impl NavicraftApp {
             .inner_margin(Margin::symmetric(6.0, 2.0))
             .show(ui, |ui| {
                 egui::menu::bar(ui, |ui| {
-                    ui.menu_button("Archivo", |ui| {
+                    ui.menu_button(tr("Archivo"), |ui| {
                         self.menu_was_open = true;
                         ui.set_min_width(250.0);
-                        ui.menu_button("Nueva conexión", |ui| {
+                        ui.menu_button(tr("Nueva conexión"), |ui| {
                             self.menu_was_open = true;
                             for (label, engine, kind, port) in [
-                                ("MySQL...", DbEngine::MySql, ServerKind::MySql, 3306u16),
-                                ("MariaDB...", DbEngine::MySql, ServerKind::MariaDb, 3306),
-                                ("PostgreSQL...", DbEngine::Postgres, ServerKind::Postgres, 5432),
+                                (tr("MySQL..."), DbEngine::MySql, ServerKind::MySql, 3306u16),
+                                (tr("MariaDB..."), DbEngine::MySql, ServerKind::MariaDb, 3306),
+                                (tr("PostgreSQL..."), DbEngine::Postgres, ServerKind::Postgres, 5432),
                             ] {
                                 if menu_item(ui, true, label, "") {
                                     let cfg = ConnectionConfig {
@@ -2885,49 +2881,49 @@ impl NavicraftApp {
                             }
                         });
                         let has_db = self.selected_conn_id.is_some() && self.selected_db.is_some();
-                        ui.menu_button("Nuevo", |ui| {
+                        ui.menu_button(tr("Nuevo"), |ui| {
                             self.menu_was_open = true;
-                            if menu_item(ui, true, "Consulta", "Ctrl+Q") {
+                            if menu_item(ui, true, tr("Consulta"), "Ctrl+Q") {
                                 self.open_new_query_tab(None);
                             }
                             ui.separator();
-                            if menu_item(ui, has_db, "Tabla", "Ctrl+N") {
+                            if menu_item(ui, has_db, tr("Tabla"), "Ctrl+N") {
                                 self.handle_obj_action(ctx, ObjAction::NewTable);
                             }
-                            if menu_item(ui, has_db, "Vista", "") {
+                            if menu_item(ui, has_db, tr("Vista"), "") {
                                 self.handle_obj_action(ctx, ObjAction::NewObject("VIEW"));
                             }
-                            if menu_item(ui, has_db, "Función", "") {
+                            if menu_item(ui, has_db, tr("Función"), "") {
                                 self.handle_obj_action(ctx, ObjAction::NewObject("FUNCTION"));
                             }
-                            if menu_item(ui, has_db, "Procedimiento", "") {
+                            if menu_item(ui, has_db, tr("Procedimiento"), "") {
                                 self.handle_obj_action(ctx, ObjAction::NewObject("PROCEDURE"));
                             }
-                            if menu_item(ui, has_db, "Evento", "") {
+                            if menu_item(ui, has_db, tr("Evento"), "") {
                                 self.handle_obj_action(ctx, ObjAction::NewObject("EVENT"));
                             }
                         });
                         ui.separator();
-                        ui.menu_button("Abrir archivo externo", |ui| {
+                        ui.menu_button(tr("Abrir archivo externo"), |ui| {
                             self.menu_was_open = true;
-                            if menu_item(ui, true, "Consulta (archivo SQL)...", "") {
+                            if menu_item(ui, true, tr("Consulta (archivo SQL)..."), "") {
                                 let start = self.settings.recent_files.first().cloned().unwrap_or_default();
                                 self.pick_file(
                                     ctx,
                                     PickRequest::open(
                                         FileTarget::OpenSql,
-                                        "Abrir archivo SQL",
-                                        vec![("Archivos SQL", &["sql", "txt"][..]), ("Todos", &["*"][..])],
+                                        tr("Abrir archivo SQL"),
+                                        vec![(tr("Archivos SQL"), &["sql", "txt"][..]), (tr("Todos"), &["*"][..])],
                                         &start,
                                     ),
                                 );
                             }
                         });
-                        ui.menu_button("Abrir Reciente", |ui| {
+                        ui.menu_button(tr("Abrir Reciente"), |ui| {
                             self.menu_was_open = true;
                             ui.set_min_width(220.0);
                             if self.settings.recent_files.is_empty() {
-                                ui.add_enabled(false, egui::Button::new("(Sin archivos recientes)"));
+                                ui.add_enabled(false, egui::Button::new(tr("(Sin archivos recientes)")));
                             } else {
                                 let list = self.settings.recent_files.clone();
                                 let mut open: Option<String> = None;
@@ -2942,7 +2938,7 @@ impl NavicraftApp {
                                     }
                                 }
                                 ui.separator();
-                                if menu_item(ui, true, "Borrar lista", "") {
+                                if menu_item(ui, true, tr("Borrar lista"), "") {
                                     self.settings.recent_files.clear();
                                     let _ = settings::save(&self.settings);
                                 }
@@ -2952,18 +2948,18 @@ impl NavicraftApp {
                             }
                         });
                         ui.separator();
-                        if menu_item(ui, true, "Importar Conexiones...", "") {
+                        if menu_item(ui, true, tr("Importar Conexiones..."), "") {
                             self.pick_file(
                                 ctx,
                                 PickRequest::open(
                                     FileTarget::CnxImport,
-                                    "Importar Conexiones",
-                                    vec![("Conexiones (*.ncx)", &["ncx"][..])],
+                                    tr("Importar Conexiones"),
+                                    vec![(tr("Conexiones (*.ncx)"), &["ncx"][..])],
                                     "",
                                 ),
                             );
                         }
-                        if menu_item(ui, !self.connections.is_empty(), "Exportar Conexiones...", "") {
+                        if menu_item(ui, !self.connections.is_empty(), tr("Exportar Conexiones..."), "") {
                             let sel_id = self.selected_conn_id.clone();
                             self.export_cnx = Some(ExportCnxDialog {
                                 selected: self
@@ -2973,36 +2969,36 @@ impl NavicraftApp {
                                     .collect(),
                                 search: String::new(),
                                 path: dirs::home_dir()
-                                    .map(|h| h.join("conexiones.ncx").display().to_string())
-                                    .unwrap_or_else(|| "conexiones.ncx".into()),
+                                    .map(|h| h.join(tr("conexiones.ncx")).display().to_string())
+                                    .unwrap_or_else(|| tr("conexiones.ncx").into()),
                                 with_passwords: false,
                             });
                         }
                         ui.separator();
-                        ui.add_enabled(false, egui::Button::new("Administrar Cloud..."))
-                            .on_disabled_hover_text("No disponible en esta versión");
+                        ui.add_enabled(false, egui::Button::new(tr("Administrar Cloud...")))
+                            .on_disabled_hover_text(tr("No disponible en esta versión"));
                         ui.separator();
-                        if menu_item(ui, !self.active.is_empty(), "Cerrar conexión activa", "Ctrl+Shift+T") {
+                        if menu_item(ui, !self.active.is_empty(), tr("Cerrar conexión activa"), "Ctrl+Shift+T") {
                             self.close_active_connection();
                         }
-                        if menu_item(ui, self.tabs.len() > 1, "Cerrar todo", "Ctrl+Shift+W") {
+                        if menu_item(ui, self.tabs.len() > 1, tr("Cerrar todo"), "Ctrl+Shift+W") {
                             self.close_all_tabs();
                         }
-                        if menu_item(ui, self.active_tab_idx > 0, "Cerrar pestaña", "Ctrl+W") {
+                        if menu_item(ui, self.active_tab_idx > 0, tr("Cerrar pestaña"), "Ctrl+W") {
                             self.close_active_tab();
                         }
-                        if menu_item(ui, true, "Salir", "") {
+                        if menu_item(ui, true, tr("Salir"), "") {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
-                    ui.menu_button("Editar", |ui| {
+                    ui.menu_button(tr("Editar"), |ui| {
                         self.menu_was_open = true;
                         ui.set_min_width(200.0);
                         let text = self.edit_text_target;
                         let sel_obj = self.selected_object.clone().filter(|_| self.active_tab_idx == 0);
                         let can_copy = text.is_some() || sel_obj.is_some();
                         let can_paste = text.is_some() || (self.table_clip.is_some() && self.selected_db.is_some());
-                        if menu_item(ui, can_copy, "Copiar", "Ctrl+C") {
+                        if menu_item(ui, can_copy, tr("Copiar"), "Ctrl+C") {
                             if let Some(id) = text {
                                 self.pending_text_cmd = Some((id, TextCmd::Copy));
                             } else if let Some(name) = sel_obj {
@@ -3016,7 +3012,7 @@ impl NavicraftApp {
                                 }
                             }
                         }
-                        if menu_item(ui, can_paste, "Pegar", "Ctrl+V") {
+                        if menu_item(ui, can_paste, tr("Pegar"), "Ctrl+V") {
                             if let Some(id) = text {
                                 self.pending_text_cmd = Some((id, TextCmd::Paste));
                             } else {
@@ -3024,14 +3020,14 @@ impl NavicraftApp {
                             }
                         }
                         ui.separator();
-                        if menu_item(ui, text.is_some(), "Seleccionar todo", "Ctrl+A") {
+                        if menu_item(ui, text.is_some(), tr("Seleccionar todo"), "Ctrl+A") {
                             if let Some(id) = text {
                                 self.pending_text_cmd = Some((id, TextCmd::SelectAll));
                             }
                         }
                         ui.separator();
                         let has_sel = self.selected_conn_id.is_some();
-                        if menu_item(ui, has_sel, "Propiedades de Conexión...", "") {
+                        if menu_item(ui, has_sel, tr("Propiedades de Conexión..."), "") {
                             if let Some(cid) = self.selected_conn_id.clone() {
                                 if let Some(idx) = self.connections.iter().position(|c| c.id == cid) {
                                     self.open_edit_connection_dialog(idx);
@@ -3039,71 +3035,71 @@ impl NavicraftApp {
                             }
                         }
                     });
-                    ui.menu_button("Ver", |ui| {
+                    ui.menu_button(tr("Ver"), |ui| {
                         self.menu_was_open = true;
                         ui.set_min_width(250.0);
-                        ui.menu_button("Panel de navegación", |ui| {
+                        ui.menu_button(tr("Panel de navegación"), |ui| {
                             self.menu_was_open = true;
-                            ui.checkbox(&mut self.show_sidebar, "Mostrar panel de navegación");
+                            ui.checkbox(&mut self.show_sidebar, tr("Mostrar panel de navegación"));
                         });
-                        ui.menu_button("Panel de información", |ui| {
+                        ui.menu_button(tr("Panel de información"), |ui| {
                             self.menu_was_open = true;
-                            ui.checkbox(&mut self.show_inspector, "Mostrar panel de información");
+                            ui.checkbox(&mut self.show_inspector, tr("Mostrar panel de información"));
                         });
                         let mut dual = self.dual_pane;
                         if ui
-                            .checkbox(&mut dual, "Panel doble          F3")
-                            .on_hover_text("Dos listas de objetos lado a lado, cada una con su base de datos")
+                            .checkbox(&mut dual, tr("Panel doble          F3"))
+                            .on_hover_text(tr("Dos listas de objetos lado a lado, cada una con su base de datos"))
                             .changed()
                         {
                             self.toggle_dual_pane();
                         }
                         ui.separator();
                         let mut detail = !self.grid_compact_view;
-                        if ui.checkbox(&mut detail, "Detalle").changed() {
+                        if ui.checkbox(&mut detail, tr("Detalle")).changed() {
                             self.grid_compact_view = !detail;
                         }
                         let mut er = false;
-                        ui.add_enabled(false, egui::Checkbox::new(&mut er, "Diagrama ER"))
-                            .on_disabled_hover_text("No disponible en esta versión");
+                        ui.add_enabled(false, egui::Checkbox::new(&mut er, tr("Diagrama ER")))
+                            .on_disabled_hover_text(tr("No disponible en esta versión"));
                         ui.separator();
                         if ui
-                            .checkbox(&mut self.settings.show_hidden, "Mostrar elementos ocultos")
-                            .on_hover_text("Muestra las bases de datos del sistema (information_schema, mysql, sys...)")
+                            .checkbox(&mut self.settings.show_hidden, tr("Mostrar elementos ocultos"))
+                            .on_hover_text(tr("Muestra las bases de datos del sistema (information_schema, mysql, sys...)"))
                             .changed()
                         {
                             let _ = settings::save(&self.settings);
                         }
-                        ui.menu_button("Clasificar", |ui| {
+                        ui.menu_button(tr("Clasificar"), |ui| {
                             self.menu_was_open = true;
                             ui.set_min_width(200.0);
                             for (i, name) in OBJ_COLUMNS.iter().enumerate() {
                                 let mark = if self.obj_sort.0 == i { "✔  " } else { "     " };
-                                if menu_item(ui, true, &format!("{mark}{name}"), "") {
+                                if menu_item(ui, true, &format!("{mark}{}", tr(name)), "") {
                                     self.obj_sort.0 = i;
                                 }
                             }
                             ui.separator();
                             let asc = if !self.obj_sort.1 { "✔  " } else { "     " };
                             let desc = if self.obj_sort.1 { "✔  " } else { "     " };
-                            if menu_item(ui, true, &format!("{asc}Ascendente"), "") {
+                            if menu_item(ui, true, &tf!("{}Ascendente", asc), "") {
                                 self.obj_sort.1 = false;
                             }
-                            if menu_item(ui, true, &format!("{desc}Descendente"), "") {
+                            if menu_item(ui, true, &tf!("{}Descendente", desc), "") {
                                 self.obj_sort.1 = true;
                             }
                         });
-                        if menu_item(ui, true, "Elegir Columnas...", "") {
+                        if menu_item(ui, true, tr("Elegir Columnas..."), "") {
                             self.show_columns_dialog = true;
                         }
                         ui.separator();
                         let mut dock = true;
-                        ui.add_enabled(false, egui::Checkbox::new(&mut dock, "Acoplar lista de objetos"))
-                            .on_disabled_hover_text("La lista de objetos siempre está acoplada");
+                        ui.add_enabled(false, egui::Checkbox::new(&mut dock, tr("Acoplar lista de objetos")))
+                            .on_disabled_hover_text(tr("La lista de objetos siempre está acoplada"));
                     });
-                    ui.menu_button("Favoritos", |ui| {
+                    ui.menu_button(tr("Favoritos"), |ui| {
                         if self.connections.is_empty() {
-                            ui.label("Sin conexiones guardadas");
+                            ui.label(tr("Sin conexiones guardadas"));
                         } else {
                             let list: Vec<(String, String)> = self
                                 .connections
@@ -3119,8 +3115,8 @@ impl NavicraftApp {
                             }
                         }
                     });
-                    ui.menu_button("Herramientas", |ui| {
-                        if ui.button("Actualizar objetos").clicked() {
+                    ui.menu_button(tr("Herramientas"), |ui| {
+                        if ui.button(tr("Actualizar objetos")).clicked() {
                             if let (Some(cid), Some(db)) =
                                 (self.selected_conn_id.clone(), self.selected_db.clone())
                             {
@@ -3128,7 +3124,7 @@ impl NavicraftApp {
                             }
                             ui.close_menu();
                         }
-                        if ui.button("Archivo de volcado SQL...").clicked() {
+                        if ui.button(tr("Archivo de volcado SQL...")).clicked() {
                             if let (Some(cid), Some(db)) =
                                 (self.selected_conn_id.clone(), self.selected_db.clone())
                             {
@@ -3136,7 +3132,7 @@ impl NavicraftApp {
                             }
                             ui.close_menu();
                         }
-                        if ui.button("Ejecutar Archivo SQL...").clicked() {
+                        if ui.button(tr("Ejecutar Archivo SQL...")).clicked() {
                             if let Some(cid) = self.selected_conn_id.clone() {
                                 self.tree_action =
                                     Some(TreeAction::RunSqlFile(cid, self.selected_db.clone()));
@@ -3144,7 +3140,7 @@ impl NavicraftApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if ui.button("Transferencia de datos...").clicked() {
+                        if ui.button(tr("Transferencia de datos...")).clicked() {
                             let cid = self.selected_conn_id.clone().unwrap_or_default();
                             let db = self.selected_db.clone().unwrap_or_default();
                             let mut dlg = TransferDialog::new(&cid, &db, &cid, "", Vec::new(), true);
@@ -3153,26 +3149,26 @@ impl NavicraftApp {
                             ui.close_menu();
                         }
                         ui.separator();
-                        if menu_item(ui, true, "Opciones...", "") {
+                        if menu_item(ui, true, tr("Opciones..."), "") {
                             self.options_dialog = Some(OptionsDialog {
                                 snapshot: self.settings.clone(),
                                 pct_edit: self.settings.scale_pct.clamp(100, 300),
                             });
                         }
                     });
-                    ui.menu_button("Ventanas", |ui| {
-                        if ui.button("Ir a Objetos").clicked() {
+                    ui.menu_button(tr("Ventanas"), |ui| {
+                        if ui.button(tr("Ir a Objetos")).clicked() {
                             self.active_tab_idx = 0;
                             ui.close_menu();
                         }
-                        if ui.button("Cerrar pestaña actual").clicked() && self.active_tab_idx > 0 {
+                        if ui.button(tr("Cerrar pestaña actual")).clicked() && self.active_tab_idx > 0 {
                             self.tabs.remove(self.active_tab_idx);
                             self.active_tab_idx = self.active_tab_idx.saturating_sub(1);
                             ui.close_menu();
                         }
                     });
-                    ui.menu_button("Ayuda", |ui| {
-                        if ui.button("Acerca de navicraft").clicked() {
+                    ui.menu_button(tr("Ayuda"), |ui| {
+                        if ui.button(tr("Acerca de navicraft")).clicked() {
                             self.show_about = true;
                             ui.close_menu();
                         }
@@ -3191,7 +3187,7 @@ impl NavicraftApp {
 
                     // Conexión button
                     if self
-                        .toolbar_icon_button(ui, "Conexión", false, true, |p, c| {
+                        .toolbar_icon_button(ui, tr("Conexión"), false, true, |p, c| {
                             icons::draw_connection_toolbar_icon(p, c);
                         })
                         .clicked()
@@ -3201,7 +3197,7 @@ impl NavicraftApp {
 
                     // Nueva Consulta button
                     if self
-                        .toolbar_icon_button(ui, "Nueva Consulta", false, true, |p, c| {
+                        .toolbar_icon_button(ui, tr("Nueva Consulta"), false, true, |p, c| {
                             icons::draw_new_query_toolbar_icon(p, c);
                         })
                         .clicked()
@@ -3233,9 +3229,9 @@ impl NavicraftApp {
                         let resp = if available {
                             resp
                         } else if sel_pg && kind == ObjectKind::Event {
-                            resp.on_hover_text("PostgreSQL no tiene eventos programados")
+                            resp.on_hover_text(tr("PostgreSQL no tiene eventos programados"))
                         } else {
-                            resp.on_hover_text("Disponible próximamente")
+                            resp.on_hover_text(tr("Disponible próximamente"))
                         };
                         if kind == ObjectKind::User && available {
                             // Small arrow: the button opens a menu "Usuario / Rol".
@@ -3258,10 +3254,10 @@ impl NavicraftApp {
                                 egui::popup::PopupCloseBehavior::CloseOnClick,
                                 |ui| {
                                     ui.set_min_width(140.0);
-                                    if ui.button("Usuario").clicked() {
+                                    if ui.button(tr("Usuario")).clicked() {
                                         pick = Some(false);
                                     }
-                                    if ui.button("Rol").clicked() {
+                                    if ui.button(tr("Rol")).clicked() {
                                         pick = Some(true);
                                     }
                                 },
@@ -3284,7 +3280,7 @@ impl NavicraftApp {
                                 {
                                     self.tree_action = Some(TreeAction::DumpDb(cid, db));
                                 } else {
-                                    self.set_status("Selecciona una base de datos para el volcado.", true);
+                                    self.set_status(tr("Selecciona una base de datos para el volcado."), true);
                                 }
                             } else {
                                 if self.active_kind != kind {
@@ -3308,10 +3304,10 @@ impl NavicraftApp {
                     );
                     let dual = self.dual_pane;
                     if self
-                        .toolbar_icon_button(ui, "Panel doble", dual, true, |p, c| {
+                        .toolbar_icon_button(ui, tr("Panel doble"), dual, true, |p, c| {
                             icons::draw_dual_pane_toolbar_icon(p, c);
                         })
-                        .on_hover_text("Dos listas de objetos lado a lado (F3)")
+                        .on_hover_text(tr("Dos listas de objetos lado a lado (F3)"))
                         .clicked()
                     {
                         self.toggle_dual_pane();
@@ -3435,7 +3431,7 @@ impl NavicraftApp {
 
                     let selected = self.selected_conn_id.as_deref() == Some(id.as_str()) && self.tree_level == 0;
                     let label = if is_connecting {
-                        format!("{} (conectando...)", cfg.display_name())
+                        tf!("{} (conectando...)", cfg.display_name())
                     } else {
                         cfg.display_name().to_string()
                     };
@@ -3458,41 +3454,41 @@ impl NavicraftApp {
                     resp.context_menu(|ui| {
                         ui.set_min_width(230.0);
                         if is_connected {
-                            if menu_item(ui, true, "Cerrar Conexión", "Ctrl+Shift+T") {
+                            if menu_item(ui, true, tr("Cerrar Conexión"), "Ctrl+Shift+T") {
                                 act = Some(TreeAction::Disconnect(id.clone()));
                             }
-                        } else if menu_item(ui, !is_connecting, "Abrir Conexión", "") {
+                        } else if menu_item(ui, !is_connecting, tr("Abrir Conexión"), "") {
                             act = Some(TreeAction::Connect(id.clone()));
                         }
                         ui.separator();
-                        if menu_item(ui, true, "Editar Conexión", "") {
+                        if menu_item(ui, true, tr("Editar Conexión"), "") {
                             act = Some(TreeAction::EditConn(idx));
                         }
-                        if menu_item(ui, true, "Nueva conexión", "") {
+                        if menu_item(ui, true, tr("Nueva conexión"), "") {
                             act = Some(TreeAction::NewConn);
                         }
-                        if menu_item(ui, true, "Eliminar conexión", "Del") {
+                        if menu_item(ui, true, tr("Eliminar conexión"), "Del") {
                             act = Some(TreeAction::RemoveConn(id.clone()));
                         }
-                        if menu_item(ui, true, "Duplicar conexión", "") {
+                        if menu_item(ui, true, tr("Duplicar conexión"), "") {
                             act = Some(TreeAction::DuplicateConn(idx));
                         }
                         ui.separator();
-                        if menu_item(ui, is_connected, "Nueva Base de datos", "") {
+                        if menu_item(ui, is_connected, tr("Nueva Base de datos"), "") {
                             act = Some(TreeAction::NewDb(id.clone()));
                         }
-                        if menu_item(ui, is_connected, "Nueva Consulta", "Ctrl+Q") {
+                        if menu_item(ui, is_connected, tr("Nueva Consulta"), "Ctrl+Q") {
                             act = Some(TreeAction::NewQuery(id.clone(), None));
                         }
                         ui.separator();
-                        if menu_item(ui, is_connected, "Ejecutar Archivo SQL...", "") {
+                        if menu_item(ui, is_connected, tr("Ejecutar Archivo SQL..."), "") {
                             act = Some(TreeAction::RunSqlFile(id.clone(), None));
                         }
-                        if menu_item(ui, is_connected, "Recargar (reconectar)", "") {
+                        if menu_item(ui, is_connected, tr("Recargar (reconectar)"), "") {
                             act = Some(TreeAction::Reconnect(id.clone()));
                         }
                         ui.separator();
-                        if menu_item(ui, is_connected, "Actualizar", "F5") {
+                        if menu_item(ui, is_connected, tr("Actualizar"), "F5") {
                             act = Some(TreeAction::RefreshDbs(id.clone()));
                         }
                     });
@@ -3517,57 +3513,57 @@ impl NavicraftApp {
                         resp.context_menu(|ui| {
                             ui.set_min_width(250.0);
                             if open {
-                                if menu_item(ui, true, "Cerrar Base de datos", "") {
+                                if menu_item(ui, true, tr("Cerrar Base de datos"), "") {
                                     act = Some(TreeAction::CloseDb(id.clone(), d.clone()));
                                 }
-                            } else if menu_item(ui, true, "Abrir Base de datos", "Enter") {
+                            } else if menu_item(ui, true, tr("Abrir Base de datos"), "Enter") {
                                 act = Some(TreeAction::OpenDb(id.clone(), d.clone()));
                             }
-                            if menu_item(ui, true, "Abrir en panel izquierdo", "") {
+                            if menu_item(ui, true, tr("Abrir en panel izquierdo"), "") {
                                 act = Some(TreeAction::OpenDbInPane(id.clone(), d.clone(), 0));
                             }
-                            if menu_item(ui, true, "Abrir en panel derecho", "") {
+                            if menu_item(ui, true, tr("Abrir en panel derecho"), "") {
                                 act = Some(TreeAction::OpenDbInPane(id.clone(), d.clone(), 1));
                             }
                             ui.separator();
-                            if menu_item(ui, true, "Editar Base de Datos", "") {
+                            if menu_item(ui, true, tr("Editar Base de Datos"), "") {
                                 act = Some(TreeAction::EditDb(id.clone(), d.clone()));
                             }
-                            if menu_item(ui, true, "Nueva Base de datos", "") {
+                            if menu_item(ui, true, tr("Nueva Base de datos"), "") {
                                 act = Some(TreeAction::NewDb(id.clone()));
                             }
-                            if menu_item(ui, true, "Eliminar Base de datos", "Del") {
+                            if menu_item(ui, true, tr("Eliminar Base de datos"), "Del") {
                                 act = Some(TreeAction::DropDb(id.clone(), d.clone()));
                             }
                             ui.separator();
-                            if menu_item(ui, true, "Nueva Tabla", "") {
+                            if menu_item(ui, true, tr("Nueva Tabla"), "") {
                                 act = Some(TreeAction::Obj(id.clone(), d.clone(), ObjAction::NewTable));
                             }
-                            if menu_item(ui, true, "Nueva Vista", "") {
+                            if menu_item(ui, true, tr("Nueva Vista"), "") {
                                 act = Some(TreeAction::Obj(id.clone(), d.clone(), ObjAction::NewObject("VIEW")));
                             }
-                            if menu_item(ui, true, "Nueva Consulta", "Ctrl+Q") {
+                            if menu_item(ui, true, tr("Nueva Consulta"), "Ctrl+Q") {
                                 act = Some(TreeAction::NewQuery(id.clone(), Some(d.clone())));
                             }
                             ui.separator();
-                            if menu_item(ui, can_paste, "Pegar solo estructura", "") {
+                            if menu_item(ui, can_paste, tr("Pegar solo estructura"), "") {
                                 act = Some(TreeAction::Paste(id.clone(), d.clone(), false));
                             }
-                            if menu_item(ui, can_paste, "Pegar estructura y datos", "") {
+                            if menu_item(ui, can_paste, tr("Pegar estructura y datos"), "") {
                                 act = Some(TreeAction::Paste(id.clone(), d.clone(), true));
                             }
                             ui.separator();
-                            if menu_item(ui, true, "Ejecutar Archivo SQL...", "") {
+                            if menu_item(ui, true, tr("Ejecutar Archivo SQL..."), "") {
                                 act = Some(TreeAction::RunSqlFile(id.clone(), Some(d.clone())));
                             }
-                            if menu_item(ui, true, "Archivo de volcado SQL...", "") {
+                            if menu_item(ui, true, tr("Archivo de volcado SQL..."), "") {
                                 act = Some(TreeAction::DumpDb(id.clone(), d.clone()));
                             }
-                            if menu_item(ui, open, "Exportar vistas, funciones y triggers a SQL...", "") {
+                            if menu_item(ui, open, tr("Exportar vistas, funciones y triggers a SQL..."), "") {
                                 act = Some(TreeAction::Obj(id.clone(), d.clone(), ObjAction::ExportObjectsSql(None, None)));
                             }
                             ui.separator();
-                            if menu_item(ui, true, "Actualizar", "F5") {
+                            if menu_item(ui, true, tr("Actualizar"), "F5") {
                                 act = Some(TreeAction::RefreshDb(id.clone(), d.clone()));
                             }
                         });
@@ -3638,7 +3634,7 @@ impl NavicraftApp {
                 let (_, rest_resp) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), rest_h), Sense::click());
                 rest_resp.context_menu(|ui| {
-                    if menu_item(ui, true, "Nueva conexión", "") {
+                    if menu_item(ui, true, tr("Nueva conexión"), "") {
                         act = Some(TreeAction::NewConn);
                     }
                 });
@@ -3664,7 +3660,7 @@ impl NavicraftApp {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.sidebar_search)
                             .desired_width(ui.available_width() - 22.0)
-                            .hint_text("Búsqueda"),
+                            .hint_text(tr("Búsqueda")),
                     );
                 });
             });
@@ -3714,13 +3710,13 @@ impl NavicraftApp {
                                     }
                                     text_resp.context_menu(|ui| {
                                         ui.set_min_width(200.0);
-                                        if menu_item(ui, idx > 0, "Cerrar", "Ctrl+W") {
+                                        if menu_item(ui, idx > 0, tr("Cerrar"), "Ctrl+W") {
                                             close_tab_idx = Some(idx);
                                         }
-                                        if menu_item(ui, true, "Cerrar otras pestañas", "") {
+                                        if menu_item(ui, true, tr("Cerrar otras pestañas"), "") {
                                             close_others = Some(idx);
                                         }
-                                        if menu_item(ui, true, "Cerrar todas las pestañas", "") {
+                                        if menu_item(ui, true, tr("Cerrar todas las pestañas"), "") {
                                             close_others = Some(0);
                                         }
                                     });
@@ -3802,107 +3798,107 @@ impl NavicraftApp {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     match kind {
                         ObjectKind::Table => {
-                            if action_button(ui, has_sel, 0, "Abrir Tabla").clicked() {
+                            if action_button(ui, has_sel, 0, tr("Abrir Tabla")).clicked() {
                                 action = Some(ObjAction::Open(s()));
                             }
-                            if action_button(ui, has_sel, 1, "Diseñar Tabla").clicked() {
+                            if action_button(ui, has_sel, 1, tr("Diseñar Tabla")).clicked() {
                                 action = Some(ObjAction::Design(s()));
                             }
-                            if action_button(ui, has_db, 2, "Nueva Tabla").clicked() {
+                            if action_button(ui, has_db, 2, tr("Nueva Tabla")).clicked() {
                                 action = Some(ObjAction::NewTable);
                             }
-                            if action_button(ui, has_sel, 3, "Eliminar Tabla").clicked() {
+                            if action_button(ui, has_sel, 3, tr("Eliminar Tabla")).clicked() {
                                 action = Some(ObjAction::Drop(s()));
                             }
-                            if action_button(ui, has_db, 4, "Asistente de Importación").clicked() {
+                            if action_button(ui, has_db, 4, tr("Asistente de Importación")).clicked() {
                                 action = Some(ObjAction::Import);
                             }
-                            if action_button(ui, has_sel, 5, "Asistente de Exportación").clicked() {
+                            if action_button(ui, has_sel, 5, tr("Asistente de Exportación")).clicked() {
                                 action = Some(ObjAction::Export(s()));
                             }
                         }
                         ObjectKind::View => {
-                            if action_button(ui, has_sel, 0, "Abrir Vista").clicked() {
+                            if action_button(ui, has_sel, 0, tr("Abrir Vista")).clicked() {
                                 action = Some(ObjAction::Open(s()));
                             }
-                            if action_button(ui, has_sel, 1, "Diseñar Vista").clicked() {
+                            if action_button(ui, has_sel, 1, tr("Diseñar Vista")).clicked() {
                                 action = Some(ObjAction::EditObject("VIEW", s()));
                             }
-                            if action_button(ui, has_db, 2, "Nueva Vista").clicked() {
+                            if action_button(ui, has_db, 2, tr("Nueva Vista")).clicked() {
                                 action = Some(ObjAction::NewObject("VIEW"));
                             }
-                            if action_button(ui, has_sel, 3, "Eliminar Vista").clicked() {
+                            if action_button(ui, has_sel, 3, tr("Eliminar Vista")).clicked() {
                                 action = Some(ObjAction::DropObject("VIEW", s()));
                             }
-                            if action_button(ui, has_sel, 5, "Asistente de Exportación").clicked() {
+                            if action_button(ui, has_sel, 5, tr("Asistente de Exportación")).clicked() {
                                 action = Some(ObjAction::Export(s()));
                             }
-                            if action_button(ui, has_db, 5, "Exportar a SQL").clicked() {
+                            if action_button(ui, has_db, 5, tr("Exportar a SQL")).clicked() {
                                 action = Some(ObjAction::ExportObjectsSql(Some(ObjectKind::View), sel.clone()));
                             }
                         }
                         ObjectKind::Function => {
-                            if action_button(ui, has_sel, 1, "Diseñar Función").clicked() {
+                            if action_button(ui, has_sel, 1, tr("Diseñar Función")).clicked() {
                                 action = Some(ObjAction::EditObject(sel_sub, s()));
                             }
-                            if action_button(ui, has_db, 2, "Nueva Función").clicked() {
+                            if action_button(ui, has_db, 2, tr("Nueva Función")).clicked() {
                                 action = Some(ObjAction::NewObject("FUNCTION"));
                             }
-                            if action_button(ui, has_db, 2, "Nuevo Procedimiento").clicked() {
+                            if action_button(ui, has_db, 2, tr("Nuevo Procedimiento")).clicked() {
                                 action = Some(ObjAction::NewObject("PROCEDURE"));
                             }
-                            if action_button(ui, has_sel, 3, "Eliminar Función").clicked() {
+                            if action_button(ui, has_sel, 3, tr("Eliminar Función")).clicked() {
                                 action = Some(ObjAction::DropObject(sel_sub, s()));
                             }
-                            if action_button(ui, has_sel, 14, "Ejecutar Función").clicked() {
+                            if action_button(ui, has_sel, 14, tr("Ejecutar Función")).clicked() {
                                 action = Some(ObjAction::RunRoutine(sel_sub, s()));
                             }
-                            if action_button(ui, has_db, 5, "Exportar a SQL").clicked() {
+                            if action_button(ui, has_db, 5, tr("Exportar a SQL")).clicked() {
                                 action = Some(ObjAction::ExportObjectsSql(Some(ObjectKind::Function), sel.clone()));
                             }
                         }
                         ObjectKind::Event => {
-                            if action_button(ui, has_sel, 1, "Diseñar Evento").clicked() {
+                            if action_button(ui, has_sel, 1, tr("Diseñar Evento")).clicked() {
                                 action = Some(ObjAction::EditObject("EVENT", s()));
                             }
-                            if action_button(ui, has_db, 2, "Nuevo Evento").clicked() {
+                            if action_button(ui, has_db, 2, tr("Nuevo Evento")).clicked() {
                                 action = Some(ObjAction::NewObject("EVENT"));
                             }
-                            if action_button(ui, has_sel, 3, "Eliminar Evento").clicked() {
+                            if action_button(ui, has_sel, 3, tr("Eliminar Evento")).clicked() {
                                 action = Some(ObjAction::DropObject("EVENT", s()));
                             }
                         }
                         ObjectKind::Trigger => {
-                            if action_button(ui, has_sel, 1, "Ver / Editar Trigger").clicked() {
+                            if action_button(ui, has_sel, 1, tr("Ver / Editar Trigger")).clicked() {
                                 action = Some(ObjAction::EditObject("TRIGGER", s()));
                             }
-                            if action_button(ui, has_db, 2, "Nuevo Trigger").clicked() {
+                            if action_button(ui, has_db, 2, tr("Nuevo Trigger")).clicked() {
                                 action = Some(ObjAction::NewObject("TRIGGER"));
                             }
-                            if action_button(ui, has_sel, 3, "Eliminar Trigger").clicked() {
+                            if action_button(ui, has_sel, 3, tr("Eliminar Trigger")).clicked() {
                                 action = Some(ObjAction::DropObject("TRIGGER", s()));
                             }
-                            if action_button(ui, has_sel, 0, "Diseñar Tabla").clicked() {
+                            if action_button(ui, has_sel, 0, tr("Diseñar Tabla")).clicked() {
                                 action = Some(ObjAction::DesignTriggerTable(s()));
                             }
-                            if action_button(ui, has_db, 5, "Exportar a SQL").clicked() {
+                            if action_button(ui, has_db, 5, tr("Exportar a SQL")).clicked() {
                                 action = Some(ObjAction::ExportObjectsSql(Some(ObjectKind::Trigger), sel.clone()));
                             }
                         }
                         ObjectKind::Query => {
-                            if action_button(ui, has_sel, 0, "Abrir Consulta").clicked() {
+                            if action_button(ui, has_sel, 0, tr("Abrir Consulta")).clicked() {
                                 action = Some(ObjAction::OpenQuery(s()));
                             }
-                            if action_button(ui, true, 2, "Nueva Consulta").clicked() {
+                            if action_button(ui, true, 2, tr("Nueva Consulta")).clicked() {
                                 action = Some(ObjAction::NewQuery);
                             }
-                            if action_button(ui, has_sel, 1, "Renombrar Consulta").clicked() {
+                            if action_button(ui, has_sel, 1, tr("Renombrar Consulta")).clicked() {
                                 action = Some(ObjAction::RenameQuery(s()));
                             }
-                            if action_button(ui, has_sel, 3, "Eliminar Consulta").clicked() {
+                            if action_button(ui, has_sel, 3, tr("Eliminar Consulta")).clicked() {
                                 action = Some(ObjAction::DropQuery(s()));
                             }
-                            if action_button(ui, has_sel, 5, "Exportar a SQL").clicked() {
+                            if action_button(ui, has_sel, 5, tr("Exportar a SQL")).clicked() {
                                 action = Some(ObjAction::ExportQuerySql(s()));
                             }
                         }
@@ -3915,35 +3911,35 @@ impl NavicraftApp {
                             let sel_acc = sel.clone().filter(|_| ok);
                             let has = sel_acc.is_some();
                             if !self.show_roles {
-                                if action_button(ui, has, 1, "Editar Usuario").clicked() {
+                                if action_button(ui, has, 1, tr("Editar Usuario")).clicked() {
                                     action = Some(ObjAction::EditAccount(s()));
                                 }
-                                if action_button(ui, ok, 2, "Nuevo Usuario").clicked() {
+                                if action_button(ui, ok, 2, tr("Nuevo Usuario")).clicked() {
                                     action = Some(ObjAction::NewAccount(false));
                                 }
-                                if action_button(ui, has, 3, "Eliminar Usuario").clicked() {
+                                if action_button(ui, has, 3, tr("Eliminar Usuario")).clicked() {
                                     action = Some(ObjAction::DropAccount(s()));
                                 }
                             } else {
-                                if action_button(ui, has, 1, "Editar Rol").clicked() {
+                                if action_button(ui, has, 1, tr("Editar Rol")).clicked() {
                                     action = Some(ObjAction::EditAccount(s()));
                                 }
-                                if action_button(ui, ok && roles_ok, 2, "Nuevo Rol").clicked() {
+                                if action_button(ui, ok && roles_ok, 2, tr("Nuevo Rol")).clicked() {
                                     action = Some(ObjAction::NewAccount(true));
                                 }
-                                if action_button(ui, has, 3, "Eliminar Rol").clicked() {
+                                if action_button(ui, has, 3, tr("Eliminar Rol")).clicked() {
                                     action = Some(ObjAction::DropAccount(s()));
                                 }
                             }
-                            if action_button(ui, has, 10, "Gestión de privilegios").clicked() {
+                            if action_button(ui, has, 10, tr("Gestión de privilegios")).clicked() {
                                 action = Some(ObjAction::AccountPrivs(s()));
                             }
                             ui.separator();
                             let mut roles = self.show_roles;
-                            if ui.selectable_label(!roles, "Usuarios").clicked() {
+                            if ui.selectable_label(!roles, tr("Usuarios")).clicked() {
                                 roles = false;
                             }
-                            if ui.add_enabled(roles_ok || !ok, egui::SelectableLabel::new(roles, "Roles")).clicked() {
+                            if ui.add_enabled(roles_ok || !ok, egui::SelectableLabel::new(roles, tr("Roles"))).clicked() {
                                 roles = true;
                             }
                             if roles != self.show_roles {
@@ -3975,7 +3971,7 @@ impl NavicraftApp {
                                 egui::TextEdit::singleline(&mut self.object_search)
                                     .id(egui::Id::new(("object_search_box", self.pane_side)))
                                     .desired_width(150.0)
-                                    .hint_text("Filtrar objetos... (Ctrl+F)"),
+                                    .hint_text(tr("Filtrar objetos... (Ctrl+F)")),
                             );
                             if std::mem::take(&mut self.focus_object_search) {
                                 resp.request_focus();
@@ -4001,9 +3997,9 @@ impl NavicraftApp {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 let msg = if self.pg_selected() {
-                    "La gestión de usuarios y roles está disponible para MySQL y MariaDB."
+                    tr("La gestión de usuarios y roles está disponible para MySQL y MariaDB.")
                 } else {
-                    "Abre una conexión (doble clic en el árbol) para ver sus usuarios y roles."
+                    tr("Abre una conexión (doble clic en el árbol) para ver sus usuarios y roles.")
                 };
                 ui.label(RichText::new(msg).color(theme::TEXT_MUTED()));
             });
@@ -4013,7 +4009,7 @@ impl NavicraftApp {
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
                 ui.label(
-                    RichText::new("Abre una base de datos (doble clic en el árbol) para ver sus objetos.")
+                    RichText::new(tr("Abre una base de datos (doble clic en el árbol) para ver sus objetos."))
                         .color(theme::TEXT_MUTED()),
                 );
             });
@@ -4052,14 +4048,14 @@ impl NavicraftApp {
             };
             match kind {
                 ObjectKind::View => (
-                    vec!["Nombre", "Comentario"],
+                    vec![tr("Nombre"), tr("Comentario")],
                     o.views
                         .iter()
                         .map(|v| (v.name.clone(), "", vec![v.name.clone(), v.comment.clone()]))
                         .collect(),
                 ),
                 ObjectKind::Function => (
-                    vec!["Nombre", "Tipo", "Retorno", "Definidor", "Modificado", "Comentario"],
+                    vec![tr("Nombre"), tr("Tipo"), tr("Retorno"), tr("Definidor"), tr("Modificado"), tr("Comentario")],
                     o.routines
                         .iter()
                         .map(|r| {
@@ -4080,7 +4076,7 @@ impl NavicraftApp {
                         .collect(),
                 ),
                 ObjectKind::Event => (
-                    vec!["Nombre", "Estado", "Tipo", "Ejecución", "Comentario"],
+                    vec![tr("Nombre"), tr("Estado"), tr("Tipo"), tr("Ejecución"), tr("Comentario")],
                     o.events
                         .iter()
                         .map(|e| {
@@ -4099,7 +4095,7 @@ impl NavicraftApp {
                         .collect(),
                 ),
                 ObjectKind::Trigger => (
-                    vec!["Nombre", "Tabla", "Momento", "Evento", "Orden", "Definidor", "Creado"],
+                    vec![tr("Nombre"), tr("Tabla"), tr("Momento"), tr("Evento"), tr("Orden"), tr("Definidor"), tr("Creado")],
                     o.triggers
                         .iter()
                         .map(|t| {
@@ -4120,14 +4116,14 @@ impl NavicraftApp {
                         .collect(),
                 ),
                 ObjectKind::Query => (
-                    vec!["Nombre", "Fecha Modificada (UTC)", "Tamaño"],
+                    vec![tr("Nombre"), tr("Fecha Modificada (UTC)"), tr("Tamaño")],
                     o.queries
                         .iter()
                         .map(|q| {
                             (
                                 q.name.clone(),
                                 "",
-                                vec![q.name.clone(), q.modified.clone(), format!("{} bytes", q.size)],
+                                vec![q.name.clone(), q.modified.clone(), tf!("{} bytes", q.size)],
                             )
                         })
                         .collect(),
@@ -4276,13 +4272,13 @@ impl NavicraftApp {
         let mut new_sort = self.obj_sort;
 
         let all_headers = [
-            "Nombre",
-            "Valor de Auto Increm",
-            "Fecha Modificada",
-            "Longitud de Datos",
-            "Tipo de Tabla",
-            "Filas",
-            "Comentario",
+            tr("Nombre"),
+            tr("Valor de Auto Increm"),
+            tr("Fecha Modificada"),
+            tr("Longitud de Datos"),
+            tr("Tipo de Tabla"),
+            tr("Filas"),
+            tr("Comentario"),
         ];
         let vis: Vec<usize> = (0..7).filter(|&i| i == 0 || self.settings.visible_cols[i]).collect();
         let headers: Vec<&str> = vis.iter().map(|&i| all_headers[i]).collect();
@@ -4406,11 +4402,11 @@ impl NavicraftApp {
                         }
                         if let Some(other) = &other_db {
                             ui.separator();
-                            ui.label(RichText::new(format!("Al otro panel ({other})")).size(11.0).color(theme::TEXT_MUTED()));
-                            if menu_item(ui, true, "Copiar estructura y datos", "") {
+                            ui.label(RichText::new(tf!("Al otro panel ({})", other)).size(11.0).color(theme::TEXT_MUTED()));
+                            if menu_item(ui, true, tr("Copiar estructura y datos"), "") {
                                 action = Some(ObjAction::CopyToOtherPane(t.clone(), true));
                             }
-                            if menu_item(ui, true, "Copiar solo estructura", "") {
+                            if menu_item(ui, true, tr("Copiar solo estructura"), "") {
                                 action = Some(ObjAction::CopyToOtherPane(t.clone(), false));
                             }
                         }
@@ -4589,7 +4585,7 @@ impl NavicraftApp {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("type_ahead")));
         let color = if self.type_ahead_miss { theme::rgb(190, 40, 40) } else { theme::TEXT_PRIMARY() };
         let galley = painter.layout_no_wrap(
-            format!("Ir a: {}", self.type_ahead),
+            tf!("Ir a: {}", self.type_ahead),
             egui::FontId::proportional(12.5),
             color,
         );
@@ -4672,14 +4668,14 @@ impl NavicraftApp {
 
     fn handle_account_action(&mut self, ctx: &egui::Context, action: ObjAction) {
         let Some(cid) = self.accounts_conn() else {
-            self.set_status("Abre una conexión MySQL / MariaDB.", true);
+            self.set_status(tr("Abre una conexión MySQL / MariaDB."), true);
             return;
         };
         match action {
             ObjAction::RefreshAccounts => self.load_accounts(ctx, &cid),
             ObjAction::NewAccount(role) => self.open_account_editor(ctx, &cid, None, role, AcctTab::General),
             ObjAction::EditAccount(l) | ObjAction::AccountPrivs(l) if self.find_account(&cid, &l).is_none() => {
-                self.set_status(format!("No se encontró la cuenta {l}."), true);
+                self.set_status(tf!("No se encontró la cuenta {}.", l), true);
             }
             ObjAction::EditAccount(l) => {
                 let acc = self.find_account(&cid, &l);
@@ -4693,15 +4689,15 @@ impl NavicraftApp {
             }
             ObjAction::DropAccount(l) => {
                 let Some(acc) = self.find_account(&cid, &l) else { return };
-                let what = if acc.is_role { "el rol" } else { "el usuario" };
+                let what = if acc.is_role { tr("el rol") } else { tr("el usuario") };
                 self.confirm = Some(ConfirmModal {
-                    title: if acc.is_role { "Eliminar Rol".into() } else { "Eliminar Usuario".into() },
-                    message: format!("¿Seguro que quieres eliminar {what} «{}»? Esta acción no se puede deshacer.", acc.label()),
+                    title: if acc.is_role { tr("Eliminar Rol").into() } else { tr("Eliminar Usuario").into() },
+                    message: tf!("¿Seguro que quieres eliminar {} «{}»? Esta acción no se puede deshacer.", what, acc.label()),
                     action: ConfirmAction::Sql {
                         conn_id: cid.clone(),
                         db: None,
                         stmts: vec![users::drop_sql(&acc)],
-                        ok_msg: format!("Cuenta {} eliminada.", acc.label()),
+                        ok_msg: tf!("Cuenta {} eliminada.", acc.label()),
                         after: AfterJob::Accounts(cid),
                     },
                 });
@@ -4795,7 +4791,7 @@ impl NavicraftApp {
         let Some(pool) = self.pool_of(&cid) else {
             if let Some(ed) = self.account_editor(tab_id) {
                 ed.loading = false;
-                ed.error = Some("La conexión no está abierta.".into());
+                ed.error = Some(tr("La conexión no está abierta.").into());
             }
             return;
         };
@@ -4846,7 +4842,7 @@ impl NavicraftApp {
         let Some(pool) = self.pool_of(&cid) else {
             if let Some(ed) = self.account_editor(tab_id) {
                 ed.saving = false;
-                ed.error = Some("La conexión no está abierta.".into());
+                ed.error = Some(tr("La conexión no está abierta.").into());
             }
             return;
         };
@@ -4860,7 +4856,7 @@ impl NavicraftApp {
                     match res {
                         Ok(()) => {
                             ed.account = Some(new_acc);
-                            app.set_status(format!("Cuenta {label} guardada."), false);
+                            app.set_status(tf!("Cuenta {} guardada.", label), false);
                             app.reload_account_tab(ctx, tab_id);
                             app.load_accounts(ctx, &cid);
                         }
@@ -4905,9 +4901,9 @@ impl NavicraftApp {
         let items = self.visible_accounts();
         let roles = self.show_roles;
         let headers: Vec<&str> = if roles {
-            vec!["Nombre"]
+            vec![tr("Nombre")]
         } else {
-            vec!["Nombre", "Usuario", "Host", "Plugin", "Bloqueada"]
+            vec![tr("Nombre"), tr("Usuario"), tr("Host"), tr("Plugin"), tr("Bloqueada")]
         };
         let account_cells = |a: &Account| -> Vec<String> {
             let label = a.label();
@@ -4919,7 +4915,7 @@ impl NavicraftApp {
                     a.name.clone(),
                     a.host.clone(),
                     a.plugin.clone(),
-                    if a.locked { "Sí".into() } else { "No".into() },
+                    if a.locked { tr("Sí").into() } else { tr("No").into() },
                 ]
             }
         };
@@ -4974,9 +4970,9 @@ impl NavicraftApp {
                     resp.context_menu(|ui| {
                         ui.set_min_width(200.0);
                         let (e, n, d) = if roles {
-                            ("Editar Rol", "Nuevo Rol", "Eliminar Rol")
+                            (tr("Editar Rol"), tr("Nuevo Rol"), tr("Eliminar Rol"))
                         } else {
-                            ("Editar Usuario", "Nuevo Usuario", "Eliminar Usuario")
+                            (tr("Editar Usuario"), tr("Nuevo Usuario"), tr("Eliminar Usuario"))
                         };
                         if menu_item(ui, true, e, "") {
                             action = Some(ObjAction::EditAccount(label.clone()));
@@ -4984,18 +4980,18 @@ impl NavicraftApp {
                         if menu_item(ui, true, n, "") {
                             action = Some(ObjAction::NewAccount(roles));
                         }
-                        if menu_item(ui, true, d, "Supr") {
+                        if menu_item(ui, true, d, tr("Supr")) {
                             action = Some(ObjAction::DropAccount(label.clone()));
                         }
                         ui.separator();
-                        if menu_item(ui, true, "Gestión de privilegios", "") {
+                        if menu_item(ui, true, tr("Gestión de privilegios"), "") {
                             action = Some(ObjAction::AccountPrivs(label.clone()));
                         }
-                        if menu_item(ui, true, "Copiar nombre", "") {
+                        if menu_item(ui, true, tr("Copiar nombre"), "") {
                             ui.ctx().copy_text(label.clone());
                         }
                         ui.separator();
-                        if menu_item(ui, true, "Actualizar", "F5") {
+                        if menu_item(ui, true, tr("Actualizar"), "F5") {
                             action = Some(ObjAction::RefreshAccounts);
                         }
                     });
@@ -5007,11 +5003,11 @@ impl NavicraftApp {
                 }
                 rest.context_menu(|ui| {
                     ui.set_min_width(180.0);
-                    let n = if roles { "Nuevo Rol" } else { "Nuevo Usuario" };
+                    let n = if roles { tr("Nuevo Rol") } else { tr("Nuevo Usuario") };
                     if menu_item(ui, true, n, "") {
                         action = Some(ObjAction::NewAccount(roles));
                     }
-                    if menu_item(ui, true, "Actualizar", "F5") {
+                    if menu_item(ui, true, tr("Actualizar"), "F5") {
                         action = Some(ObjAction::RefreshAccounts);
                     }
                 });
@@ -5072,17 +5068,17 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if action_button(ui, true, 6, "Filtro").clicked() {
+                        if action_button(ui, true, 6, tr("Filtro")).clicked() {
                             *show_filter = !*show_filter;
                         }
-                        if action_button(ui, true, 7, "Clasificar").clicked() {
+                        if action_button(ui, true, 7, tr("Clasificar")).clicked() {
                             *show_filter = true;
                         }
                         ui.separator();
-                        if action_button(ui, true, 4, "Importar").clicked() {
+                        if action_button(ui, true, 4, tr("Importar")).clicked() {
                             import = Some((conn_id.clone(), db.clone(), table.clone()));
                         }
-                        if action_button(ui, true, 5, "Exportar").clicked() {
+                        if action_button(ui, true, 5, tr("Exportar")).clicked() {
                             export = Some((
                                 conn_id.clone(),
                                 db.clone(),
@@ -5104,24 +5100,24 @@ impl NavicraftApp {
                             let r1 = ui.add(
                                 egui::TextEdit::singleline(where_clause)
                                     .desired_width(300.0)
-                                    .hint_text("ej. id > 10 AND nombre LIKE 'a%'"),
+                                    .hint_text(tr("ej. id > 10 AND nombre LIKE 'a%'")),
                             );
                             ui.label(RichText::new("ORDER BY").size(12.0).strong());
                             let r2 = ui.add(
                                 egui::TextEdit::singleline(order_by)
                                     .desired_width(180.0)
-                                    .hint_text("ej. `id` DESC"),
+                                    .hint_text(tr("ej. `id` DESC")),
                             );
                             let enter = ui.input(|i| i.key_pressed(Key::Enter));
                             if (r1.lost_focus() || r2.lost_focus()) && enter {
                                 *page = 0;
                                 want_reload = true;
                             }
-                            if ui.button("Aplicar").clicked() {
+                            if ui.button(tr("Aplicar")).clicked() {
                                 *page = 0;
                                 want_reload = true;
                             }
-                            if ui.button("Quitar").clicked() {
+                            if ui.button(tr("Quitar")).clicked() {
                                 where_clause.clear();
                                 order_by.clear();
                                 *show_filter = false;
@@ -5187,34 +5183,34 @@ impl NavicraftApp {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let has_grid = grid.is_some();
                         let has_sel = grid.as_ref().and_then(|g| g.sel_row).is_some();
-                        if small_icon_button(ui, 0, has_grid, "Añadir registro").clicked() {
+                        if small_icon_button(ui, 0, has_grid, tr("Añadir registro")).clicked() {
                             if let Some(g) = grid.as_mut() {
                                 g.add_row();
                             }
                         }
-                        if small_icon_button(ui, 1, has_sel, "Eliminar registro").clicked() {
+                        if small_icon_button(ui, 1, has_sel, tr("Eliminar registro")).clicked() {
                             if let Some(g) = grid.as_mut() {
                                 g.remove_selected();
                             }
                         }
-                        if small_icon_button(ui, 2, dirty && !*saving, "Aplicar cambios (Ctrl+S)").clicked() {
+                        if small_icon_button(ui, 2, dirty && !*saving, tr("Aplicar cambios (Ctrl+S)")).clicked() {
                             save = true;
                         }
-                        if small_icon_button(ui, 3, dirty, "Descartar cambios").clicked() {
+                        if small_icon_button(ui, 3, dirty, tr("Descartar cambios")).clicked() {
                             if let Some(g) = grid.as_mut() {
                                 g.discard();
                             }
                         }
-                        if small_icon_button(ui, 4, true, "Actualizar (F5)").clicked() {
+                        if small_icon_button(ui, 4, true, tr("Actualizar (F5)")).clicked() {
                             want_reload = true;
                         }
                         ui.add_space(8.0);
                         let info = if *saving {
-                            "Guardando cambios...".to_string()
+                            tr("Guardando cambios...").to_string()
                         } else if *loading {
-                            "Cargando...".to_string()
+                            tr("Cargando...").to_string()
                         } else if dirty {
-                            "Cambios sin guardar".to_string()
+                            tr("Cambios sin guardar").to_string()
                         } else {
                             grid.as_ref().map(|g| g.selection_label()).unwrap_or_default()
                         };
@@ -5232,7 +5228,7 @@ impl NavicraftApp {
                                 let abs = *page * *page_size + cur as u64;
                                 let at_first = abs == 0;
                                 let at_last = rows_len == 0 || (cur + 1 >= rows_len && *page >= last);
-                                if small_icon_button(ui, 8, !at_last, "Último registro").clicked() {
+                                if small_icon_button(ui, 8, !at_last, tr("Último registro")).clicked() {
                                     if *page == last {
                                         if let Some(g) = grid.as_mut() {
                                             g.go_to_row(rows_len - 1);
@@ -5243,7 +5239,7 @@ impl NavicraftApp {
                                         want_reload = true;
                                     }
                                 }
-                                if small_icon_button(ui, 7, !at_last, "Registro siguiente").clicked() {
+                                if small_icon_button(ui, 7, !at_last, tr("Registro siguiente")).clicked() {
                                     if cur + 1 < rows_len {
                                         if let Some(g) = grid.as_mut() {
                                             g.go_to_row(cur + 1);
@@ -5254,7 +5250,7 @@ impl NavicraftApp {
                                         want_reload = true;
                                     }
                                 }
-                                if small_icon_button(ui, 6, !at_first, "Registro anterior").clicked() {
+                                if small_icon_button(ui, 6, !at_first, tr("Registro anterior")).clicked() {
                                     if cur > 0 {
                                         if let Some(g) = grid.as_mut() {
                                             g.go_to_row(cur - 1);
@@ -5265,7 +5261,7 @@ impl NavicraftApp {
                                         want_reload = true;
                                     }
                                 }
-                                if small_icon_button(ui, 5, !at_first, "Primer registro").clicked() {
+                                if small_icon_button(ui, 5, !at_first, tr("Primer registro")).clicked() {
                                     if *page == 0 {
                                         if let Some(g) = grid.as_mut() {
                                             g.go_to_row(0);
@@ -5278,18 +5274,18 @@ impl NavicraftApp {
                                 }
                                 ui.add_space(10.0);
                                 let text = if rows_len == 0 {
-                                    "Sin registros".to_string()
+                                    tr("Sin registros").to_string()
                                 } else {
-                                    format!("Registro {} de {total}", abs + 1)
+                                    tf!("Registro {} de {}", abs + 1, total)
                                 };
                                 ui.label(RichText::new(text).size(12.0).color(theme::TEXT_MUTED()));
                                 return;
                             }
-                            if small_icon_button(ui, 8, *page < last, "Última página").clicked() {
+                            if small_icon_button(ui, 8, *page < last, tr("Última página")).clicked() {
                                 *page = last;
                                 want_reload = true;
                             }
-                            if small_icon_button(ui, 7, *page < last, "Página siguiente").clicked() {
+                            if small_icon_button(ui, 7, *page < last, tr("Página siguiente")).clicked() {
                                 *page += 1;
                                 want_reload = true;
                             }
@@ -5303,27 +5299,19 @@ impl NavicraftApp {
                                 *page = shown - 1;
                                 want_reload = true;
                             }
-                            if small_icon_button(ui, 6, *page > 0, "Página anterior").clicked() {
+                            if small_icon_button(ui, 6, *page > 0, tr("Página anterior")).clicked() {
                                 *page = page.saturating_sub(1);
                                 want_reload = true;
                             }
-                            if small_icon_button(ui, 5, *page > 0, "Primera página").clicked() {
+                            if small_icon_button(ui, 5, *page > 0, tr("Primera página")).clicked() {
                                 *page = 0;
                                 want_reload = true;
                             }
                             ui.add_space(10.0);
                             let rows_len = grid.as_ref().map(|g| g.rows.len()).unwrap_or(0);
                             let text = match grid.as_ref().and_then(|g| g.sel_row) {
-                                Some(r) => format!(
-                                    "Registro {} de {} en la página {}",
-                                    r + 1,
-                                    rows_len,
-                                    *page + 1
-                                ),
-                                None => format!(
-                                    "{rows_len} registros en la página {} · {total} en total",
-                                    *page + 1
-                                ),
+                                Some(r) => tf!("Registro {} de {} en la página {}", r + 1, rows_len, *page + 1),
+                                None => tf!("{} registros en la página {} · {} en total", rows_len, *page + 1, total),
                             };
                             ui.label(RichText::new(text).size(12.0).color(theme::TEXT_MUTED()));
                         });
@@ -5333,7 +5321,7 @@ impl NavicraftApp {
             if want_reload {
                 if dirty {
                     status = Some((
-                        "Hay cambios sin guardar: aplícalos (✓) o descártalos (✕) antes de recargar.".into(),
+                        tr("Hay cambios sin guardar: aplícalos (✓) o descártalos (✕) antes de recargar.").into(),
                         true,
                     ));
                     // The page doesn't change while there are pending edits.
@@ -5418,32 +5406,32 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if action_button(ui, sql.is_some() && !*saving, 8, "Guardar").clicked() {
+                        if action_button(ui, sql.is_some() && !*saving, 8, tr("Guardar")).clicked() {
                             save = true;
                         }
                         ui.separator();
-                        if action_button(ui, true, 2, "Añadir Campo").clicked() {
+                        if action_button(ui, true, 2, tr("Añadir Campo")).clicked() {
                             ed.apply(ColAction::Add);
                             *sub_tab = DesignSubTab::Columns;
                         }
-                        if action_button(ui, true, 9, "Insertar Campo").clicked() {
+                        if action_button(ui, true, 9, tr("Insertar Campo")).clicked() {
                             ed.apply(ColAction::Insert);
                             *sub_tab = DesignSubTab::Columns;
                         }
-                        if action_button(ui, has_sel, 3, "Eliminar Campo").clicked() {
+                        if action_button(ui, has_sel, 3, tr("Eliminar Campo")).clicked() {
                             ed.apply(ColAction::Remove);
                         }
-                        if action_button(ui, has_sel, 10, "Clave Primaria").clicked() {
+                        if action_button(ui, has_sel, 10, tr("Clave Primaria")).clicked() {
                             ed.apply(ColAction::TogglePk);
                         }
-                        if action_button(ui, has_sel, 11, "Subir").clicked() {
+                        if action_button(ui, has_sel, 11, tr("Subir")).clicked() {
                             ed.apply(ColAction::Up);
                         }
-                        if action_button(ui, has_sel, 12, "Bajar").clicked() {
+                        if action_button(ui, has_sel, 12, tr("Bajar")).clicked() {
                             ed.apply(ColAction::Down);
                         }
                         ui.separator();
-                        if action_button(ui, sql.is_some() && !ed.is_new(), 13, "Descartar cambios").clicked() {
+                        if action_button(ui, sql.is_some() && !ed.is_new(), 13, tr("Descartar cambios")).clicked() {
                             reload = true;
                         }
                     });
@@ -5454,14 +5442,14 @@ impl NavicraftApp {
                 .inner_margin(Margin::symmetric(8.0, 4.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("Nombre de tabla:");
+                        ui.label(tr("Nombre de tabla:"));
                         ui.add(
                             egui::TextEdit::singleline(&mut ed.table_name)
                                 .desired_width(200.0)
                                 .hint_text("nombre_de_tabla"),
                         );
                         if !ed.pg {
-                            ui.label("Motor:");
+                            ui.label(tr("Motor:"));
                             ComboBox::from_id_salt(("design_engine", tab_id))
                                 .selected_text(ed.engine.clone())
                                 .width(110.0)
@@ -5473,29 +5461,29 @@ impl NavicraftApp {
                         }
                         if *saving {
                             ui.spinner();
-                            ui.label("Guardando...");
+                            ui.label(tr("Guardando..."));
                         } else if sql.is_some() {
                             ui.label(
-                                RichText::new("● cambios sin guardar")
+                                RichText::new(tr("● cambios sin guardar"))
                                     .size(11.5)
                                     .color(theme::rgb(196, 120, 20)),
                             );
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.selectable_value(sub_tab, DesignSubTab::Columns, "Campos");
-                        ui.selectable_value(sub_tab, DesignSubTab::Indexes, "Índices");
+                        ui.selectable_value(sub_tab, DesignSubTab::Columns, tr("Campos"));
+                        ui.selectable_value(sub_tab, DesignSubTab::Indexes, tr("Índices"));
                         if !ed.pg {
                             let n = |label: &str, k: usize| if k == 0 { label.to_string() } else { format!("{label} ({k})") };
-                            ui.selectable_value(sub_tab, DesignSubTab::ForeignKeys, n("Claves foráneas", ed.fks.len()));
-                            ui.selectable_value(sub_tab, DesignSubTab::Checks, n("Comprobaciones", ed.checks.len()));
-                            ui.selectable_value(sub_tab, DesignSubTab::Triggers, n("Triggers", ed.trigs.len()));
-                            ui.selectable_value(sub_tab, DesignSubTab::Options, "Opciones");
-                            ui.selectable_value(sub_tab, DesignSubTab::Comment, "Comentario");
+                            ui.selectable_value(sub_tab, DesignSubTab::ForeignKeys, n(tr("Claves foráneas"), ed.fks.len()));
+                            ui.selectable_value(sub_tab, DesignSubTab::Checks, n(tr("Comprobaciones"), ed.checks.len()));
+                            ui.selectable_value(sub_tab, DesignSubTab::Triggers, n(tr("Triggers"), ed.trigs.len()));
+                            ui.selectable_value(sub_tab, DesignSubTab::Options, tr("Opciones"));
+                            ui.selectable_value(sub_tab, DesignSubTab::Comment, tr("Comentario"));
                         }
-                        ui.selectable_value(sub_tab, DesignSubTab::Preview, "Vista previa SQL");
+                        ui.selectable_value(sub_tab, DesignSubTab::Preview, tr("Vista previa SQL"));
                         if design.is_some() {
-                            ui.selectable_value(sub_tab, DesignSubTab::Ddl, "DDL actual");
+                            ui.selectable_value(sub_tab, DesignSubTab::Ddl, tr("DDL actual"));
                         }
                     });
                 });
@@ -5510,7 +5498,7 @@ impl NavicraftApp {
                 DesignSubTab::Options => ed.show_options(ui),
                 DesignSubTab::Comment => ed.show_comment(ui),
                 DesignSubTab::Preview => {
-                    let mut text = sql.unwrap_or_else(|| "-- Sin cambios".to_string());
+                    let mut text = sql.unwrap_or_else(|| tr("-- Sin cambios").to_string());
                     ScrollArea::both().id_salt(("design_preview", tab_id)).show(ui, |ui| {
                         ui.add(
                             egui::TextEdit::multiline(&mut text)
@@ -5624,9 +5612,9 @@ impl NavicraftApp {
                             .add_enabled(
                                 !*running,
                                 egui::Button::new(if *running {
-                                    "Ejecutando..."
+                                    tr("Ejecutando...")
                                 } else {
-                                    "▶ Ejecutar (Ctrl+R)"
+                                    tr("▶ Ejecutar (Ctrl+R)")
                                 })
                                 .fill(theme::ACCENT_BLUE()),
                             )
@@ -5634,25 +5622,25 @@ impl NavicraftApp {
                         {
                             should_run = true;
                         }
-                        if ui.button("Limpiar").clicked() {
+                        if ui.button(tr("Limpiar")).clicked() {
                             sql.clear();
                             *result = None;
                             *grid = None;
                         }
-                        if ui.button("Guardar").on_hover_text("Guardar consulta (Ctrl+S)").clicked() {
+                        if ui.button(tr("Guardar")).on_hover_text(tr("Guardar consulta (Ctrl+S)")).clicked() {
                             save_query = Some(false);
                         }
-                        if ui.button("Guardar como...").clicked() {
+                        if ui.button(tr("Guardar como...")).clicked() {
                             save_query = Some(true);
                         }
 
                         ui.separator();
-                        ui.label("Conexión:");
+                        ui.label(tr("Conexión:"));
                         let current_conn_label = conn_id
                             .as_deref()
                             .and_then(|id| conn_options.iter().find(|(cid, _)| cid == id))
                             .map(|(_, n)| n.as_str())
-                            .unwrap_or("(seleccionar)");
+                            .unwrap_or(tr("(seleccionar)"));
                         ComboBox::from_id_salt(("query_conn", tab_id))
                             .selected_text(current_conn_label)
                             .width(150.0)
@@ -5670,13 +5658,13 @@ impl NavicraftApp {
                                 }
                             });
 
-                        ui.label("Base de datos:");
+                        ui.label(tr("Base de datos:"));
                         let dbs = conn_id
                             .as_deref()
                             .and_then(|id| active_dbs.get(id))
                             .cloned()
                             .unwrap_or_default();
-                        let current_db_label = db.as_deref().unwrap_or("(ninguna)");
+                        let current_db_label = db.as_deref().unwrap_or(tr("(ninguna)"));
                         ComboBox::from_id_salt(("query_db", tab_id))
                             .selected_text(current_db_label)
                             .width(150.0)
@@ -5744,13 +5732,13 @@ impl NavicraftApp {
                     }
                     editor.context_menu(|ui| {
                         ui.set_min_width(200.0);
-                        if menu_item(ui, !*running, "Ejecutar", "Ctrl+R") {
+                        if menu_item(ui, !*running, tr("Ejecutar"), "Ctrl+R") {
                             should_run = true;
                         }
-                        if menu_item(ui, true, "Copiar todo", "") {
+                        if menu_item(ui, true, tr("Copiar todo"), "") {
                             ui.ctx().copy_text(sql.clone());
                         }
-                        if menu_item(ui, true, "Limpiar", "") {
+                        if menu_item(ui, true, tr("Limpiar"), "") {
                             sql.clear();
                         }
                     });
@@ -5773,7 +5761,7 @@ impl NavicraftApp {
                     if hot { theme::ACCENT_BLUE() } else { theme::TEXT_MUTED() },
                 );
             }
-            let bar_resp = bar_resp.on_hover_text("Arrastra para cambiar la altura del editor (doble clic: altura por defecto)");
+            let bar_resp = bar_resp.on_hover_text(tr("Arrastra para cambiar la altura del editor (doble clic: altura por defecto)"));
             if bar_resp.dragged() {
                 editor_h = (editor_h + bar_resp.drag_delta().y).clamp(60.0, max_h);
             }
@@ -5797,8 +5785,8 @@ impl NavicraftApp {
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if let Some(g) = grid.as_ref() {
-                                if action_button(ui, !g.rows.is_empty(), 5, "Exportar")
-                                    .on_hover_text("Exportar el resultado (texto, CSV o Excel)")
+                                if action_button(ui, !g.rows.is_empty(), 5, tr("Exportar"))
+                                    .on_hover_text(tr("Exportar el resultado (texto, CSV o Excel)"))
                                     .clicked()
                                 {
                                     export_req = Some((
@@ -5820,7 +5808,7 @@ impl NavicraftApp {
                                 if !order.is_empty() {
                                     ui.separator();
                                     ui.label(
-                                        RichText::new("Ordenado aquí; al ejecutar de nuevo vuelve el orden de la consulta")
+                                        RichText::new(tr("Ordenado aquí; al ejecutar de nuevo vuelve el orden de la consulta"))
                                             .size(11.5)
                                             .color(theme::TEXT_MUTED()),
                                     );
@@ -5840,7 +5828,7 @@ impl NavicraftApp {
                 ui.horizontal(|ui| {
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Escribe tu consulta SQL y pulsa ▶ Ejecutar (o Ctrl+R / Ctrl+Enter). Al escribir se sugieren instrucciones, bases de datos, tablas, alias y, tras «tabla.» o «alias.», sus campos.")
+                        RichText::new(tr("Escribe tu consulta SQL y pulsa ▶ Ejecutar (o Ctrl+R / Ctrl+Enter). Al escribir se sugieren instrucciones, bases de datos, tablas, alias y, tras «tabla.» o «alias.», sus campos."))
                             .color(theme::TEXT_MUTED())
                             .size(12.0),
                     );
@@ -5875,21 +5863,21 @@ impl NavicraftApp {
 
     fn ui_inspector_panel(&self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        ui.label(RichText::new("Detalles").strong().size(13.0));
+        ui.label(RichText::new(tr("Detalles")).strong().size(13.0));
         ui.separator();
         if let Some(cid) = &self.selected_conn_id {
             if let Some(cfg) = self.connections.iter().find(|c| &c.id == cid) {
                 ui.label(RichText::new(cfg.display_name()).strong());
-                ui.label(format!("Host: {}:{}", cfg.host, cfg.port));
-                ui.label(format!("Usuario: {}", cfg.username));
-                ui.label(format!("Servidor: {}", cfg.server_kind.label()));
+                ui.label(tf!("Host: {}:{}", cfg.host, cfg.port));
+                ui.label(tf!("Usuario: {}", cfg.username));
+                ui.label(tf!("Servidor: {}", cfg.server_kind.label()));
                 if cfg.ssh.enabled {
-                    ui.label(format!("Túnel SSH: {}:{}", cfg.ssh.host, cfg.ssh.port));
+                    ui.label(tf!("Túnel SSH: {}:{}", cfg.ssh.host, cfg.ssh.port));
                 }
             }
             if let Some(state) = self.active.get(cid) {
                 ui.label(
-                    RichText::new(format!("Versión: {}", state.conn.server_version))
+                    RichText::new(tf!("Versión: {}", state.conn.server_version))
                         .size(11.5)
                         .color(theme::TEXT_MUTED()),
                 );
@@ -5897,16 +5885,16 @@ impl NavicraftApp {
         }
         if let Some(db) = &self.selected_db {
             ui.add_space(6.0);
-            ui.label(format!("Base activa: {db}"));
+            ui.label(tf!("Base activa: {}", db));
         }
         if let Some(obj) = &self.selected_object {
             ui.add_space(6.0);
-            ui.label(RichText::new(format!("Objeto: {obj}")).strong());
+            ui.label(RichText::new(tf!("Objeto: {}", obj)).strong());
             if let Some(objs) = self.current_db_objects() {
                 if let Some(tbl) = objs.tables.iter().find(|t| &t.name == obj) {
-                    ui.label(format!("Motor: {}", tbl.engine));
-                    ui.label(format!("Filas aprox.: {}", tbl.rows));
-                    ui.label(format!("Tamaño: {}", tbl.formatted_data_length()));
+                    ui.label(tf!("Motor: {}", tbl.engine));
+                    ui.label(tf!("Filas aprox.: {}", tbl.rows));
+                    ui.label(tf!("Tamaño: {}", tbl.formatted_data_length()));
                 }
             }
         }
@@ -5936,25 +5924,25 @@ impl NavicraftApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         if draw_status_toggle_icon(ui, self.show_inspector, 3)
-                            .on_hover_text("Mostrar/Ocultar panel derecho")
+                            .on_hover_text(tr("Mostrar/Ocultar panel derecho"))
                             .clicked()
                         {
                             self.show_inspector = !self.show_inspector;
                         }
                         if draw_status_toggle_icon(ui, self.show_sidebar, 2)
-                            .on_hover_text("Mostrar/Ocultar panel de conexiones")
+                            .on_hover_text(tr("Mostrar/Ocultar panel de conexiones"))
                             .clicked()
                         {
                             self.show_sidebar = !self.show_sidebar;
                         }
                         if draw_status_toggle_icon(ui, self.table_form_view, 4)
-                            .on_hover_text("Vista formulario")
+                            .on_hover_text(tr("Vista formulario"))
                             .clicked()
                         {
                             self.table_form_view = true;
                         }
                         if draw_status_toggle_icon(ui, !self.table_form_view, 1)
-                            .on_hover_text("Vista cuadrícula")
+                            .on_hover_text(tr("Vista cuadrícula"))
                             .clicked()
                         {
                             self.table_form_view = false;
@@ -5986,7 +5974,7 @@ impl NavicraftApp {
                     if let Err(e) = models::save_connections(&self.connections) {
                         self.set_status(e, true);
                     } else {
-                        self.set_status("Conexión guardada.", false);
+                        self.set_status(tr("Conexión guardada."), false);
                     }
                     self.connection_dialog = None;
                     self.editing_conn_index = None;
@@ -6008,7 +5996,7 @@ impl NavicraftApp {
                     ui.set_max_width(420.0);
                     ui.label(m.message.as_str());
                     ui.add_space(4.0);
-                    if let Some(r) = dialog_buttons(ui, "Aceptar") {
+                    if let Some(r) = dialog_buttons(ui, tr("Aceptar")) {
                         confirm_result = Some(r);
                     }
                 });
@@ -6035,7 +6023,7 @@ impl NavicraftApp {
                                 Ok(()) => {
                                     self.refresh_saved_queries(&conn_id, &db);
                                     self.selected_object = None;
-                                    self.set_status(format!("Consulta «{name}» eliminada."), false);
+                                    self.set_status(tf!("Consulta «{}» eliminada.", name), false);
                                 }
                                 Err(e) => self.set_status(e, true),
                             }
@@ -6047,7 +6035,7 @@ impl NavicraftApp {
                                 self.selected_conn_id = None;
                             }
                             match models::save_connections(&self.connections) {
-                                Ok(()) => self.set_status("Conexión eliminada.", false),
+                                Ok(()) => self.set_status(tr("Conexión eliminada."), false),
                                 Err(e) => self.set_status(e, true),
                             }
                         }
@@ -6079,10 +6067,10 @@ impl NavicraftApp {
                     match &m.kind {
                         PromptKind::SaveQuery { .. } | PromptKind::RenameQuery { .. } => {
                             ui.set_min_width(field_w);
-                            ui.label("Nombre de la consulta:");
+                            ui.label(tr("Nombre de la consulta:"));
                             let r = ui.add_sized(
                                 [field_w, 24.0],
-                                egui::TextEdit::singleline(&mut m.value).hint_text("ej. Alumnos por carrera 2024"),
+                                egui::TextEdit::singleline(&mut m.value).hint_text(tr("ej. Alumnos por carrera 2024")),
                             );
                             if !r.has_focus() && ui.memory(|mem| mem.focused().is_none()) {
                                 r.request_focus();
@@ -6093,25 +6081,25 @@ impl NavicraftApp {
                         }
                         PromptKind::ExportQuery { db, .. } => {
                             ui.set_min_width(field_w);
-                            ui.label("Guardar en:");
+                            ui.label(tr("Guardar en:"));
                             ui.horizontal(|ui| {
                                 let browse_w = 90.0;
                                 ui.add_sized(
                                     [field_w - browse_w - ui.spacing().item_spacing.x, 24.0],
                                     egui::TextEdit::singleline(&mut m.value),
                                 );
-                                if ui.add_sized([browse_w, 24.0], egui::Button::new("Examinar...")).clicked() {
+                                if ui.add_sized([browse_w, 24.0], egui::Button::new(tr("Examinar..."))).clicked() {
                                     prompt_pick = Some(PickRequest::save(
                                         FileTarget::Prompt,
-                                        "Exportar consulta a SQL",
-                                        vec![("SQL (*.sql)", &["sql"][..])],
+                                        tr("Exportar consulta a SQL"),
+                                        vec![(tr("SQL (*.sql)"), &["sql"][..])],
                                         &m.value,
                                     ));
                                 }
                             });
                             ui.add_space(4.0);
                             if m.flag || !db.is_empty() {
-                                ui.checkbox(&mut m.flag, format!("Empezar el script con «USE `{db}`;»"));
+                                ui.checkbox(&mut m.flag, tf!("Empezar el script con «USE `{}`;»", db));
                             }
                         }
                         _ => {}
@@ -6119,27 +6107,27 @@ impl NavicraftApp {
                     egui::Grid::new("prompt_grid").spacing([10.0, 8.0]).show(ui, |ui| {
                         match &m.kind {
                             PromptKind::RenameTable { .. } => {
-                                ui.label("Nuevo nombre:");
+                                ui.label(tr("Nuevo nombre:"));
                                 ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(260.0));
                                 ui.end_row();
                             }
                             PromptKind::DuplicateTable { .. } => {
-                                ui.label("Nombre de la copia:");
+                                ui.label(tr("Nombre de la copia:"));
                                 ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(260.0));
                                 ui.end_row();
                                 ui.label("");
                                 ui.horizontal(|ui| {
-                                    ui.radio_value(&mut m.flag, true, "Estructura y datos");
-                                    ui.radio_value(&mut m.flag, false, "Solo estructura");
+                                    ui.radio_value(&mut m.flag, true, tr("Estructura y datos"));
+                                    ui.radio_value(&mut m.flag, false, tr("Solo estructura"));
                                 });
                                 ui.end_row();
                             }
                             PromptKind::NewDatabase { .. } | PromptKind::EditDatabase { .. } if prompt_pg => {
-                                ui.label("Nombre de base de datos:");
+                                ui.label(tr("Nombre de base de datos:"));
                                 ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0));
                                 ui.end_row();
                                 if matches!(m.kind, PromptKind::NewDatabase { .. }) {
-                                    ui.label("Codificación:");
+                                    ui.label(tr("Codificación:"));
                                     ComboBox::from_id_salt("prompt_pg_enc")
                                         .selected_text(m.charset.clone())
                                         .width(240.0)
@@ -6150,21 +6138,21 @@ impl NavicraftApp {
                                         });
                                     ui.end_row();
                                 } else {
-                                    ui.label("Codificación:");
+                                    ui.label(tr("Codificación:"));
                                     ui.label(format!("{} · {}", m.charset, m.collation));
                                     ui.end_row();
                                 }
                             }
                             PromptKind::NewDatabase { .. } | PromptKind::EditDatabase { .. } => {
                                 if matches!(m.kind, PromptKind::NewDatabase { .. }) {
-                                    ui.label("Nombre de base de datos:");
+                                    ui.label(tr("Nombre de base de datos:"));
                                     ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0));
                                     ui.end_row();
                                 }
-                                ui.label("Juego de caracteres:");
+                                ui.label(tr("Juego de caracteres:"));
                                 ComboBox::from_id_salt("prompt_charset")
                                     .selected_text(if m.charset.is_empty() {
-                                        "(predeterminado)".to_string()
+                                        tr("(predeterminado)").to_string()
                                     } else {
                                         m.charset.clone()
                                     })
@@ -6181,17 +6169,17 @@ impl NavicraftApp {
                                         }
                                     });
                                 ui.end_row();
-                                ui.label("Colación:");
+                                ui.label(tr("Colación:"));
                                 ui.horizontal(|ui| {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut m.collation)
                                             .desired_width(200.0)
-                                            .hint_text("(predeterminada)"),
+                                            .hint_text(tr("(predeterminada)")),
                                     );
                                     let cs = m.charset.clone();
                                     ui.menu_button("⏷", |ui| {
                                         if cs.is_empty() || cs == "binary" {
-                                            ui.label("Elige un juego de caracteres");
+                                            ui.label(tr("Elige un juego de caracteres"));
                                         } else {
                                             for suffix in ["general_ci", "unicode_ci", "unicode_520_ci", "bin"] {
                                                 let c = format!("{cs}_{suffix}");
@@ -6206,18 +6194,18 @@ impl NavicraftApp {
                                 ui.end_row();
                             }
                             PromptKind::RunSqlFile { db, .. } => {
-                                ui.label("Archivo .sql:");
+                                ui.label(tr("Archivo .sql:"));
                                 ui.horizontal(|ui| {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut m.value)
                                             .desired_width(300.0)
-                                            .hint_text("Pulse «Examinar...» para elegir el archivo"),
+                                            .hint_text(tr("Pulse «Examinar...» para elegir el archivo")),
                                     );
-                                    if ui.button("Examinar...").clicked() {
+                                    if ui.button(tr("Examinar...")).clicked() {
                                         prompt_pick = Some(PickRequest::open(
                                             FileTarget::Prompt,
-                                            "Elegir archivo SQL",
-                                            vec![("SQL (*.sql)", &["sql"][..]), ("Todos", &["*"][..])],
+                                            tr("Elegir archivo SQL"),
+                                            vec![(tr("SQL (*.sql)"), &["sql"][..]), (tr("Todos"), &["*"][..])],
                                             &m.value,
                                         ));
                                     }
@@ -6226,8 +6214,8 @@ impl NavicraftApp {
                                 ui.label("");
                                 ui.label(
                                     RichText::new(match db {
-                                        Some(d) => format!("Se ejecutará en `{d}`."),
-                                        None => "Se ejecutará en la conexión (sin base de datos activa).".to_string(),
+                                        Some(d) => tf!("Se ejecutará en `{}`.", d),
+                                        None => tr("Se ejecutará en la conexión (sin base de datos activa).").to_string(),
                                     })
                                     .size(11.5)
                                     .color(theme::TEXT_MUTED()),
@@ -6238,29 +6226,29 @@ impl NavicraftApp {
                             | PromptKind::RenameQuery { .. }
                             | PromptKind::ExportQuery { .. } => {}
                             PromptKind::DumpSql { .. } => {
-                                ui.label("Guardar en:");
+                                ui.label(tr("Guardar en:"));
                                 ui.horizontal(|ui| {
                                     ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(300.0));
-                                    if ui.button("Examinar...").clicked() {
+                                    if ui.button(tr("Examinar...")).clicked() {
                                         prompt_pick = Some(PickRequest::save(
                                             FileTarget::Prompt,
-                                            "Guardar volcado SQL",
-                                            vec![("SQL (*.sql)", &["sql"][..])],
+                                            tr("Guardar volcado SQL"),
+                                            vec![(tr("SQL (*.sql)"), &["sql"][..])],
                                             &m.value,
                                         ));
                                     }
                                 });
                                 ui.end_row();
-                                ui.label("Contenido:");
+                                ui.label(tr("Contenido:"));
                                 ui.horizontal(|ui| {
-                                    ui.radio_value(&mut m.flag, true, "Estructura y datos");
-                                    ui.radio_value(&mut m.flag, false, "Solo estructura");
+                                    ui.radio_value(&mut m.flag, true, tr("Estructura y datos"));
+                                    ui.radio_value(&mut m.flag, false, tr("Solo estructura"));
                                 });
                                 ui.end_row();
                             }
                         }
                     });
-                    if let Some(r) = dialog_buttons(ui, "Aceptar") {
+                    if let Some(r) = dialog_buttons(ui, tr("Aceptar")) {
                         prompt_result = Some(r);
                     }
                     if ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -6287,17 +6275,17 @@ impl NavicraftApp {
         // About Modal
         if self.show_about {
             let mut open = true;
-            egui::Window::new("Acerca de navicraft")
+            egui::Window::new(tr("Acerca de navicraft"))
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
                 .show(ctx, |ui| {
                     ui.label(RichText::new("navicraft").strong().size(15.0));
-                    ui.label("Cliente nativo ligero en Rust para MySQL, MariaDB y PostgreSQL.");
-                    ui.label("Soporte para túnel SSH nativo (~/.ssh/config, claves PK y known_hosts).");
+                    ui.label(tr("Cliente nativo ligero en Rust para MySQL, MariaDB y PostgreSQL."));
+                    ui.label(tr("Soporte para túnel SSH nativo (~/.ssh/config, claves PK y known_hosts)."));
                     ui.add_space(6.0);
-                    if ui.button("Cerrar").clicked() {
+                    if ui.button(tr("Cerrar")).clicked() {
                         self.show_about = false;
                     }
                 });
@@ -6348,14 +6336,14 @@ impl NavicraftApp {
                         }
                         self.selected_object = Some(value.clone());
                         self.refresh_saved_queries(&conn_id, &db);
-                        self.set_status(format!("Consulta renombrada a «{value}»."), false);
+                        self.set_status(tf!("Consulta renombrada a «{}».", value), false);
                     }
                     Err(e) => self.set_status(e, true),
                 }
             }
             PromptKind::ExportQuery { conn_id, db, name } => {
                 if value.is_empty() {
-                    self.set_status("Indica el archivo de destino.", true);
+                    self.set_status(tr("Indica el archivo de destino."), true);
                     return;
                 }
                 let mut path = PathBuf::from(&value);
@@ -6365,10 +6353,10 @@ impl NavicraftApp {
                 let res = models::read_saved_query(&conn_id, &db, &name).and_then(|sql| {
                     let use_db = m.flag && !db.is_empty() && self.dialect_of(&conn_id) == Dialect::My;
                     let script = query_script(&name, &db, &sql, use_db);
-                    std::fs::write(&path, script).map_err(|e| format!("No se pudo escribir {}: {e}", path.display()))
+                    std::fs::write(&path, script).map_err(|e| tf!("No se pudo escribir {}: {}", path.display(), e))
                 });
                 match res {
-                    Ok(()) => self.set_status(format!("Consulta «{name}» exportada a {}", path.display()), false),
+                    Ok(()) => self.set_status(tf!("Consulta «{}» exportada a {}", name, path.display()), false),
                     Err(e) => self.set_status(e, true),
                 }
             }
@@ -6391,7 +6379,7 @@ impl NavicraftApp {
                     &conn_id,
                     Some(db.clone()),
                     vec![sql],
-                    format!("`{table}` renombrada a `{value}`."),
+                    tf!("`{}` renombrada a `{}`.", table, value),
                     AfterJob::Objects(conn_id.clone(), db),
                 );
             }
@@ -6422,7 +6410,7 @@ impl NavicraftApp {
                     &conn_id,
                     Some(db.clone()),
                     stmts,
-                    format!("Tabla `{table}` duplicada como `{value}`."),
+                    tf!("Tabla `{}` duplicada como `{}`.", table, value),
                     AfterJob::Objects(conn_id.clone(), db),
                 );
             }
@@ -6449,7 +6437,7 @@ impl NavicraftApp {
                     &conn_id,
                     None,
                     vec![sql],
-                    format!("Base de datos `{value}` creada."),
+                    tf!("Base de datos `{}` creada.", value),
                     AfterJob::Databases(conn_id.clone()),
                 );
             }
@@ -6467,7 +6455,7 @@ impl NavicraftApp {
                         &conn_id,
                         None,
                         vec![format!("ALTER DATABASE {} RENAME TO {}", d.q(&db), d.q(&value))],
-                        format!("Base de datos «{db}» renombrada a «{value}»."),
+                        tf!("Base de datos «{}» renombrada a «{}».", db, value),
                         AfterJob::Databases(conn_id.clone()),
                     );
                     return;
@@ -6481,7 +6469,7 @@ impl NavicraftApp {
                     &conn_id,
                     None,
                     vec![format!("ALTER DATABASE {}{opts}", d.q(&db))],
-                    format!("Base de datos `{db}` actualizada."),
+                    tf!("Base de datos `{}` actualizada.", db),
                     AfterJob::Nothing,
                 );
             }
@@ -6490,18 +6478,18 @@ impl NavicraftApp {
                     return;
                 }
                 let Some(pool) = self.pool_of(&conn_id) else { return };
-                self.set_status("Ejecutando archivo SQL...", false);
+                self.set_status(tr("Ejecutando archivo SQL..."), false);
                 let db_run = db.clone();
                 self.spawn_task(
                     ctx,
                     move || {
                         let sql = std::fs::read_to_string(&value)
-                            .map_err(|e| format!("No se pudo leer {value}: {e}"))?;
+                            .map_err(|e| tf!("No se pudo leer {}: {}", value, e))?;
                         let res = db::execute_sql(&pool, db_run.as_deref(), &sql);
                         if res.is_error {
                             Err(res.message)
                         } else {
-                            Ok(format!("Archivo ejecutado: {}", res.message))
+                            Ok(tf!("Archivo ejecutado: {}", res.message))
                         }
                     },
                     move |app, ctx, res: Result<String, String>| match res {
@@ -6521,7 +6509,7 @@ impl NavicraftApp {
                     return;
                 }
                 let Some(pool) = self.pool_of(&conn_id) else { return };
-                self.set_status("Generando volcado SQL...", false);
+                self.set_status(tr("Generando volcado SQL..."), false);
                 let with_data = m.flag;
                 self.spawn_task(
                     ctx,
@@ -6549,6 +6537,7 @@ impl NavicraftApp {
             return;
         }
         let (zoom, font) = self.settings.zoom_and_font();
+        crate::i18n::set_lang(crate::i18n::resolve(&self.settings.language));
         theme::set_dark(self.settings.dark);
         theme::apply_desktop_theme(ctx, font);
         if (ctx.zoom_factor() - zoom).abs() > 0.001 {
@@ -6618,12 +6607,12 @@ impl NavicraftApp {
                 }
                 self.settings.add_recent(path);
                 let _ = settings::save(&self.settings);
-                self.set_status(format!("Archivo abierto: {name}"), false);
+                self.set_status(tf!("Archivo abierto: {}", name), false);
             }
             Err(e) => {
                 self.settings.recent_files.retain(|p| p != path);
                 let _ = settings::save(&self.settings);
-                self.set_status(format!("No se pudo abrir {path}: {e}"), true);
+                self.set_status(tf!("No se pudo abrir {}: {}", path, e), true);
             }
         }
     }
@@ -6632,7 +6621,7 @@ impl NavicraftApp {
         let text = match std::fs::read(path) {
             Ok(b) => String::from_utf8_lossy(&b).to_string(),
             Err(e) => {
-                self.set_status(format!("No se pudo leer {path}: {e}"), true);
+                self.set_status(tf!("No se pudo leer {}: {}", path, e), true);
                 return;
             }
         };
@@ -6653,12 +6642,12 @@ impl NavicraftApp {
                         added += 1;
                     }
                 }
-                let mut msg = format!("Conexiones importadas: {added} nuevas, {replaced} actualizadas");
+                let mut msg = tf!("Conexiones importadas: {} nuevas, {} actualizadas", added, replaced);
                 if res.skipped > 0 {
-                    msg.push_str(&format!(", {} omitidas (tipo no soportado)", res.skipped));
+                    msg.push_str(&tf!(", {} omitidas (tipo no soportado)", res.skipped));
                 }
                 if res.bad_passwords > 0 {
-                    msg.push_str(&format!(", {} sin contraseña (no se pudo descifrar)", res.bad_passwords));
+                    msg.push_str(&tf!(", {} sin contraseña (no se pudo descifrar)", res.bad_passwords));
                 }
                 match models::save_connections(&self.connections) {
                     Ok(()) => self.set_status(msg, false),
@@ -6672,7 +6661,7 @@ impl NavicraftApp {
     fn export_cnx_file(&mut self, path: &str, ids: &[String], with_passwords: bool) -> bool {
         let mut path = path.trim().to_string();
         if path.is_empty() {
-            self.set_status("Indica el archivo de destino.", true);
+            self.set_status(tr("Indica el archivo de destino."), true);
             return false;
         }
         if !path.to_ascii_lowercase().ends_with(".ncx") {
@@ -6687,11 +6676,11 @@ impl NavicraftApp {
         let xml = crate::cnx::export(&list, with_passwords);
         match std::fs::write(&path, xml) {
             Ok(()) => {
-                self.set_status(format!("{} conexiones exportadas a {path}", list.len()), false);
+                self.set_status(tf!("{} conexiones exportadas a {}", list.len(), path), false);
                 true
             }
             Err(e) => {
-                self.set_status(format!("No se pudo guardar {path}: {e}"), true);
+                self.set_status(tf!("No se pudo guardar {}: {}", path, e), true);
                 false
             }
         }
@@ -6705,7 +6694,7 @@ impl NavicraftApp {
         };
         let pg = self.dialect_of(&cid) == Dialect::Pg;
         let Some(o) = self.current_db_objects() else {
-            self.set_status("Abre la base de datos para exportar sus objetos.", true);
+            self.set_status(tr("Abre la base de datos para exportar sus objetos."), true);
             return;
         };
         let mut items: Vec<ObjSqlItem> = Vec::new();
@@ -6730,7 +6719,7 @@ impl NavicraftApp {
             }
         }
         if items.is_empty() {
-            self.set_status(format!("`{dbn}` no tiene vistas, funciones, triggers ni eventos."), true);
+            self.set_status(tf!("`{}` no tiene vistas, funciones, triggers ni eventos.", dbn), true);
             return;
         }
         for it in &mut items {
@@ -6740,7 +6729,7 @@ impl NavicraftApp {
                 (None, None) => true,
             };
         }
-        let file = format!("{}_objetos.sql", dbn.replace(['/', '\\', '.'], "_"));
+        let file = tf!("{}_objetos.sql", dbn.replace(['/', '\\', '.'], "_"));
         self.obj_sql_export = Some(ObjSqlExportDialog {
             conn_id: cid,
             db: dbn,
@@ -6765,7 +6754,7 @@ impl NavicraftApp {
         let mut browse = false;
         let Some(dlg) = self.obj_sql_export.as_mut() else { return };
         let mut open = true;
-        egui::Window::new("Exportar objetos a SQL")
+        egui::Window::new(tr("Exportar objetos a SQL"))
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
@@ -6773,7 +6762,7 @@ impl NavicraftApp {
             .fixed_size(Vec2::new(560.0, 0.0))
             .show(ctx, |ui| {
                 ui.label(
-                    RichText::new(format!("Base de datos: {}", dlg.db))
+                    RichText::new(tf!("Base de datos: {}", dlg.db))
                         .strong()
                         .size(12.5),
                 );
@@ -6842,35 +6831,35 @@ impl NavicraftApp {
                             });
                         ui.add(
                             egui::TextEdit::singleline(&mut dlg.search)
-                                .hint_text("Búsqueda")
+                                .hint_text(tr("Búsqueda"))
                                 .desired_width(f32::INFINITY),
                         );
                     });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Seleccionar todo").clicked() {
+                    if ui.button(tr("Seleccionar todo")).clicked() {
                         dlg.items.iter_mut().for_each(|i| i.on = true);
                     }
-                    if ui.button("No seleccionar nada").clicked() {
+                    if ui.button(tr("No seleccionar nada")).clicked() {
                         dlg.items.iter_mut().for_each(|i| i.on = false);
                     }
                     let n = dlg.items.iter().filter(|i| i.on).count();
-                    ui.label(RichText::new(format!("{n} seleccionado(s)")).color(theme::TEXT_MUTED()));
+                    ui.label(RichText::new(tf!("{} seleccionado(s)", n)).color(theme::TEXT_MUTED()));
                 });
                 ui.add_space(4.0);
                 if !dlg.pg {
-                    ui.checkbox(&mut dlg.opts.strip_schema, format!("Quitar el prefijo `{}`. (para ejecutar el script en otra base)", dlg.db));
-                    ui.checkbox(&mut dlg.opts.drop_first, "DROP ... IF EXISTS antes de cada función, procedimiento, trigger y evento");
-                    ui.checkbox(&mut dlg.opts.delimiter, "Usar DELIMITER $$ en los cuerpos con ; (cliente mysql, NaviCraft)");
-                    ui.checkbox(&mut dlg.opts.strip_definer, "Quitar DEFINER= (los objetos quedan a nombre de quien ejecute el script)");
+                    ui.checkbox(&mut dlg.opts.strip_schema, tf!("Quitar el prefijo `{}`. (para ejecutar el script en otra base)", dlg.db));
+                    ui.checkbox(&mut dlg.opts.drop_first, tr("DROP ... IF EXISTS antes de cada función, procedimiento, trigger y evento"));
+                    ui.checkbox(&mut dlg.opts.delimiter, tr("Usar DELIMITER $$ en los cuerpos con ; (cliente mysql, NaviCraft)"));
+                    ui.checkbox(&mut dlg.opts.strip_definer, tr("Quitar DEFINER= (los objetos quedan a nombre de quien ejecute el script)"));
                     ui.label(
-                        RichText::new("Las vistas se escriben como CREATE OR REPLACE VIEW, ordenadas según dependan unas de otras.")
+                        RichText::new(tr("Las vistas se escriben como CREATE OR REPLACE VIEW, ordenadas según dependan unas de otras."))
                             .size(11.0)
                             .color(theme::TEXT_MUTED()),
                     );
                 }
                 ui.add_space(4.0);
-                ui.label("Guardar en:");
+                ui.label(tr("Guardar en:"));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut dlg.path).desired_width(500.0));
                     if ui.button("...").clicked() {
@@ -6886,18 +6875,18 @@ impl NavicraftApp {
                     let any = dlg.items.iter().any(|i| i.on);
                     if dlg.running {
                         ui.spinner();
-                        ui.label("Exportando...");
+                        ui.label(tr("Exportando..."));
                     } else {
                         if ui
                             .add_enabled(
                                 any && !dlg.path.trim().is_empty(),
-                                egui::Button::new("Exportar").min_size(Vec2::new(84.0, 26.0)),
+                                egui::Button::new(tr("Exportar")).min_size(Vec2::new(84.0, 26.0)),
                             )
                             .clicked()
                         {
                             go = true;
                         }
-                        if ui.add(egui::Button::new("Cancelar").min_size(Vec2::new(84.0, 26.0))).clicked() {
+                        if ui.add(egui::Button::new(tr("Cancelar")).min_size(Vec2::new(84.0, 26.0))).clicked() {
                             close = true;
                         }
                     }
@@ -6910,7 +6899,7 @@ impl NavicraftApp {
             let start = dlg.path.clone();
             self.pick_file(
                 ctx,
-                PickRequest::save(FileTarget::ObjSqlExport, "Exportar objetos a SQL", vec![("SQL (*.sql)", &["sql"][..])], &start),
+                PickRequest::save(FileTarget::ObjSqlExport, tr("Exportar objetos a SQL"), vec![(tr("SQL (*.sql)"), &["sql"][..])], &start),
             );
             return;
         }
@@ -6922,7 +6911,7 @@ impl NavicraftApp {
             return;
         }
         let Some(pool) = self.active.get(dlg.conn_id.as_str()).map(|s| s.conn.pool.clone()) else {
-            dlg.error = Some("La conexión no está abierta.".into());
+            dlg.error = Some(tr("La conexión no está abierta.").into());
             return;
         };
         let items: Vec<(&'static str, String)> =
@@ -6934,7 +6923,7 @@ impl NavicraftApp {
             ctx,
             move || {
                 let (script, failed) = db::objects_sql_script(&pool, &db_s, &items, opts)?;
-                std::fs::write(&path, script).map_err(|e| format!("No se pudo guardar {path}: {e}"))?;
+                std::fs::write(&path, script).map_err(|e| tf!("No se pudo guardar {}: {}", path, e))?;
                 Ok::<_, String>((items.len(), failed, path))
             },
             move |app, _ctx, res| match res {
@@ -6942,11 +6931,11 @@ impl NavicraftApp {
                     app.obj_sql_export = None;
                     if failed > 0 {
                         app.set_status(
-                            format!("{n} objeto(s) exportados a {path}; {failed} no se pudieron leer (ver comentarios ERROR en el archivo)."),
+                            tf!("{} objeto(s) exportados a {}; {} no se pudieron leer (ver comentarios ERROR en el archivo).", n, path, failed),
                             true,
                         );
                     } else {
-                        app.set_status(format!("{n} objeto(s) exportados a {path}"), false);
+                        app.set_status(tf!("{} objeto(s) exportados a {}", n, path), false);
                     }
                     app.settings.add_recent(&path);
                 }
@@ -6972,13 +6961,13 @@ impl NavicraftApp {
         }
         let logos = self.server_logos.clone();
         let Some(dlg) = self.export_cnx.as_mut() else { return };
-        egui::Window::new("Exportar Conexiones")
+        egui::Window::new(tr("Exportar Conexiones"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .fixed_size(Vec2::new(400.0, 0.0))
             .show(ctx, |ui| {
-                ui.label("Conexiones:");
+                ui.label(tr("Conexiones:"));
                 Frame::none()
                     .fill(theme::BG_PANEL())
                     .stroke(Stroke::new(1.0, theme::BORDER_INPUT()))
@@ -7017,40 +7006,40 @@ impl NavicraftApp {
                             });
                         ui.add(
                             egui::TextEdit::singleline(&mut dlg.search)
-                                .hint_text("Búsqueda")
+                                .hint_text(tr("Búsqueda"))
                                 .desired_width(f32::INFINITY),
                         );
                     });
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    if ui.button("Seleccionar todo").clicked() {
+                    if ui.button(tr("Seleccionar todo")).clicked() {
                         dlg.selected.iter_mut().for_each(|s| *s = true);
                     }
-                    if ui.button("No seleccionar nada").clicked() {
+                    if ui.button(tr("No seleccionar nada")).clicked() {
                         dlg.selected.iter_mut().for_each(|s| *s = false);
                     }
                 });
                 ui.add_space(4.0);
-                ui.label("Exportar a:");
+                ui.label(tr("Exportar a:"));
                 ui.horizontal(|ui| {
                     ui.add(egui::TextEdit::singleline(&mut dlg.path).desired_width(340.0));
                     if ui.button("...").clicked() {
                         browse = true;
                     }
                 });
-                ui.checkbox(&mut dlg.with_passwords, "Exportar Contraseña")
-                    .on_hover_text("Incluye las contraseñas y frases de paso guardadas (cifradas) en el archivo");
+                ui.checkbox(&mut dlg.with_passwords, tr("Exportar Contraseña"))
+                    .on_hover_text(tr("Incluye las contraseñas y frases de paso guardadas (cifradas) en el archivo"));
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.add_space((ui.available_width() - 180.0) / 2.0);
                     let any = dlg.selected.iter().any(|s| *s);
                     if ui
-                        .add_enabled(any && !dlg.path.trim().is_empty(), egui::Button::new("Aceptar").min_size(Vec2::new(84.0, 26.0)))
+                        .add_enabled(any && !dlg.path.trim().is_empty(), egui::Button::new(tr("Aceptar")).min_size(Vec2::new(84.0, 26.0)))
                         .clicked()
                     {
                         go = true;
                     }
-                    if ui.add(egui::Button::new("Cancelar").min_size(Vec2::new(84.0, 26.0))).clicked() {
+                    if ui.add(egui::Button::new(tr("Cancelar")).min_size(Vec2::new(84.0, 26.0))).clicked() {
                         close = true;
                     }
                 });
@@ -7061,8 +7050,8 @@ impl NavicraftApp {
                 ctx,
                 PickRequest::save(
                     FileTarget::CnxExport,
-                    "Exportar Conexiones",
-                    vec![("Conexiones (*.ncx)", &["ncx"][..])],
+                    tr("Exportar Conexiones"),
+                    vec![(tr("Conexiones (*.ncx)"), &["ncx"][..])],
                     &start,
                 ),
             );
@@ -7091,26 +7080,26 @@ impl NavicraftApp {
         }
         let mut open = true;
         let mut changed = false;
-        egui::Window::new("Elegir Columnas")
+        egui::Window::new(tr("Elegir Columnas"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .fixed_size(Vec2::new(280.0, 0.0))
             .show(ctx, |ui| {
-                ui.label("Columnas visibles en la lista de objetos:");
+                ui.label(tr("Columnas visibles en la lista de objetos:"));
                 ui.add_space(4.0);
                 let mut name = true;
-                ui.add_enabled(false, egui::Checkbox::new(&mut name, OBJ_COLUMNS[0]));
+                ui.add_enabled(false, egui::Checkbox::new(&mut name, tr(OBJ_COLUMNS[0])));
                 for i in 1..OBJ_COLUMNS.len() {
-                    changed |= ui.checkbox(&mut self.settings.visible_cols[i], OBJ_COLUMNS[i]).changed();
+                    changed |= ui.checkbox(&mut self.settings.visible_cols[i], tr(OBJ_COLUMNS[i])).changed();
                 }
                 ui.add_space(6.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button("Cerrar").clicked() {
+                    if ui.button(tr("Cerrar")).clicked() {
                         self.show_columns_dialog = false;
                     }
-                    if ui.button("Mostrar todas").clicked() {
+                    if ui.button(tr("Mostrar todas")).clicked() {
                         self.settings.visible_cols = [true; 7];
                         changed = true;
                     }
@@ -7133,7 +7122,7 @@ impl NavicraftApp {
         };
         let mut result: Option<bool> = None;
         let mut open = true;
-        egui::Window::new("Opciones")
+        egui::Window::new(tr("Opciones"))
             .collapsible(false)
             .resizable(false)
             .open(&mut open)
@@ -7160,15 +7149,15 @@ impl NavicraftApp {
                             ui.set_max_width(170.0);
                             ui.spacing_mut().item_spacing.y = 0.0;
                             let items = [
-                                "General",
-                                "Pestañas",
-                                "Finalización de código",
-                                "Editor",
-                                "Registros",
-                                "Recuperación automática",
-                                "Conectividad",
-                                "Entorno",
-                                "Avanzado",
+                                tr("General"),
+                                tr("Pestañas"),
+                                tr("Finalización de código"),
+                                tr("Editor"),
+                                tr("Registros"),
+                                tr("Recuperación automática"),
+                                tr("Conectividad"),
+                                tr("Entorno"),
+                                tr("Avanzado"),
                             ];
                             for (i, it) in items.iter().enumerate() {
                                 let (rect, resp) =
@@ -7187,7 +7176,7 @@ impl NavicraftApp {
                                     color,
                                 );
                                 if i > 0 {
-                                    resp.on_hover_text("No disponible en esta versión");
+                                    resp.on_hover_text(tr("No disponible en esta versión"));
                                 }
                             }
                         }));
@@ -7197,33 +7186,51 @@ impl NavicraftApp {
                         ui.set_max_size(Vec2::new(total.x - 170.0 - 36.0, body_h - 28.0));
                         ui.spacing_mut().item_spacing.y = 8.0;
                         let label_w = 150.0;
-                        ui.label(RichText::new("General").strong());
+                        ui.label(RichText::new(tr("General")).strong());
                         ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label("Tema:"); });
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label(tr("Tema:")); });
                             ComboBox::from_id_salt("opt_theme")
                                 .width(170.0)
-                                .selected_text(if self.settings.dark { "Oscuro" } else { "Claro" })
+                                .selected_text(if self.settings.dark { tr("Oscuro") } else { tr("Claro") })
                                 .show_ui(ui, |ui| {
-                                    ui.selectable_value(&mut self.settings.dark, false, "Claro");
-                                    ui.selectable_value(&mut self.settings.dark, true, "Oscuro");
+                                    ui.selectable_value(&mut self.settings.dark, false, tr("Claro"));
+                                    ui.selectable_value(&mut self.settings.dark, true, tr("Oscuro"));
+                                });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label(tr("Idioma:")); });
+                            let system = crate::i18n::system_lang();
+                            let auto_label = tf!("Automático (del sistema: {})", system.native_name());
+                            let shown = match crate::i18n::Lang::from_code(&self.settings.language) {
+                                Some(l) => l.native_name().to_string(),
+                                None => auto_label.clone(),
+                            };
+                            ComboBox::from_id_salt("opt_language")
+                                .width(170.0)
+                                .selected_text(shown)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(&mut self.settings.language, "auto".to_string(), auto_label);
+                                    for l in crate::i18n::Lang::ALL {
+                                        ui.selectable_value(&mut self.settings.language, l.code().to_string(), l.native_name());
+                                    }
                                 });
                         });
                         ui.add_space(14.0);
-                        ui.label(RichText::new("DPI alto").strong());
+                        ui.label(RichText::new(tr("DPI alto")).strong());
                         ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label("Método de escala:"); });
-                            let cur = SCALE_METHODS[(self.settings.scale_method as usize).min(2)];
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label(tr("Método de escala:")); });
+                            let cur = tr(SCALE_METHODS[(self.settings.scale_method as usize).min(2)]);
                             ComboBox::from_id_salt("opt_scale_method")
                                 .width(170.0)
                                 .selected_text(cur)
                                 .show_ui(ui, |ui| {
                                     for (i, m) in SCALE_METHODS.iter().enumerate() {
-                                        ui.selectable_value(&mut self.settings.scale_method, i as u8, *m);
+                                        ui.selectable_value(&mut self.settings.scale_method, i as u8, tr(m));
                                     }
                                 });
                         });
                         ui.horizontal(|ui| {
-                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label("Factor de escala:"); });
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label(tr("Factor de escala:")); });
                             let enabled = self.settings.scale_method != 0;
                             ui.spacing_mut().slider_width = 200.0;
                             ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_LIGHT();
@@ -7240,14 +7247,15 @@ impl NavicraftApp {
                             ui.label(format!("{pct_edit}%"));
                         });
                         ui.label(
-                            RichText::new("Los cambios se aplican al instante.")
+                            RichText::new(tr("Los cambios se aplican al instante."))
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED()),
                         );
                         ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
-                            if ui.button("Predeterminado").clicked() {
+                            if ui.button(tr("Predeterminado")).clicked() {
                                 let d = AppSettings::default();
                                 self.settings.dark = d.dark;
+                                self.settings.language = d.language;
                                 self.settings.scale_method = d.scale_method;
                                 self.settings.scale_pct = d.scale_pct;
                                 pct_edit = d.scale_pct;
@@ -7263,10 +7271,10 @@ impl NavicraftApp {
                     .show(ui, |ui| {
                         ui.set_min_width(total.x - 24.0);
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if ui.add_sized([86.0, 26.0], egui::Button::new("Cancelar")).clicked() {
+                            if ui.add_sized([86.0, 26.0], egui::Button::new(tr("Cancelar"))).clicked() {
                                 result = Some(false);
                             }
-                            if ui.add_sized([86.0, 26.0], egui::Button::new("Aceptar")).clicked() {
+                            if ui.add_sized([86.0, 26.0], egui::Button::new(tr("Aceptar"))).clicked() {
                                 result = Some(true);
                             }
                         });
@@ -7282,13 +7290,14 @@ impl NavicraftApp {
             Some(true) => {
                 self.options_dialog = None;
                 match settings::save(&self.settings) {
-                    Ok(()) => self.set_status("Opciones guardadas.", false),
+                    Ok(()) => self.set_status(tr("Opciones guardadas."), false),
                     Err(e) => self.set_status(e, true),
                 }
             }
             Some(false) => {
                 self.options_dialog = None;
                 self.settings.dark = snapshot.dark;
+                self.settings.language = snapshot.language;
                 self.settings.scale_method = snapshot.scale_method;
                 self.settings.scale_pct = snapshot.scale_pct;
             }
@@ -7332,9 +7341,9 @@ impl NavicraftApp {
                     .map(|c| c.display_name().to_string())
                     .unwrap_or_default();
                 self.disconnect_conn(&cid);
-                self.set_status(format!("Conexión «{name}» cerrada."), false);
+                self.set_status(tf!("Conexión «{}» cerrada.", name), false);
             }
-            None => self.set_status("No hay una conexión abierta para cerrar.", true),
+            None => self.set_status(tr("No hay una conexión abierta para cerrar."), true),
         }
     }
 
@@ -7407,7 +7416,7 @@ impl NavicraftApp {
                 WorkspaceTab::TableData { .. } => {
                     let dirty = matches!(&self.tabs[idx], WorkspaceTab::TableData { grid: Some(g), .. } if g.is_dirty());
                     if dirty {
-                        self.set_status("Hay cambios sin guardar en la tabla.", true);
+                        self.set_status(tr("Hay cambios sin guardar en la tabla."), true);
                     } else {
                         self.fetch_table_data_for_tab(ctx, tab_id);
                     }
@@ -7521,7 +7530,7 @@ impl NavicraftApp {
             return;
         };
         let Some(pool) = self.active.get(conn_id.as_str()).map(|s| s.conn.pool.clone()) else {
-            self.set_status("La conexión no está abierta.", true);
+            self.set_status(tr("La conexión no está abierta."), true);
             return;
         };
         let new_ddl = text.trim().trim_end_matches(';').trim_end().to_string();
@@ -7552,7 +7561,7 @@ impl NavicraftApp {
                 }
                 match res {
                     Ok(name) => {
-                        app.set_status(format!("{} `{name}` guardada.", object_kind_label(k)), false);
+                        app.set_status(tf!("{} `{}` guardada.", object_kind_label(k), name), false);
                         app.selected_object = Some(name);
                         app.start_load_objects(ctx, &cid, &db_s);
                     }
@@ -7575,22 +7584,22 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if action_button(ui, dirty && !*saving && !*loading, 8, "Guardar").clicked() {
+                        if action_button(ui, dirty && !*saving && !*loading, 8, tr("Guardar")).clicked() {
                             save = true;
                         }
                         if matches!(*kind, "FUNCTION" | "PROCEDURE")
-                            && action_button(ui, orig_name.is_some(), 14, "Ejecutar").clicked()
+                            && action_button(ui, orig_name.is_some(), 14, tr("Ejecutar")).clicked()
                         {
                             run = orig_name.clone().map(|n| (*kind, n));
                         }
-                        if action_button(ui, dirty && orig_name.is_some(), 13, "Descartar cambios").clicked() {
+                        if action_button(ui, dirty && orig_name.is_some(), 13, tr("Descartar cambios")).clicked() {
                             *text = orig_ddl.clone();
                         }
                         ui.separator();
                         let hint = match *kind {
-                            "VIEW" => "Edita la sentencia CREATE OR REPLACE VIEW y pulsa Guardar (Ctrl+S).",
-                            "EVENT" => "Edita la sentencia CREATE EVENT completa y pulsa Guardar (Ctrl+S).",
-                            _ => "Edita la sentencia CREATE completa (sin DELIMITER) y pulsa Guardar (Ctrl+S).",
+                            "VIEW" => tr("Edita la sentencia CREATE OR REPLACE VIEW y pulsa Guardar (Ctrl+S)."),
+                            "EVENT" => tr("Edita la sentencia CREATE EVENT completa y pulsa Guardar (Ctrl+S)."),
+                            _ => tr("Edita la sentencia CREATE completa (sin DELIMITER) y pulsa Guardar (Ctrl+S)."),
                         };
                         ui.label(RichText::new(hint).size(11.5).color(theme::TEXT_MUTED()));
                         if *saving {
@@ -7651,7 +7660,7 @@ impl NavicraftApp {
             return;
         };
         let (Some(cid), Some(dbn)) = (conn_id.clone(), db.clone()) else {
-            self.set_status("Elige conexión y base de datos de la consulta antes de guardarla.", true);
+            self.set_status(tr("Elige conexión y base de datos de la consulta antes de guardarla."), true);
             return;
         };
         match saved_name.clone() {
@@ -7659,7 +7668,7 @@ impl NavicraftApp {
                 let sql = sql.clone();
                 match models::write_saved_query(&cid, &dbn, &name, &sql) {
                     Ok(()) => {
-                        self.set_status(format!("Consulta «{name}» guardada."), false);
+                        self.set_status(tf!("Consulta «{}» guardada.", name), false);
                         self.refresh_saved_queries(&cid, &dbn);
                     }
                     Err(e) => self.set_status(e, true),
@@ -7668,7 +7677,7 @@ impl NavicraftApp {
             _ => {
                 let suggestion = saved_name.clone().unwrap_or_else(|| title.clone());
                 self.prompt = Some(PromptModal {
-                    title: "Guardar Consulta".into(),
+                    title: tr("Guardar Consulta").into(),
                     kind: PromptKind::SaveQuery { tab_id },
                     value: suggestion,
                     charset: String::new(),
@@ -8091,9 +8100,9 @@ fn draw_status_toggle_icon(ui: &mut egui::Ui, active: bool, kind: u8) -> egui::R
 /// and the query ending with a semicolon.
 fn query_script(name: &str, db: &str, sql: &str, use_db: bool) -> String {
     let mut out = String::new();
-    out.push_str(&format!("-- Consulta: {}\n", name.replace('\n', " ")));
+    out.push_str(&tf!("-- Consulta: {}\n", name.replace('\n', " ")));
     if !db.is_empty() {
-        out.push_str(&format!("-- Base de datos: {db}\n"));
+        out.push_str(&tf!("-- Base de datos: {}\n", db));
     }
     out.push_str("-- Exportada con navicraft\n\n");
     if use_db {
@@ -8357,69 +8366,69 @@ fn object_menu(
     match cat {
         ObjectKind::Table => {
             if has {
-                if menu_item(ui, true, "Abrir Tabla", "Enter") {
+                if menu_item(ui, true, tr("Abrir Tabla"), "Enter") {
                     a = Some(ObjAction::Open(nm()));
                 }
-                if menu_item(ui, true, "Diseñar Tabla", "Ctrl+D") {
+                if menu_item(ui, true, tr("Diseñar Tabla"), "Ctrl+D") {
                     a = Some(ObjAction::Design(nm()));
                 }
             }
-            if menu_item(ui, true, "Nueva Tabla", "Ctrl+N") {
+            if menu_item(ui, true, tr("Nueva Tabla"), "Ctrl+N") {
                 a = Some(ObjAction::NewTable);
             }
             if has {
-                if menu_item(ui, true, "Eliminar Tabla", "Del") {
+                if menu_item(ui, true, tr("Eliminar Tabla"), "Del") {
                     a = Some(ObjAction::Drop(nm()));
                 }
-                if menu_item(ui, true, "Vaciar Tabla", "") {
+                if menu_item(ui, true, tr("Vaciar Tabla"), "") {
                     a = Some(ObjAction::Truncate(nm()));
                 }
-                if menu_item(ui, true, "Borrar contenido de la tabla", "") {
+                if menu_item(ui, true, tr("Borrar contenido de la tabla"), "") {
                     a = Some(ObjAction::Empty(nm()));
                 }
-                if menu_item(ui, true, "Duplicar Tabla...", "") {
+                if menu_item(ui, true, tr("Duplicar Tabla..."), "") {
                     a = Some(ObjAction::Duplicate(nm()));
                 }
             }
             ui.separator();
             if has {
-                if menu_item(ui, true, "Copiar", "") {
+                if menu_item(ui, true, tr("Copiar"), "") {
                     a = Some(ObjAction::CopyTables(vec![nm()]));
                 }
-            } else if menu_item(ui, true, "Copiar todas las tablas", "") {
+            } else if menu_item(ui, true, tr("Copiar todas las tablas"), "") {
                 a = Some(ObjAction::CopyTables(Vec::new()));
             }
-            if menu_item(ui, can_paste, "Pegar solo estructura", "") {
+            if menu_item(ui, can_paste, tr("Pegar solo estructura"), "") {
                 a = Some(ObjAction::Paste(false));
             }
-            if menu_item(ui, can_paste, "Pegar estructura y datos", "") {
+            if menu_item(ui, can_paste, tr("Pegar estructura y datos"), "") {
                 a = Some(ObjAction::Paste(true));
             }
             ui.separator();
-            if menu_item(ui, true, "Asistente de Importación...", "") {
+            if menu_item(ui, true, tr("Asistente de Importación..."), "") {
                 a = Some(ObjAction::Import);
             }
             if has {
-                if menu_item(ui, true, "Asistente de Exportación...", "") {
+                if menu_item(ui, true, tr("Asistente de Exportación..."), "") {
                     a = Some(ObjAction::Export(nm()));
                 }
                 ui.separator();
-                if menu_item(ui, true, "Archivo de volcado SQL...", "") {
+                if menu_item(ui, true, tr("Archivo de volcado SQL..."), "") {
                     a = Some(ObjAction::Dump(nm()));
                 }
-                ui.menu_button("Mantener", |ui| {
+                ui.menu_button(tr("Mantener"), |ui| {
                     let ops: &[(&str, &'static str)] = if pg {
                         &[
-                            ("Analizar Tabla", "ANALYZE"),
-                            ("Vacuum (limpiar y analizar)", "VACUUM"),
-                            ("Reindexar Tabla", "REINDEX"),
+                            (tr("Analizar Tabla"), "ANALYZE"),
+                            (tr("Vacuum (limpiar y analizar)"), "VACUUM"),
+                            (tr("Reindexar Tabla"), "REINDEX"),
                         ]
                     } else {
                         &[
-                            ("Analizar Tabla", "ANALYZE"),
-                            ("Comprobar Tabla", "CHECK"),
-                            ("Optimizar Tabla", "OPTIMIZE"),
-                            ("Reparar Tabla", "REPAIR"),
+                            (tr("Analizar Tabla"), "ANALYZE"),
+                            (tr("Comprobar Tabla"), "CHECK"),
+                            (tr("Optimizar Tabla"), "OPTIMIZE"),
+                            (tr("Reparar Tabla"), "REPAIR"),
                         ]
                     };
                     for &(label, op) in ops {
@@ -8429,124 +8438,124 @@ fn object_menu(
                     }
                 });
                 ui.separator();
-                if menu_item(ui, true, "Copiar nombre", "Ctrl+C") {
+                if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
-                if menu_item(ui, true, "Renombrar", "F2") {
+                if menu_item(ui, true, tr("Renombrar"), "F2") {
                     a = Some(ObjAction::Rename(nm()));
                 }
             }
         }
         ObjectKind::View => {
             if has {
-                if menu_item(ui, true, "Abrir Vista", "Enter") {
+                if menu_item(ui, true, tr("Abrir Vista"), "Enter") {
                     a = Some(ObjAction::Open(nm()));
                 }
-                if menu_item(ui, true, "Diseñar Vista", "Ctrl+D") {
+                if menu_item(ui, true, tr("Diseñar Vista"), "Ctrl+D") {
                     a = Some(ObjAction::EditObject("VIEW", nm()));
                 }
             }
-            if menu_item(ui, true, "Nueva Vista", "") {
+            if menu_item(ui, true, tr("Nueva Vista"), "") {
                 a = Some(ObjAction::NewObject("VIEW"));
             }
             if has {
-                if menu_item(ui, true, "Eliminar Vista", "Del") {
+                if menu_item(ui, true, tr("Eliminar Vista"), "Del") {
                     a = Some(ObjAction::DropObject("VIEW", nm()));
                 }
                 ui.separator();
-                if menu_item(ui, true, "Asistente de Exportación...", "") {
+                if menu_item(ui, true, tr("Asistente de Exportación..."), "") {
                     a = Some(ObjAction::Export(nm()));
                 }
-                if menu_item(ui, true, "Copiar nombre", "Ctrl+C") {
+                if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
-                if menu_item(ui, true, "Renombrar", "F2") {
+                if menu_item(ui, true, tr("Renombrar"), "F2") {
                     a = Some(ObjAction::Rename(nm()));
                 }
             }
         }
         ObjectKind::Function => {
             let k = if sub.is_empty() { "FUNCTION" } else { sub };
-            let what = if k == "PROCEDURE" { "Procedimiento" } else { "Función" };
+            let what = if k == "PROCEDURE" { tr("Procedimiento") } else { tr("Función") };
             if has {
-                if menu_item(ui, true, &format!("Diseñar {what}"), "Ctrl+D") {
+                if menu_item(ui, true, &tf!("Diseñar {}", what), "Ctrl+D") {
                     a = Some(ObjAction::EditObject(k, nm()));
                 }
-                if menu_item(ui, true, &format!("Ejecutar {what}"), "") {
+                if menu_item(ui, true, &tf!("Ejecutar {}", what), "") {
                     a = Some(ObjAction::RunRoutine(k, nm()));
                 }
             }
-            if menu_item(ui, true, "Nueva Función", "") {
+            if menu_item(ui, true, tr("Nueva Función"), "") {
                 a = Some(ObjAction::NewObject("FUNCTION"));
             }
-            if menu_item(ui, true, "Nuevo Procedimiento", "") {
+            if menu_item(ui, true, tr("Nuevo Procedimiento"), "") {
                 a = Some(ObjAction::NewObject("PROCEDURE"));
             }
             if has {
-                if menu_item(ui, true, &format!("Eliminar {what}"), "Del") {
+                if menu_item(ui, true, &tf!("Eliminar {}", what), "Del") {
                     a = Some(ObjAction::DropObject(k, nm()));
                 }
                 ui.separator();
-                if menu_item(ui, true, "Copiar nombre", "Ctrl+C") {
+                if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
             }
         }
         ObjectKind::Event => {
-            if has && menu_item(ui, true, "Diseñar Evento", "Ctrl+D") {
+            if has && menu_item(ui, true, tr("Diseñar Evento"), "Ctrl+D") {
                 a = Some(ObjAction::EditObject("EVENT", nm()));
             }
-            if menu_item(ui, true, "Nuevo Evento", "") {
+            if menu_item(ui, true, tr("Nuevo Evento"), "") {
                 a = Some(ObjAction::NewObject("EVENT"));
             }
             if has {
-                if menu_item(ui, true, "Eliminar Evento", "Del") {
+                if menu_item(ui, true, tr("Eliminar Evento"), "Del") {
                     a = Some(ObjAction::DropObject("EVENT", nm()));
                 }
                 ui.separator();
-                if menu_item(ui, true, "Copiar nombre", "Ctrl+C") {
+                if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
             }
         }
         ObjectKind::Trigger => {
             if has {
-                if menu_item(ui, true, "Ver / Editar Trigger", "Enter") {
+                if menu_item(ui, true, tr("Ver / Editar Trigger"), "Enter") {
                     a = Some(ObjAction::EditObject("TRIGGER", nm()));
                 }
-                if menu_item(ui, true, "Diseñar la tabla del trigger", "") {
+                if menu_item(ui, true, tr("Diseñar la tabla del trigger"), "") {
                     a = Some(ObjAction::DesignTriggerTable(nm()));
                 }
             }
-            if menu_item(ui, true, "Nuevo Trigger", "") {
+            if menu_item(ui, true, tr("Nuevo Trigger"), "") {
                 a = Some(ObjAction::NewObject("TRIGGER"));
             }
             if has {
-                if menu_item(ui, true, "Eliminar Trigger", "Del") {
+                if menu_item(ui, true, tr("Eliminar Trigger"), "Del") {
                     a = Some(ObjAction::DropObject("TRIGGER", nm()));
                 }
                 ui.separator();
-                if menu_item(ui, true, "Copiar nombre", "Ctrl+C") {
+                if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
             }
         }
         ObjectKind::Query => {
-            if has && menu_item(ui, true, "Abrir Consulta", "Enter") {
+            if has && menu_item(ui, true, tr("Abrir Consulta"), "Enter") {
                 a = Some(ObjAction::OpenQuery(nm()));
             }
-            if menu_item(ui, true, "Nueva Consulta", "Ctrl+Q") {
+            if menu_item(ui, true, tr("Nueva Consulta"), "Ctrl+Q") {
                 a = Some(ObjAction::NewQuery);
             }
             if has {
-                if menu_item(ui, true, "Renombrar Consulta", "F2") {
+                if menu_item(ui, true, tr("Renombrar Consulta"), "F2") {
                     a = Some(ObjAction::RenameQuery(nm()));
                 }
-                if menu_item(ui, true, "Eliminar Consulta", "Del") {
+                if menu_item(ui, true, tr("Eliminar Consulta"), "Del") {
                     a = Some(ObjAction::DropQuery(nm()));
                 }
                 ui.separator();
-                if menu_item(ui, true, "Exportar a SQL...", "") {
+                if menu_item(ui, true, tr("Exportar a SQL..."), "") {
                     a = Some(ObjAction::ExportQuerySql(nm()));
                 }
             }
@@ -8561,19 +8570,19 @@ fn object_menu(
     if exportable {
         ui.separator();
         let label = if has {
-            format!("Exportar «{}» a SQL...", nm())
+            tf!("Exportar «{}» a SQL...", nm())
         } else {
-            format!("Exportar {} a SQL...", cat.plural_label().to_lowercase())
+            tf!("Exportar {} a SQL...", cat.plural_label().to_lowercase())
         };
         if menu_item(ui, true, &label, "") {
             a = Some(ObjAction::ExportObjectsSql(Some(cat), n.clone()));
         }
-        if menu_item(ui, true, "Exportar objetos a SQL (elegir)...", "") {
+        if menu_item(ui, true, tr("Exportar objetos a SQL (elegir)..."), "") {
             a = Some(ObjAction::ExportObjectsSql(None, None));
         }
     }
     ui.separator();
-    if menu_item(ui, true, "Actualizar", "F5") {
+    if menu_item(ui, true, tr("Actualizar"), "F5") {
         a = Some(ObjAction::Refresh);
     }
     a
@@ -8581,11 +8590,11 @@ fn object_menu(
 
 fn object_kind_label(kind: &str) -> &'static str {
     match kind {
-        "VIEW" => "Vista",
-        "PROCEDURE" => "Procedimiento",
-        "EVENT" => "Evento",
-        "TRIGGER" => "Trigger",
-        _ => "Función",
+        "VIEW" => tr("Vista"),
+        "PROCEDURE" => tr("Procedimiento"),
+        "EVENT" => tr("Evento"),
+        "TRIGGER" => tr("Trigger"),
+        _ => tr("Función"),
     }
 }
 
@@ -8613,7 +8622,7 @@ fn dialog_buttons(ui: &mut egui::Ui, ok_label: &str) -> Option<bool> {
     let w = ui.min_rect().width().max(240.0);
     let mut r = None;
     ui.allocate_ui_with_layout(Vec2::new(w, 24.0), Layout::right_to_left(Align::Center), |ui| {
-        if ui.button("Cancelar").clicked() {
+        if ui.button(tr("Cancelar")).clicked() {
             r = Some(false);
         }
         if ui.button(RichText::new(ok_label).strong()).clicked() {
@@ -8775,12 +8784,12 @@ fn read_transfer_profiles() -> std::collections::BTreeMap<String, TransferProfil
 }
 
 fn write_transfer_profiles(map: &std::collections::BTreeMap<String, TransferProfile>) -> Result<(), String> {
-    let path = transfer_profiles_path().ok_or("No se encontró la carpeta de configuración")?;
+    let path = transfer_profiles_path().ok_or(tr("No se encontró la carpeta de configuración"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let text = serde_json::to_string_pretty(map).map_err(|e| e.to_string())?;
-    std::fs::write(&path, text).map_err(|e| format!("No se pudo guardar el perfil: {e}"))
+    std::fs::write(&path, text).map_err(|e| tf!("No se pudo guardar el perfil: {}", e))
 }
 
 fn transfer_profile_names() -> Vec<String> {
@@ -8807,7 +8816,7 @@ fn save_transfer_profile(name: &str, t: &TransferDialog) -> Result<(), String> {
 
 fn load_transfer_profile(name: &str, t: &mut TransferDialog) -> Result<(), String> {
     let map = read_transfer_profiles();
-    let p = map.get(name).ok_or_else(|| format!("No existe el perfil «{name}»"))?;
+    let p = map.get(name).ok_or_else(|| tf!("No existe el perfil «{}»", name))?;
     t.src_conn = p.src_conn.clone();
     t.src_db = p.src_db.clone();
     t.to_file = p.to_file;

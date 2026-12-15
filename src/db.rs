@@ -1,3 +1,6 @@
+use crate::i18n::tr;
+#[allow(unused_imports)]
+use crate::tf;
 use crate::models::{
     CheckMeta, ColumnMeta, ConnectionConfig, DatabaseObjects, EventSummary, ForeignKeyMeta, IndexMeta,
     QueryResult, TableOptions, TriggerMeta,
@@ -188,18 +191,18 @@ fn open_conn_respecting_ssl(
 ) -> Result<Conn, String> {
     match cfg.ssl_mode {
         SslMode::Disabled => Conn::new(build_opts(cfg, db_host, db_port, false))
-            .map_err(|e| format!("Error de conexión MySQL/MariaDB: {e}")),
+            .map_err(|e| tf!("Error de conexión MySQL/MariaDB: {}", e)),
         SslMode::Required => Conn::new(build_opts(cfg, db_host, db_port, true))
-            .map_err(|e| format!("Error de conexión MySQL/MariaDB: {e}")),
+            .map_err(|e| tf!("Error de conexión MySQL/MariaDB: {}", e)),
         SslMode::Preferred => match Conn::new(build_opts(cfg, db_host, db_port, true)) {
             Ok(c) => Ok(c),
             Err(e) => {
                 let msg = e.to_string();
                 if is_ssl_unsupported_error(&msg) {
                     Conn::new(build_opts(cfg, db_host, db_port, false))
-                        .map_err(|e2| format!("Error de conexión MySQL/MariaDB: {e2}"))
+                        .map_err(|e2| tf!("Error de conexión MySQL/MariaDB: {}", e2))
                 } else {
-                    Err(format!("Error de conexión MySQL/MariaDB: {msg}"))
+                    Err(tf!("Error de conexión MySQL/MariaDB: {}", msg))
                 }
             }
         },
@@ -213,18 +216,18 @@ fn open_pool_respecting_ssl(
 ) -> Result<Pool, String> {
     match cfg.ssl_mode {
         SslMode::Disabled => Pool::new(build_opts(cfg, db_host, db_port, false))
-            .map_err(|e| format!("Error conectando a MySQL/MariaDB: {e}")),
+            .map_err(|e| tf!("Error conectando a MySQL/MariaDB: {}", e)),
         SslMode::Required => Pool::new(build_opts(cfg, db_host, db_port, true))
-            .map_err(|e| format!("Error conectando a MySQL/MariaDB: {e}")),
+            .map_err(|e| tf!("Error conectando a MySQL/MariaDB: {}", e)),
         SslMode::Preferred => match Pool::new(build_opts(cfg, db_host, db_port, true)) {
             Ok(p) => Ok(p),
             Err(e) => {
                 let msg = e.to_string();
                 if is_ssl_unsupported_error(&msg) {
                     Pool::new(build_opts(cfg, db_host, db_port, false))
-                        .map_err(|e2| format!("Error conectando a MySQL/MariaDB: {e2}"))
+                        .map_err(|e2| tf!("Error conectando a MySQL/MariaDB: {}", e2))
                 } else {
-                    Err(format!("Error conectando a MySQL/MariaDB: {msg}"))
+                    Err(tf!("Error conectando a MySQL/MariaDB: {}", msg))
                 }
             }
         },
@@ -259,18 +262,18 @@ pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
 
     if cfg.is_postgres() {
         let (_hub, ver, _) = crate::pg::connect(cfg, &db_host, db_port).map_err(db_err)?;
-        let via = if cfg.ssh.enabled { " vía túnel SSH" } else { "" };
-        return Ok(format!("Conexión exitosa{via} · Servidor: {ver}"));
+        let via = if cfg.ssh.enabled { tr(" vía túnel SSH") } else { "" };
+        return Ok(tf!("Conexión exitosa{} · Servidor: {}", via, ver));
     }
     let mut conn = open_conn_respecting_ssl(cfg, &db_host, db_port).map_err(db_err)?;
     let version: Option<String> = conn
         .query_first("SELECT VERSION()")
-        .map_err(|e| db_err(format!("Conectado, pero falló consulta de versión: {e}")))?;
+        .map_err(|e| db_err(tf!("Conectado, pero falló consulta de versión: {}", e)))?;
     let ver = version.unwrap_or_else(|| "desconocida".to_string());
     if cfg.ssh.enabled {
-        Ok(format!("Conexión exitosa vía túnel SSH · Servidor: {ver}"))
+        Ok(tf!("Conexión exitosa vía túnel SSH · Servidor: {}", ver))
     } else {
-        Ok(format!("Conexión exitosa · Servidor: {ver}"))
+        Ok(tf!("Conexión exitosa · Servidor: {}", ver))
     }
 }
 
@@ -306,7 +309,7 @@ pub fn connect_and_list_databases(
     let pool = open_pool_respecting_ssl(cfg, &db_host, db_port)?;
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("No se pudo obtener conexión del pool: {e}"))?;
+        .map_err(|e| tf!("No se pudo obtener conexión del pool: {}", e))?;
 
     if !cfg.charset.trim().is_empty() {
         let _ = conn.query_drop(format!("SET NAMES {}", cfg.charset.trim()));
@@ -320,7 +323,7 @@ pub fn connect_and_list_databases(
 
     let all_dbs: Vec<String> = conn
         .query("SHOW DATABASES")
-        .map_err(|e| format!("Error listando bases de datos: {e}"))?;
+        .map_err(|e| tf!("Error listando bases de datos: {}", e))?;
 
     let filter: Vec<String> = cfg
         .filter_databases
@@ -355,7 +358,7 @@ pub fn fetch_database_objects(b: &Backend, db: &str) -> Result<DatabaseObjects, 
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
 
     let mut result = DatabaseObjects::default();
 
@@ -368,7 +371,7 @@ pub fn fetch_database_objects(b: &Backend, db: &str) -> Result<DatabaseObjects, 
              FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME",
             (db,),
         )
-        .map_err(|e| format!("Error leyendo tablas de {db}: {e}"))?;
+        .map_err(|e| tf!("Error leyendo tablas de {}: {}", db, e))?;
 
     for r in table_rows {
         let table_type = col_str(&r, 7);
@@ -476,7 +479,7 @@ pub fn fetch_table_rows(
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
 
     let fq_table = format!("{}.{}", backtick_ident(db), backtick_ident(table));
     let filter = where_clause.trim();
@@ -495,7 +498,7 @@ pub fn fetch_table_rows(
     let count_sql = format!("SELECT COUNT(*) FROM {fq_table}{where_sql}");
     let total_rows: u64 = conn
         .query_first(&count_sql)
-        .map_err(|e| format!("Error contando filas: {e}"))?
+        .map_err(|e| tf!("Error contando filas: {}", e))?
         .unwrap_or(0);
 
     let pk_names: Vec<String> = conn
@@ -511,7 +514,7 @@ pub fn fetch_table_rows(
         format!("SELECT * FROM {fq_table}{where_sql}{order_sql} LIMIT {limit} OFFSET {offset}");
     let res = conn
         .query_iter(&data_sql)
-        .map_err(|e| format!("Error leyendo filas: {e}"))?;
+        .map_err(|e| tf!("Error leyendo filas: {}", e))?;
 
     let cols_meta = res.columns();
     let columns: Vec<String> = cols_meta
@@ -545,7 +548,7 @@ pub fn fetch_table_rows(
 
     let mut rows = Vec::new();
     for row_res in res {
-        let row = row_res.map_err(|e| format!("Error leyendo fila: {e}"))?;
+        let row = row_res.map_err(|e| tf!("Error leyendo fila: {}", e))?;
         let mut cells = Vec::with_capacity(columns.len());
         for i in 0..columns.len() {
             let cell = match row.get::<Value, _>(i).unwrap_or(Value::NULL) {
@@ -573,13 +576,13 @@ pub fn fetch_table_design(b: &Backend, db: &str, table: &str) -> Result<TableDes
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
 
     let fq_table = format!("{}.{}", backtick_ident(db), backtick_ident(table));
 
     let col_rows: Vec<Row> = conn
         .query(format!("SHOW FULL COLUMNS FROM {fq_table}"))
-        .map_err(|e| format!("Error leyendo columnas: {e}"))?;
+        .map_err(|e| tf!("Error leyendo columnas: {}", e))?;
 
     let mut columns = Vec::new();
     for r in col_rows {
@@ -846,7 +849,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                 rows: Vec::new(),
                 affected_rows: 0,
                 elapsed_ms: start.elapsed().as_millis(),
-                message: format!("Error obteniendo conexión: {e}"),
+                message: tf!("Error obteniendo conexión: {}", e),
                 is_error: true,
             };
         }
@@ -860,7 +863,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                     rows: Vec::new(),
                     affected_rows: 0,
                     elapsed_ms: start.elapsed().as_millis(),
-                    message: format!("Error seleccionando base `{db}`: {e}"),
+                    message: tf!("Error seleccionando base `{}`: {}", db, e),
                     is_error: true,
                 };
             }
@@ -874,7 +877,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
             rows: Vec::new(),
             affected_rows: 0,
             elapsed_ms: 0,
-            message: "No hay sentencias SQL para ejecutar.".to_string(),
+            message: tr("No hay sentencias SQL para ejecutar.").to_string(),
             is_error: true,
         };
     }
@@ -909,7 +912,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                         total_affected += set.affected_rows();
                         for r in set {
                             if let Err(e) = r {
-                                return err(format!("Error SQL: {e}"), Vec::new(), Vec::new(), total_affected);
+                                return err(tf!("Error SQL: {}", e), Vec::new(), Vec::new(), total_affected);
                             }
                         }
                         continue;
@@ -930,7 +933,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                                 rows.push(cells);
                             }
                             Err(e) => {
-                                return err(format!("Error leyendo resultados: {e}"), cols, rows, total_affected);
+                                return err(tf!("Error leyendo resultados: {}", e), cols, rows, total_affected);
                             }
                         }
                     }
@@ -939,15 +942,10 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                 }
             }
             Err(e) => {
-                let msg = format!(
-                    "Error SQL en la sentencia {} ({} ejecutada(s) antes): {e}\n\nSQL: {}",
-                    executed_count + 1,
-                    executed_count,
-                    {
+                let msg = tf!("Error SQL en la sentencia {} ({} ejecutada(s) antes): {}\n\nSQL: {}", executed_count + 1, executed_count, e, {
                         let head: String = stmt.chars().take(300).collect();
                         if head.len() < stmt.len() { format!("{head} …") } else { head }
-                    }
-                );
+                    });
                 return err(msg, Vec::new(), Vec::new(), total_affected);
             }
         }
@@ -955,17 +953,9 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
 
     let elapsed_ms = start.elapsed().as_millis();
     let msg = if !last_columns.is_empty() {
-        format!(
-            "OK · {} fila(s) · {} sentencia(s) · {} ms",
-            last_rows.len(),
-            executed_count,
-            elapsed_ms
-        )
+        tf!("OK · {} fila(s) · {} sentencia(s) · {} ms", last_rows.len(), executed_count, elapsed_ms)
     } else {
-        format!(
-            "OK · {} fila(s) afectada(s) · {} sentencia(s) · {} ms",
-            total_affected, executed_count, elapsed_ms
-        )
+        tf!("OK · {} fila(s) afectada(s) · {} sentencia(s) · {} ms", total_affected, executed_count, elapsed_ms)
     };
 
     QueryResult {
@@ -1020,7 +1010,7 @@ pub fn dump_sql(
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let tables: Vec<String> = match only_tables {
         Some(list) => list.to_vec(),
         None => conn
@@ -1028,13 +1018,13 @@ pub fn dump_sql(
                 "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
                 (db,),
             )
-            .map_err(|e| format!("Error listando tablas: {e}"))?,
+            .map_err(|e| tf!("Error listando tablas: {}", e))?,
     };
 
     let mut file = File::create(out_path)
-        .map_err(|e| format!("No se pudo crear {}: {e}", out_path.display()))?;
-    let werr = |e: std::io::Error| format!("Error escribiendo el volcado: {e}");
-    writeln!(file, "-- Volcado SQL de `{db}` generado por navicraft").map_err(werr)?;
+        .map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?;
+    let werr = |e: std::io::Error| tf!("Error escribiendo el volcado: {}", e);
+    writeln!(file, "{}", tf!("-- Volcado SQL de `{}` generado por navicraft", db)).map_err(werr)?;
     writeln!(file, "SET FOREIGN_KEY_CHECKS=0;\n").map_err(werr)?;
     if only_tables.is_none() {
         writeln!(file, "CREATE DATABASE IF NOT EXISTS {};", backtick_ident(db)).map_err(werr)?;
@@ -1046,7 +1036,7 @@ pub fn dump_sql(
         let fq_table = format!("{}.{}", backtick_ident(db), backtick_ident(table));
         let row: Option<Row> = conn
             .query_first(format!("SHOW CREATE TABLE {fq_table}"))
-            .map_err(|e| format!("Error leyendo DDL de `{table}`: {e}"))?;
+            .map_err(|e| tf!("Error leyendo DDL de `{}`: {}", table, e))?;
         if let Some(row) = row {
             let ddl = col_str(&row, 1);
             writeln!(file, "DROP TABLE IF EXISTS {};", backtick_ident(table)).map_err(werr)?;
@@ -1055,7 +1045,7 @@ pub fn dump_sql(
         if with_data {
             let res = conn
                 .query_iter(format!("SELECT * FROM {fq_table}"))
-                .map_err(|e| format!("Error leyendo `{table}`: {e}"))?;
+                .map_err(|e| tf!("Error leyendo `{}`: {}", table, e))?;
             let cols: Vec<String> = res
                 .columns()
                 .as_ref()
@@ -1068,7 +1058,7 @@ pub fn dump_sql(
                 cols.join(", ")
             );
             for row_res in res {
-                let row = row_res.map_err(|e| format!("Error leyendo fila: {e}"))?;
+                let row = row_res.map_err(|e| tf!("Error leyendo fila: {}", e))?;
                 let vals: Vec<String> = (0..cols.len())
                     .map(|i| sql_literal(&row.get::<Value, _>(i).unwrap_or(Value::NULL)))
                     .collect();
@@ -1081,17 +1071,9 @@ pub fn dump_sql(
     writeln!(file, "SET FOREIGN_KEY_CHECKS=1;").map_err(werr)?;
 
     Ok(if with_data {
-        format!(
-            "Volcado de {} tabla(s) y {row_count} fila(s) guardado en {}",
-            tables.len(),
-            out_path.display()
-        )
+        tf!("Volcado de {} tabla(s) y {} fila(s) guardado en {}", tables.len(), row_count, out_path.display())
     } else {
-        format!(
-            "Volcado de estructura de {} tabla(s) guardado en {}",
-            tables.len(),
-            out_path.display()
-        )
+        tf!("Volcado de estructura de {} tabla(s) guardado en {}", tables.len(), out_path.display())
     })
 }
 
@@ -1102,10 +1084,10 @@ pub fn list_databases(b: &Backend, filter_csv: &str) -> Result<Vec<String>, Stri
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let all: Vec<String> = conn
         .query("SHOW DATABASES")
-        .map_err(|e| format!("Error listando bases de datos: {e}"))?;
+        .map_err(|e| tf!("Error listando bases de datos: {}", e))?;
     let filter: Vec<String> = filter_csv
         .split(',')
         .map(|s| s.trim().to_ascii_lowercase())
@@ -1128,11 +1110,7 @@ const SQL_EXCERPT_CHARS: usize = 1500;
 pub fn sql_excerpt(st: &str) -> String {
     match st.char_indices().nth(SQL_EXCERPT_CHARS) {
         None => st.to_string(),
-        Some((cut, _)) => format!(
-            "{} … [{} bytes más sin mostrar]",
-            &st[..cut],
-            st.len() - cut
-        ),
+        Some((cut, _)) => tf!("{} … [{} bytes más sin mostrar]", &st[..cut], st.len() - cut),
     }
 }
 
@@ -1144,10 +1122,10 @@ pub fn run_statements(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     if let Some(d) = db {
         conn.query_drop(format!("USE {}", backtick_ident(d)))
-            .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+            .map_err(|e| tf!("No se pudo usar `{}`: {}", d, e))?;
     }
     for st in stmts {
         conn.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {}", sql_excerpt(st)))?;
@@ -1169,14 +1147,14 @@ pub fn drop_tables(b: &Backend, db: &str, tables: &[String]) -> Result<(), Strin
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let edges: Vec<(String, String)> = conn
         .exec(
             "SELECT TABLE_NAME, REFERENCED_TABLE_NAME FROM information_schema.REFERENTIAL_CONSTRAINTS \
              WHERE CONSTRAINT_SCHEMA = ? AND UNIQUE_CONSTRAINT_SCHEMA = ?",
             (db, db),
         )
-        .map_err(|e| format!("No se pudieron leer las claves foráneas: {e}"))?;
+        .map_err(|e| tf!("No se pudieron leer las claves foráneas: {}", e))?;
     let list: Vec<String> = children_first(tables, &edges)
         .iter()
         .map(|t| Dialect::My.table(db, t))
@@ -1232,14 +1210,14 @@ pub fn database_charset(b: &Backend, db: &str) -> Result<(String, String), Strin
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let row: Option<(String, String)> = conn
         .exec_first(
             "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
             (db,),
         )
-        .map_err(|e| format!("Error leyendo opciones de `{db}`: {e}"))?;
-    row.ok_or_else(|| format!("No se encontró la base de datos `{db}`"))
+        .map_err(|e| tf!("Error leyendo opciones de `{}`: {}", db, e))?;
+    row.ok_or_else(|| tf!("No se encontró la base de datos `{}`", db))
 }
 
 /// One pending change on table data. Values: `None` = NULL.
@@ -1274,11 +1252,11 @@ pub fn apply_row_changes(
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let fq = format!("{}.{}", backtick_ident(db), backtick_ident(table));
     let mut tx = conn
         .start_transaction(mysql::TxOpts::default())
-        .map_err(|e| format!("No se pudo iniciar la transacción: {e}"))?;
+        .map_err(|e| tf!("No se pudo iniciar la transacción: {}", e))?;
     let (mut n_ins, mut n_upd, mut n_rem) = (0, 0, 0);
     let where_of = |key: &[(String, Option<String>)]| -> (String, Vec<Value>) {
         let parts: Vec<String> = key
@@ -1306,7 +1284,7 @@ pub fn apply_row_changes(
                 };
                 let params: Vec<Value> = vals.iter().map(|(_, v)| to_value(v)).collect();
                 tx.exec_drop(&sql, params)
-                    .map_err(|e| format!("Error insertando registro: {e}"))?;
+                    .map_err(|e| tf!("Error insertando registro: {}", e))?;
                 n_ins += 1;
             }
             RowOp::Update { set, key } => {
@@ -1322,23 +1300,21 @@ pub fn apply_row_changes(
                 let mut params: Vec<Value> = set.iter().map(|(_, v)| to_value(v)).collect();
                 params.extend(wparams);
                 tx.exec_drop(&sql, params)
-                    .map_err(|e| format!("Error actualizando registro: {e}"))?;
+                    .map_err(|e| tf!("Error actualizando registro: {}", e))?;
                 n_upd += 1;
             }
             RowOp::Remove { key } => {
                 let (w, wparams) = where_of(&key);
                 let sql = format!("DELETE FROM {fq} WHERE {w} LIMIT 1");
                 tx.exec_drop(&sql, wparams)
-                    .map_err(|e| format!("Error eliminando registro: {e}"))?;
+                    .map_err(|e| tf!("Error eliminando registro: {}", e))?;
                 n_rem += 1;
             }
         }
     }
     tx.commit()
-        .map_err(|e| format!("Error confirmando cambios: {e}"))?;
-    Ok(format!(
-        "Cambios guardados en `{table}`: {n_ins} insertado(s), {n_upd} actualizado(s), {n_rem} eliminado(s)."
-    ))
+        .map_err(|e| tf!("Error confirmando cambios: {}", e))?;
+    Ok(tf!("Cambios guardados en `{}`: {} insertado(s), {} actualizado(s), {} eliminado(s).", table, n_ins, n_upd, n_rem))
 }
 
 /// Splits a MySQL/MariaDB script into statements the way the `mysql` client
@@ -1509,15 +1485,15 @@ pub fn fetch_object_ddl(b: &Backend, db: &str, kind: &str, name: &str) -> Result
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let row: Option<Row> = conn
         .query_first(format!(
             "SHOW CREATE {kind} {}.{}",
             backtick_ident(db),
             backtick_ident(name)
         ))
-        .map_err(|e| format!("Error leyendo la definición de `{name}`: {e}"))?;
-    let row = row.ok_or_else(|| format!("No se encontró `{name}`"))?;
+        .map_err(|e| tf!("Error leyendo la definición de `{}`: {}", name, e))?;
+    let row = row.ok_or_else(|| tf!("No se encontró `{}`", name))?;
     let idx = match kind {
         "VIEW" => 1,
         "EVENT" => 3,
@@ -1525,9 +1501,7 @@ pub fn fetch_object_ddl(b: &Backend, db: &str, kind: &str, name: &str) -> Result
     };
     let ddl = col_str(&row, idx);
     if ddl.trim().is_empty() {
-        return Err(format!(
-            "El servidor no devolvió la definición de `{name}` (¿faltan privilegios?)"
-        ));
+        return Err(tf!("El servidor no devolvió la definición de `{}` (¿faltan privilegios?)", name));
     }
     if kind == "VIEW" {
         if let Some(rest) = ddl.strip_prefix("CREATE ") {
@@ -1608,18 +1582,18 @@ pub fn replace_object(
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     conn.query_drop(format!("USE {}", backtick_ident(db)))
-        .map_err(|e| format!("No se pudo usar `{db}`: {e}"))?;
+        .map_err(|e| tf!("No se pudo usar `{}`: {}", db, e))?;
     let new_name = parse_object_name(new_ddl, kind)
-        .ok_or_else(|| format!("No se encontró el nombre en la sentencia CREATE {kind}."))?;
+        .ok_or_else(|| tf!("No se encontró el nombre en la sentencia CREATE {}.", kind))?;
 
     if kind == "VIEW" {
         conn.query_drop(new_ddl).map_err(|e| format!("{e}"))?;
         if let Some(o) = orig_name {
             if o != new_name {
                 conn.query_drop(format!("DROP VIEW IF EXISTS {}", backtick_ident(o)))
-                    .map_err(|e| format!("Vista creada, pero no se pudo quitar `{o}`: {e}"))?;
+                    .map_err(|e| tf!("Vista creada, pero no se pudo quitar `{}`: {}", o, e))?;
             }
         }
         return Ok(new_name);
@@ -1627,7 +1601,7 @@ pub fn replace_object(
 
     if let Some(o) = orig_name {
         conn.query_drop(format!("DROP {kind} IF EXISTS {}", backtick_ident(o)))
-            .map_err(|e| format!("No se pudo reemplazar `{o}`: {e}"))?;
+            .map_err(|e| tf!("No se pudo reemplazar `{}`: {}", o, e))?;
     }
     match conn.query_drop(new_ddl) {
         Ok(()) => Ok(new_name),
@@ -1635,7 +1609,7 @@ pub fn replace_object(
             if orig_name.is_some() && !orig_ddl.trim().is_empty() {
                 let restored = conn.query_drop(orig_ddl).is_ok();
                 if restored {
-                    return Err(format!("{e}\n(Se restauró la versión anterior.)"));
+                    return Err(tf!("{}\n(Se restauró la versión anterior.)", e));
                 }
             }
             Err(format!("{e}"))
@@ -1660,10 +1634,10 @@ pub fn query_rows(b: &Backend, db: Option<&str>, sql: &str) -> Result<(Vec<Strin
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     if let Some(d) = db.filter(|d| !d.is_empty()) {
         conn.query_drop(format!("USE {}", backtick_ident(d)))
-            .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+            .map_err(|e| tf!("No se pudo usar `{}`: {}", d, e))?;
     }
     let res = conn.query_iter(sql).map_err(|e| e.to_string())?;
     let cols: Vec<String> = res
@@ -1674,7 +1648,7 @@ pub fn query_rows(b: &Backend, db: Option<&str>, sql: &str) -> Result<(Vec<Strin
         .collect();
     let mut rows = Vec::new();
     for r in res {
-        let r = r.map_err(|e| format!("Error leyendo fila: {e}"))?;
+        let r = r.map_err(|e| tf!("Error leyendo fila: {}", e))?;
         rows.push(
             (0..cols.len())
                 .map(|i| mysql_text(r.get::<Value, _>(i).unwrap_or(Value::NULL)))
@@ -1692,18 +1666,18 @@ pub fn run_in_transaction(b: &Backend, db: Option<&str>, stmts: &[String]) -> Re
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     if let Some(d) = db.filter(|d| !d.is_empty()) {
         conn.query_drop(format!("USE {}", backtick_ident(d)))
-            .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+            .map_err(|e| tf!("No se pudo usar `{}`: {}", d, e))?;
     }
     let mut tx = conn
         .start_transaction(mysql::TxOpts::default())
-        .map_err(|e| format!("No se pudo iniciar la transacción: {e}"))?;
+        .map_err(|e| tf!("No se pudo iniciar la transacción: {}", e))?;
     for st in stmts {
         tx.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {}", sql_excerpt(st)))?;
     }
-    tx.commit().map_err(|e| format!("Error confirmando cambios: {e}"))
+    tx.commit().map_err(|e| tf!("Error confirmando cambios: {}", e))
 }
 
 /// Base tables of a database (PostgreSQL: "schema.table" outside public).
@@ -1746,9 +1720,9 @@ fn dump_sql_generic(
         None => base_tables(b, db)?,
     };
     let mut file = File::create(out_path)
-        .map_err(|e| format!("No se pudo crear {}: {e}", out_path.display()))?;
-    let werr = |e: std::io::Error| format!("Error escribiendo el volcado: {e}");
-    writeln!(file, "-- Volcado SQL de \"{db}\" generado por navicraft\n").map_err(werr)?;
+        .map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?;
+    let werr = |e: std::io::Error| tf!("Error escribiendo el volcado: {}", e);
+    writeln!(file, "{}\n", tf!("-- Volcado SQL de \"{}\" generado por navicraft", db)).map_err(werr)?;
     let mut row_count = 0usize;
     for t in &tables {
         let fq = d.table(db, t);
@@ -1778,11 +1752,7 @@ fn dump_sql_generic(
             writeln!(file).map_err(werr)?;
         }
     }
-    Ok(format!(
-        "Volcado de {} tabla(s) y {row_count} fila(s) guardado en {}",
-        tables.len(),
-        out_path.display()
-    ))
+    Ok(tf!("Volcado de {} tabla(s) y {} fila(s) guardado en {}", tables.len(), row_count, out_path.display()))
 }
 
 
@@ -1815,11 +1785,11 @@ fn script_rank(kind: &str) -> u8 {
 
 fn script_kind_label(kind: &str) -> &'static str {
     match kind {
-        "VIEW" => "Vista",
-        "FUNCTION" => "Función",
-        "PROCEDURE" => "Procedimiento",
-        "TRIGGER" => "Trigger",
-        _ => "Evento",
+        "VIEW" => tr("Vista"),
+        "FUNCTION" => tr("Función"),
+        "PROCEDURE" => tr("Procedimiento"),
+        "TRIGGER" => tr("Trigger"),
+        _ => tr("Evento"),
     }
 }
 
@@ -1931,11 +1901,7 @@ pub fn objects_sql_script(
 
     let schema_prefix = backtick_ident(db) + ".";
     let mut out = String::new();
-    out.push_str(&format!(
-        "-- Objetos de la base de datos {}\n-- Generado por NaviCraft: {} objeto(s)\n\n",
-        if pg { format!("\"{db}\"") } else { backtick_ident(db) },
-        fetched.len()
-    ));
+    out.push_str(&tf!("-- Objetos de la base de datos {}\n-- Generado por NaviCraft: {} objeto(s)\n\n", if pg { format!("\"{db}\"") } else { backtick_ident(db) }, fetched.len()));
     let mut failed = 0usize;
     for (kind, name, ddl) in fetched {
         out.push_str(&format!(
@@ -2042,20 +2008,20 @@ pub fn run_design_plan(b: &Backend, db: &str, plan: &[(String, Option<String>)])
     };
     let mut conn = pool
         .get_conn()
-        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+        .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     conn.query_drop(format!("USE {}", backtick_ident(db)))
-        .map_err(|e| format!("No se pudo usar `{db}`: {e}"))?;
+        .map_err(|e| tf!("No se pudo usar `{}`: {}", db, e))?;
     for (k, (st, restore)) in plan.iter().enumerate() {
         if let Err(e) = conn.query_drop(st) {
             let mut msg = format!("{e}\n\nSQL: {}", sql_excerpt(st));
             if let Some(r) = restore {
                 msg.push_str(match conn.query_drop(r) {
-                    Ok(()) => "\n\n(Se restauró la definición anterior.)",
-                    Err(_) => "\n\n(No se pudo restaurar la definición anterior.)",
+                    Ok(()) => tr("\n\n(Se restauró la definición anterior.)"),
+                    Err(_) => tr("\n\n(No se pudo restaurar la definición anterior.)"),
                 });
             }
             if k > 0 {
-                msg.push_str(&format!("\n\nSentencias ya aplicadas antes del error: {k}."));
+                msg.push_str(&tf!("\n\nSentencias ya aplicadas antes del error: {}.", k));
             }
             return Err(msg);
         }
@@ -2173,10 +2139,10 @@ impl Session {
             Backend::My(pool) => {
                 let mut conn = pool
                     .get_conn()
-                    .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+                    .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
                 if let Some(d) = db.filter(|d| !d.is_empty()) {
                     conn.query_drop(format!("USE {}", backtick_ident(d)))
-                        .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
+                        .map_err(|e| tf!("No se pudo usar `{}`: {}", d, e))?;
                 }
                 Ok(Session::My(conn))
             }
@@ -2203,7 +2169,7 @@ impl Session {
                 let cols: Vec<String> = res.columns().as_ref().iter().map(|c| c.name_str().to_string()).collect();
                 let mut rows = Vec::new();
                 for r in res {
-                    let r = r.map_err(|e| format!("Error leyendo fila: {e}"))?;
+                    let r = r.map_err(|e| tf!("Error leyendo fila: {}", e))?;
                     rows.push((0..cols.len()).map(|i| mysql_text(r.get::<Value, _>(i).unwrap_or(Value::NULL))).collect());
                 }
                 Ok((cols, rows))
