@@ -110,6 +110,18 @@
       <p data-lang="es">Las tablas grandes se copian por clave primaria y en INSERT que respetan el <code>max_allowed_packet</code> del destino. Al terminar se ven los errores y se exportan a un archivo de texto; <em>Cancelar</em> detiene la copia.</p>
       <p data-lang="en">Large tables are copied by primary key, in INSERTs that respect the target's <code>max_allowed_packet</code>. When done, errors are listed and can be exported to a text file; <em>Cancel</em> stops the copy.</p>
     </div>
+    <div class="feat">
+      <h3 data-lang="es">Scripts con DELIMITER y exportación a SQL</h3>
+      <h3 data-lang="en">DELIMITER scripts and SQL export</h3>
+      <p data-lang="es">El editor SQL ejecuta scripts largos con <code>DELIMITER //</code> o <code>$$</code>, como el cliente <code>mysql</code>, y su barra se arrastra para agrandar el editor. Vistas, funciones, procedimientos, triggers y eventos se exportan, uno o todos, a un único script <code>.sql</code>.</p>
+      <p data-lang="en">The SQL editor runs long scripts with <code>DELIMITER //</code> or <code>$$</code>, like the <code>mysql</code> client, and its bar can be dragged to enlarge the editor. Views, functions, procedures, triggers and events are exported, one or all, to a single <code>.sql</code> script.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Diseño de tablas completo y triggers</h3>
+      <h3 data-lang="en">Full table designer and triggers</h3>
+      <p data-lang="es">Claves foráneas, comprobaciones (CHECK), triggers, opciones de la tabla y comentario, además de campos e índices. La categoría <em>Triggers</em> del árbol lista todos los triggers de la base, con su tabla, para verlos y editarlos con doble clic.</p>
+      <p data-lang="en">Foreign keys, CHECK constraints, triggers, table options and comment, besides fields and indexes. The tree's <em>Triggers</em> category lists every trigger of the database, with its table, to view and edit them with a double click.</p>
+    </div>
   </div>
 
   <h2 data-lang="es">Capturas</h2>
@@ -132,33 +144,33 @@
 
   <h2 data-lang="es">Descargar</h2>
   <h2 data-lang="en">Download</h2>
-  <p class="note" data-lang="es">Versión <strong>v0.3.1</strong> (última publicada en Releases).</p>
-  <p class="note" data-lang="en">Version <strong>v0.3.1</strong> (latest published release).</p>
+  <p class="note" data-lang="es">Versión <strong>v0.3.2</strong> (última publicada en Releases).</p>
+  <p class="note" data-lang="en">Version <strong>v0.3.2</strong> (latest published release).</p>
 
   <div class="downloads">
     <div class="dl">
       <h3>Linux · Ubuntu 22.04+</h3>
       <p data-lang="es">AppImage para Ubuntu 22.04 o posterior (glibc 2.35+).</p>
       <p data-lang="en">AppImage for Ubuntu 22.04 or later (glibc 2.35+).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.1/navicraft-0.3.1-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.2/navicraft-0.3.2-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
     </div>
     <div class="dl">
       <h3>Linux · Arch Linux</h3>
       <p data-lang="es">AppImage compilado para Arch Linux (glibc reciente).</p>
       <p data-lang="en">AppImage built for Arch Linux (recent glibc).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.1/navicraft-0.3.1-x86_64-archlinux.AppImage">AppImage · Arch</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.2/navicraft-0.3.2-x86_64-archlinux.AppImage">AppImage · Arch</a>
     </div>
     <div class="dl">
       <h3>Windows 10/11 (64 bits)</h3>
       <p data-lang="es">Versión portable en ZIP.</p>
       <p data-lang="en">Portable ZIP version.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.1/navicraft-0.3.1-windows-x64-portable.zip">ZIP · Windows</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.2/navicraft-0.3.2-windows-x64-portable.zip">ZIP · Windows</a>
     </div>
     <div class="dl">
       <h3>macOS (Apple Silicon)</h3>
       <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
       <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.1/navicraft-0.3.1.dmg">DMG · macOS</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.3.2/navicraft-0.3.2.dmg">DMG · macOS</a>
     </div>
   </div>
   <p class="note" data-lang="es">En Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. Todas las versiones están en <a href="https://github.com/braytac/navicraft/releases">Releases</a>.</p>
