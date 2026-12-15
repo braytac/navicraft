@@ -11,7 +11,10 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 - **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
 - **Panel doble (F3).** Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra, como el modo de panel doble de un gestor de archivos. Se copian tablas de un panel al otro con un clic derecho.
 - **Scripts con `DELIMITER` y exportación de objetos a SQL.** El editor SQL ejecuta scripts largos con `DELIMITER //` / `$$` (procedimientos, funciones y triggers), como el cliente `mysql`. Las vistas, funciones, procedimientos, triggers y eventos se exportan, uno, varios o todos, a un único script `.sql`.
-- **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, y Ctrl+C copia solo lo seleccionado.
+- **Consultas guardadas con nombres descriptivos.** Los nombres admiten espacios y varias palabras («Alumnos por carrera 2024»), y cada consulta guardada se exporta a un script `.sql`.
+- **Triggers de toda la base en una lista.** La categoría *Triggers* muestra todos los triggers de la base de datos con su tabla, momento y evento, para saber de un vistazo qué hay implementado en cada base.
+- **Autocompletado y colores en el editor SQL.** Mientras se escribe se sugieren instrucciones SQL, bases de datos, tablas, campos y alias de la consulta (`alias.` lista los campos de su tabla, `base.` sus tablas).
+- **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, incluso celdas sueltas no contiguas, y Ctrl+C copia solo lo seleccionado.
 
 ## Capturas
 
@@ -97,10 +100,15 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 - **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre tablas → *Al otro panel* copia la estructura (y los datos) a la base de datos del otro panel.
 - En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
+- *Vista formulario* (botón abajo a la derecha, junto a *Vista cuadrícula*): un registro por vez, un campo por línea y los textos largos en un área de texto con scroll; las flechas pasan al registro anterior o siguiente, también entre páginas.
 - Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
 - Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
 - Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL. En MySQL / MariaDB también *Claves foráneas*, *Comprobaciones* (CHECK), *Triggers*, *Opciones* (motor, auto incremento, juego de caracteres, collation, formato de filas, estadísticas…) y *Comentario*. Si al guardar falla la nueva versión de un trigger, una clave foránea o un CHECK, se restaura la anterior.
 - Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*). Entiende `DELIMITER`, lee todos los resultados de un `CALL` e indica en qué sentencia de un script falló. La barra entre el editor y los resultados se arrastra para repartir la altura (doble clic: altura por defecto).
+- Editor SQL con resaltado de sintaxis, Ctrl+R (o Ctrl+Enter) para ejecutar y autocompletado de instrucciones, bases de datos (DB), tablas (TBL), campos (COL) y alias (ALIAS), con flechas, Enter o clic.
+- Resultados de las consultas en la misma rejilla que las tablas: títulos fijos, selección de celdas, filas y columnas con Ctrl y Shift, orden con un clic en el título (sin volver a consultar; al ejecutar de nuevo vuelve el `ORDER BY` de la consulta) y *Exportar* a txt, csv o xlsx.
+- Consultas guardadas: *Guardar*, *Guardar como*, *Renombrar* y *Exportar a SQL* (script `.sql` con `USE` opcional).
+- En el diseño de tablas, la barra entre la lista de campos y sus propiedades se arrastra; cada campo de texto tiene sus combos de *Conjunto de caracteres* y *Collation*.
 - Editores de vistas, funciones, procedimientos, eventos y triggers.
 - *Exportar a SQL* (clic derecho en vistas, funciones, triggers o eventos, o en la base de datos): se eligen los objetos y se guarda un script con `CREATE OR REPLACE VIEW` (en orden de dependencias), `DROP … IF EXISTS` y `DELIMITER $$`, con opción de quitar el prefijo de la base y el `DEFINER`.
 
@@ -111,7 +119,7 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 ### Importación, exportación y transferencia
 - Asistentes de importación y exportación en txt, csv y xlsx.
 - Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
-- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso.
+- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles: claves foráneas, comprobaciones, triggers, motor, juego de caracteres (destildado, las tablas toman el del destino), bloqueo de tablas, transacción única, `INSERT IGNORE` / `REPLACE` / `DELAYED`, tamaño máximo de sentencia, BLOB en hexadecimal, definidor y vaciado de tablas de destino. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso.
 - Al terminar, el diálogo indica cuántos errores hubo, permite ver solo los errores (con el SQL que falló) y exportarlos a un archivo `.txt`, o guardar el registro completo.
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
