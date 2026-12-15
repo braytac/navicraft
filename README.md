@@ -10,6 +10,7 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 - **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
 - **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
 - **Panel doble (F3).** Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra, como el modo de panel doble de un gestor de archivos. Se copian tablas de un panel al otro con un clic derecho.
+- **Scripts con `DELIMITER` y exportación de objetos a SQL.** El editor SQL ejecuta scripts largos con `DELIMITER //` / `$$` (procedimientos, funciones y triggers), como el cliente `mysql`. Las vistas, funciones, procedimientos, triggers y eventos se exportan, uno, varios o todos, a un único script `.sql`.
 - **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, y Ctrl+C copia solo lo seleccionado.
 
 ## Capturas
@@ -90,16 +91,18 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 - **Importar y exportar conexiones** en archivos `.ncx` (XML `<Connections Ver="1.5">`). Al exportar se eligen las conexiones y, con la casilla «Exportar Contraseña», si se incluyen las contraseñas cifradas; sin ella el archivo no lleva ninguna contraseña ni frase de paso.
 
 ### Exploración y datos
-- Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas, con búsqueda.
+- Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos, triggers y consultas guardadas, con búsqueda.
+- **Triggers** (MySQL / MariaDB): la categoría del árbol lista todos los triggers de la base con su tabla, momento, evento, orden, definidor y fecha; doble clic o clic derecho para verlos y editarlos, o para abrir el diseño de su tabla.
 - Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*). Los títulos de las columnas quedan fijos arriba al hacer scroll, así se puede ordenar desde cualquier punto de una lista larga.
 - **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre tablas → *Al otro panel* copia la estructura (y los datos) a la base de datos del otro panel.
 - En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
 - Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
 - Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
-- Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL.
-- Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*).
-- Editores de vistas, funciones, procedimientos y eventos.
+- Editor de diseño de tablas (campos e índices), que genera el SQL de MySQL o de PostgreSQL. En MySQL / MariaDB también *Claves foráneas*, *Comprobaciones* (CHECK), *Triggers*, *Opciones* (motor, auto incremento, juego de caracteres, collation, formato de filas, estadísticas…) y *Comentario*. Si al guardar falla la nueva versión de un trigger, una clave foránea o un CHECK, se restaura la anterior.
+- Editor SQL con ejecución de consultas, guardado de consultas y apertura de archivos `.sql` externos (*Archivo → Abrir archivo externo* y *Abrir Reciente*). Entiende `DELIMITER`, lee todos los resultados de un `CALL` e indica en qué sentencia de un script falló. La barra entre el editor y los resultados se arrastra para repartir la altura (doble clic: altura por defecto).
+- Editores de vistas, funciones, procedimientos, eventos y triggers.
+- *Exportar a SQL* (clic derecho en vistas, funciones, triggers o eventos, o en la base de datos): se eligen los objetos y se guarda un script con `CREATE OR REPLACE VIEW` (en orden de dependencias), `DROP … IF EXISTS` y `DELIMITER $$`, con opción de quitar el prefijo de la base y el `DEFINER`.
 
 ### Usuarios y roles (MySQL / MariaDB)
 - Lista de usuarios y de roles del servidor (botón *Usuario* → *Usuario* / *Rol*).
@@ -113,7 +116,7 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
 ### Interfaz
-- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, F5 actualizar…).
+- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…).
 - *Herramientas → Opciones*: **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.

@@ -16,6 +16,8 @@ pub struct AppSettings {
     /// Visible columns of the objects list (column 0, the name, is always shown).
     pub visible_cols: [bool; 7],
     pub recent_files: Vec<String>,
+    /// Height of the SQL editor of the query tabs (dragged with the splitter).
+    pub query_editor_h: f32,
 }
 
 impl Default for AppSettings {
@@ -27,6 +29,7 @@ impl Default for AppSettings {
             show_hidden: true,
             visible_cols: [true; 7],
             recent_files: Vec::new(),
+            query_editor_h: 210.0,
         }
     }
 }

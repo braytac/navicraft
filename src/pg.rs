@@ -461,6 +461,7 @@ pub fn fetch_table_design(hub: &PgHub, db: &str, table: &str) -> Result<TableDes
             columns,
             indexes,
             create_ddl,
+            ..Default::default()
         })
     })
 }

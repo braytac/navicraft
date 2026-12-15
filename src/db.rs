@@ -1,6 +1,8 @@
 use crate::models::{
-    ColumnMeta, ConnectionConfig, DatabaseObjects, EventSummary, IndexMeta, QueryResult,
-    RoutineSummary, SslMode, TableDataPage, TableDesignData, TableSummary, UserSummary,
+    CheckMeta, ColumnMeta, ConnectionConfig, DatabaseObjects, EventSummary, ForeignKeyMeta, IndexMeta,
+    QueryResult, TableOptions, TriggerMeta,
+    RoutineSummary, SslMode, TableDataPage, TableDesignData, TableSummary, TriggerSummary,
+    UserSummary,
 };
 use crate::ssh::SshTunnel;
 use mysql::prelude::*;
@@ -422,6 +424,27 @@ pub fn fetch_database_objects(b: &Backend, db: &str) -> Result<DatabaseObjects, 
         }
     }
 
+    if let Ok(trigger_rows) = conn.exec::<Row, _, _>(
+        "SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE, ACTION_TIMING, EVENT_MANIPULATION, \
+         COALESCE(ACTION_ORDER, 0), COALESCE(DEFINER, ''), \
+         COALESCE(DATE_FORMAT(CREATED, '%Y-%m-%d %H:%i:%s'), '') \
+         FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? \
+         ORDER BY EVENT_OBJECT_TABLE, ACTION_TIMING DESC, EVENT_MANIPULATION, ACTION_ORDER",
+        (db,),
+    ) {
+        for r in trigger_rows {
+            result.triggers.push(TriggerSummary {
+                name: col_str(&r, 0),
+                table: col_str(&r, 1),
+                timing: col_str(&r, 2),
+                event: col_str(&r, 3),
+                order: col_u64(&r, 4).unwrap_or(0),
+                definer: col_str(&r, 5),
+                created: col_str(&r, 6),
+            });
+        }
+    }
+
     if let Ok(user_rows) = conn.query::<Row, _>(
         "SELECT User, Host, COALESCE(plugin, ''), '' FROM mysql.user ORDER BY User, Host",
     ) {
@@ -591,11 +614,222 @@ pub fn fetch_table_design(b: &Backend, db: &str, table: &str) -> Result<TableDes
     let ddl_row: Option<Row> = conn.query_first(format!("SHOW CREATE TABLE {fq_table}")).ok().flatten();
     let create_ddl = ddl_row.map(|r| col_str(&r, 1)).unwrap_or_default();
 
+    // Foreign keys, one row per column.
+    let mut foreign_keys: Vec<ForeignKeyMeta> = Vec::new();
+    let fk_rows: Vec<Row> = conn
+        .exec(
+            "SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, \
+             k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, r.UPDATE_RULE \
+             FROM information_schema.KEY_COLUMN_USAGE k \
+             JOIN information_schema.REFERENTIAL_CONSTRAINTS r \
+               ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME \
+              AND r.TABLE_NAME = k.TABLE_NAME \
+             WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+             ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION",
+            (db, table),
+        )
+        .unwrap_or_default();
+    for r in fk_rows {
+        let name = col_str(&r, 0);
+        if foreign_keys.last().map(|f| f.name != name).unwrap_or(true) {
+            foreign_keys.push(ForeignKeyMeta {
+                name: name.clone(),
+                ref_db: col_str(&r, 2),
+                ref_table: col_str(&r, 3),
+                on_delete: col_str(&r, 5),
+                on_update: col_str(&r, 6),
+                ..Default::default()
+            });
+        }
+        if let Some(fk) = foreign_keys.last_mut() {
+            fk.columns.push(col_str(&r, 1));
+            fk.ref_columns.push(col_str(&r, 4));
+        }
+    }
+
+    // CHECK constraints: MariaDB keeps the table name (and the level, so the
+    // column-level ones, part of their column, stay out); MySQL needs a join.
+    let check_queries = [
+        "SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
+         WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? AND LEVEL = 'Table' ORDER BY CONSTRAINT_NAME",
+        "SELECT CONSTRAINT_NAME, CHECK_CLAUSE FROM information_schema.CHECK_CONSTRAINTS \
+         WHERE CONSTRAINT_SCHEMA = ? AND TABLE_NAME = ? ORDER BY CONSTRAINT_NAME",
+        "SELECT cc.CONSTRAINT_NAME, cc.CHECK_CLAUSE FROM information_schema.TABLE_CONSTRAINTS tc \
+         JOIN information_schema.CHECK_CONSTRAINTS cc \
+           ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME \
+         WHERE tc.CONSTRAINT_TYPE = 'CHECK' AND tc.TABLE_SCHEMA = ? AND tc.TABLE_NAME = ? \
+         ORDER BY cc.CONSTRAINT_NAME",
+    ];
+    let mut checks = Vec::new();
+    for q in check_queries {
+        if let Ok(rows) = conn.exec::<Row, _, _>(q, (db, table)) {
+            checks = rows
+                .iter()
+                .map(|r| CheckMeta { name: col_str(r, 0), clause: col_str(r, 1) })
+                .collect();
+            break;
+        }
+    }
+
+    let triggers: Vec<TriggerMeta> = conn
+        .exec::<Row, _, _>(
+            "SELECT TRIGGER_NAME, ACTION_TIMING, EVENT_MANIPULATION, ACTION_STATEMENT \
+             FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ? AND EVENT_OBJECT_TABLE = ? \
+             ORDER BY ACTION_TIMING DESC, EVENT_MANIPULATION, ACTION_ORDER",
+            (db, table),
+        )
+        .unwrap_or_default()
+        .iter()
+        .map(|r| TriggerMeta {
+            name: col_str(r, 0),
+            timing: col_str(r, 1),
+            event: col_str(r, 2),
+            body: col_str(r, 3),
+        })
+        .collect();
+
+    // Charsets and collations: MariaDB 10.10+ lists the full names
+    // (utf8mb4_uca1400_ai_ci) only in the applicability table.
+    let mut collations: Vec<(String, String, bool)> = Vec::new();
+    for q in [
+        "SELECT CHARACTER_SET_NAME, FULL_COLLATION_NAME, IS_DEFAULT \
+         FROM information_schema.COLLATION_CHARACTER_SET_APPLICABILITY ORDER BY 1, 2",
+        "SELECT CHARACTER_SET_NAME, COLLATION_NAME, IS_DEFAULT FROM information_schema.COLLATIONS \
+         WHERE CHARACTER_SET_NAME IS NOT NULL ORDER BY 1, 2",
+    ] {
+        if let Ok(rows) = conn.query::<Row, _>(q) {
+            collations = rows
+                .iter()
+                .map(|r| (col_str(r, 0), col_str(r, 1), col_str(r, 2).eq_ignore_ascii_case("yes")))
+                .filter(|(c, n, _)| !c.is_empty() && !n.is_empty())
+                .collect();
+            if !collations.is_empty() {
+                break;
+            }
+        }
+    }
+
+    let info: Option<Row> = conn
+        .exec_first(
+            "SELECT COALESCE(TABLE_COMMENT, ''), COALESCE(TABLE_COLLATION, ''), AUTO_INCREMENT \
+             FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+            (db, table),
+        )
+        .unwrap_or(None);
+    let mut options = parse_table_options(&create_ddl);
+    if let Some(r) = info {
+        options.comment = col_str(&r, 0);
+        if options.collation.is_empty() {
+            options.collation = col_str(&r, 1);
+        }
+        if options.auto_increment.is_empty() {
+            options.auto_increment = col_u64(&r, 2).map(|v| v.to_string()).unwrap_or_default();
+        }
+    }
+    if options.charset.is_empty() {
+        if let Some((cs, _, _)) = collations.iter().find(|(_, c, _)| *c == options.collation) {
+            options.charset = cs.clone();
+        }
+    }
+
     Ok(TableDesignData {
         columns,
         indexes,
         create_ddl,
+        foreign_keys,
+        checks,
+        triggers,
+        options,
+        collations,
     })
+}
+
+/// Table options written after the closing parenthesis of SHOW CREATE TABLE
+/// (`) ENGINE=InnoDB AUTO_INCREMENT=5 DEFAULT CHARSET=utf8mb4 ...`). The
+/// comment is read from information_schema instead.
+pub fn parse_table_options(ddl: &str) -> TableOptions {
+    let mut o = TableOptions::default();
+    let Some(line) = ddl.lines().find(|l| l.starts_with(')')) else {
+        return o;
+    };
+    let chars: Vec<char> = line[1..].chars().collect();
+    let mut i = 0;
+    let mut prev_word = String::new();
+    while i < chars.len() {
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < chars.len() && chars[i] != '=' && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        let key: String = chars[start..i].iter().filter(|c| **c != '`').collect::<String>().to_ascii_uppercase();
+        if i >= chars.len() || chars[i] != '=' {
+            prev_word = key;
+            continue;
+        }
+        i += 1;
+        let mut val = String::new();
+        if i < chars.len() && chars[i] == '\'' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\'' {
+                    if chars.get(i + 1) == Some(&'\'') {
+                        val.push('\'');
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                val.push(chars[i]);
+                i += 1;
+            }
+        } else {
+            while i < chars.len() && !chars[i].is_whitespace() {
+                val.push(chars[i]);
+                i += 1;
+            }
+        }
+        let key = if key == "SET" && prev_word == "CHARACTER" { "CHARSET".to_string() } else { key };
+        match key.as_str() {
+            "AUTO_INCREMENT" => o.auto_increment = val,
+            "CHARSET" => o.charset = val,
+            "COLLATE" => o.collation = val,
+            "ROW_FORMAT" => o.row_format = val.to_ascii_uppercase(),
+            "AVG_ROW_LENGTH" => o.avg_row_length = val,
+            "MAX_ROWS" => o.max_rows = val,
+            "MIN_ROWS" => o.min_rows = val,
+            "KEY_BLOCK_SIZE" => o.key_block_size = val,
+            "STATS_AUTO_RECALC" => o.stats_auto_recalc = val.to_ascii_uppercase(),
+            "STATS_PERSISTENT" => o.stats_persistent = val.to_ascii_uppercase(),
+            "STATS_SAMPLE_PAGES" => o.stats_sample_pages = val,
+            "CHECKSUM" => o.checksum = val == "1",
+            _ => {}
+        }
+        prev_word.clear();
+    }
+    o
+}
+
+#[cfg(test)]
+mod table_option_tests {
+    use super::parse_table_options;
+
+    #[test]
+    fn reads_options_line() {
+        let ddl = "CREATE TABLE `t` (\n  `id` int NOT NULL,\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB AUTO_INCREMENT=1502354 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci ROW_FORMAT=DYNAMIC STATS_PERSISTENT=0 `PAGE_CHECKSUM`=1 COMMENT='a b ''c'''\n/*!50100 PARTITION BY HASH (`id`) */";
+        let o = parse_table_options(ddl);
+        assert_eq!(o.auto_increment, "1502354");
+        assert_eq!(o.charset, "utf8mb4");
+        assert_eq!(o.collation, "utf8mb4_0900_ai_ci");
+        assert_eq!(o.row_format, "DYNAMIC");
+        assert_eq!(o.stats_persistent, "0");
+        assert!(o.max_rows.is_empty());
+        let o = parse_table_options("CREATE TABLE x (\n  a int\n) ENGINE=MyISAM DEFAULT CHARACTER SET=latin1 CHECKSUM=1");
+        assert_eq!(o.charset, "latin1");
+        assert!(o.checksum);
+    }
 }
 
 pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult {
@@ -651,23 +885,37 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
     let mut executed_count = 0usize;
 
     for stmt in statements {
+        let err = |msg: String, columns: Vec<String>, rows: Vec<Vec<String>>, affected: u64| QueryResult {
+            columns,
+            rows,
+            affected_rows: affected,
+            elapsed_ms: start.elapsed().as_millis(),
+            message: msg,
+            is_error: true,
+        };
         match conn.query_iter(&stmt) {
-            Ok(res) => {
+            Ok(mut res) => {
                 executed_count += 1;
-                let cols: Vec<String> = res
-                    .columns()
-                    .as_ref()
-                    .iter()
-                    .map(|c| c.name_str().to_string())
-                    .collect();
-
-                if cols.is_empty() {
-                    total_affected += res.affected_rows();
-                    // drain iterator
-                    for _ in res {}
-                } else {
+                // CALL and multi-result statements return several sets: read
+                // them all so an error raised after the first one is reported.
+                while let Some(set) = res.iter() {
+                    let cols: Vec<String> = set
+                        .columns()
+                        .as_ref()
+                        .iter()
+                        .map(|c| c.name_str().to_string())
+                        .collect();
+                    if cols.is_empty() {
+                        total_affected += set.affected_rows();
+                        for r in set {
+                            if let Err(e) = r {
+                                return err(format!("Error SQL: {e}"), Vec::new(), Vec::new(), total_affected);
+                            }
+                        }
+                        continue;
+                    }
                     let mut rows = Vec::new();
-                    for row_res in res {
+                    for row_res in set {
                         match row_res {
                             Ok(row) => {
                                 let mut cells = Vec::with_capacity(cols.len());
@@ -681,14 +929,7 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                                 rows.push(cells);
                             }
                             Err(e) => {
-                                return QueryResult {
-                                    columns: cols,
-                                    rows,
-                                    affected_rows: total_affected,
-                                    elapsed_ms: start.elapsed().as_millis(),
-                                    message: format!("Error leyendo resultados: {e}"),
-                                    is_error: true,
-                                };
+                                return err(format!("Error leyendo resultados: {e}"), cols, rows, total_affected);
                             }
                         }
                     }
@@ -697,14 +938,16 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
                 }
             }
             Err(e) => {
-                return QueryResult {
-                    columns: Vec::new(),
-                    rows: Vec::new(),
-                    affected_rows: total_affected,
-                    elapsed_ms: start.elapsed().as_millis(),
-                    message: format!("Error SQL: {e}"),
-                    is_error: true,
-                };
+                let msg = format!(
+                    "Error SQL en la sentencia {} ({} ejecutada(s) antes): {e}\n\nSQL: {}",
+                    executed_count + 1,
+                    executed_count,
+                    {
+                        let head: String = stmt.chars().take(300).collect();
+                        if head.len() < stmt.len() { format!("{head} …") } else { head }
+                    }
+                );
+                return err(msg, Vec::new(), Vec::new(), total_affected);
             }
         }
     }
@@ -1097,95 +1340,163 @@ pub fn apply_row_changes(
     ))
 }
 
+/// Splits a MySQL/MariaDB script into statements the way the `mysql` client
+/// does: on the current delimiter (`;` by default) outside strings, quoted
+/// identifiers and comments. `DELIMITER xx` lines are client commands: they
+/// change the delimiter and are never sent to the server, so procedure,
+/// function and trigger bodies with `;` inside reach it whole.
+/// Comments inside a statement are kept (they are part of routine bodies and
+/// `/*! ... */` comments are executable); comment-only chunks are dropped.
 pub fn split_sql_statements(input: &str) -> Vec<String> {
     let mut statements = Vec::new();
     let mut current = String::new();
+    // `current` holds something other than whitespace and comments.
+    let mut has_code = false;
     let chars: Vec<char> = input.chars().collect();
+    let n = chars.len();
+    let mut delim: Vec<char> = vec![';'];
     let mut i = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut in_backtick = false;
-    let mut in_line_comment = false;
-    let mut in_block_comment = false;
+    // Quote char while inside '...', "..." or `...`.
+    let mut quote: Option<char> = None;
+    let mut at_line_start = true;
 
-    while i < chars.len() {
+    fn flush(statements: &mut Vec<String>, current: &mut String, has_code: &mut bool) {
+        if *has_code {
+            let t = current.trim();
+            if !t.is_empty() {
+                statements.push(t.to_string());
+            }
+        }
+        current.clear();
+        *has_code = false;
+    }
+
+    while i < n {
         let c = chars[i];
         let next = chars.get(i + 1).copied();
 
-        if in_line_comment {
-            if c == '\n' {
-                in_line_comment = false;
-                current.push(c);
+        if let Some(q) = quote {
+            current.push(c);
+            if c == '\\' && q != '`' {
+                if let Some(nc) = next {
+                    current.push(nc);
+                    i += 2;
+                    continue;
+                }
+            } else if c == q {
+                if next == Some(q) {
+                    current.push(q);
+                    i += 2;
+                    continue;
+                }
+                quote = None;
             }
+            at_line_start = c == '\n';
             i += 1;
             continue;
         }
 
-        if in_block_comment {
-            if c == '*' && next == Some('/') {
-                in_block_comment = false;
-                i += 2;
-            } else {
+        // DELIMITER command: only at the start of a line.
+        if at_line_start && (c == 'd' || c == 'D') {
+            let word: String = chars[i..n.min(i + 9)].iter().collect();
+            let after = chars.get(i + 9).copied();
+            if word.eq_ignore_ascii_case("DELIMITER") && matches!(after, Some(' ') | Some('\t')) {
+                let mut j = i + 9;
+                while j < n && chars[j] != '\n' {
+                    j += 1;
+                }
+                let arg: String = chars[i + 9..j].iter().collect();
+                if let Some(d) = arg.split_whitespace().next() {
+                    flush(&mut statements, &mut current, &mut has_code);
+                    delim = d.chars().collect();
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        if c == '\n' {
+            at_line_start = true;
+        } else if !c.is_whitespace() {
+            at_line_start = false;
+        }
+
+        // Comments: `-- ` (dash dash + whitespace), `#`, `/* */`.
+        let dash_comment = c == '-' && next == Some('-') && chars.get(i + 2).map_or(true, |x| x.is_whitespace());
+        if dash_comment || c == '#' {
+            let start = i;
+            while i < n && chars[i] != '\n' {
                 i += 1;
+            }
+            if has_code {
+                current.extend(&chars[start..i]);
+            }
+            continue;
+        }
+        if c == '/' && next == Some('*') {
+            let start = i;
+            let executable = matches!(chars.get(i + 2), Some('!'))
+                || (chars.get(i + 2) == Some(&'M') && chars.get(i + 3) == Some(&'!'));
+            i += 2;
+            while i < n && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            i = (i + 2).min(n);
+            if executable {
+                has_code = true;
+            }
+            if has_code {
+                current.extend(&chars[start..i]);
             }
             continue;
         }
 
-        if !in_single && !in_double && !in_backtick {
-            if c == '-' && next == Some('-') {
-                in_line_comment = true;
-                i += 2;
-                continue;
-            }
-            if c == '#' {
-                in_line_comment = true;
-                i += 1;
-                continue;
-            }
-            if c == '/' && next == Some('*') {
-                in_block_comment = true;
-                i += 2;
-                continue;
-            }
-        }
-
-        if c == '\'' && !in_double && !in_backtick {
-            if in_single && next == Some('\'') {
-                current.push(c);
-                current.push('\'');
-                i += 2;
-                continue;
-            }
-            let prev_backslash = i > 0 && chars[i - 1] == '\\';
-            if !prev_backslash {
-                in_single = !in_single;
-            }
-        } else if c == '"' && !in_single && !in_backtick {
-            let prev_backslash = i > 0 && chars[i - 1] == '\\';
-            if !prev_backslash {
-                in_double = !in_double;
-            }
-        } else if c == '`' && !in_single && !in_double {
-            in_backtick = !in_backtick;
-        } else if c == ';' && !in_single && !in_double && !in_backtick {
-            let trimmed = current.trim();
-            if !trimmed.is_empty() {
-                statements.push(trimmed.to_string());
-            }
-            current.clear();
-            i += 1;
+        if chars[i..].starts_with(&delim) {
+            flush(&mut statements, &mut current, &mut has_code);
+            i += delim.len();
             continue;
         }
 
+        if c == '\'' || c == '"' || c == '`' {
+            quote = Some(c);
+        }
+        if !c.is_whitespace() {
+            has_code = true;
+        }
         current.push(c);
         i += 1;
     }
-
-    let trimmed = current.trim();
-    if !trimmed.is_empty() {
-        statements.push(trimmed.to_string());
-    }
+    flush(&mut statements, &mut current, &mut has_code);
     statements
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::split_sql_statements as split;
+
+    #[test]
+    fn basic_and_comments() {
+        assert_eq!(split("SELECT 1; -- hola\nSELECT 'a;b';"), vec!["SELECT 1", "SELECT 'a;b'"]);
+        assert_eq!(split("-- solo comentario\n/* nada */"), Vec::<String>::new());
+        assert_eq!(split("SELECT '\\\\'; SELECT 2"), vec!["SELECT '\\\\'", "SELECT 2"]);
+        assert_eq!(split("SELECT 'it''s';SELECT `a;b`"), vec!["SELECT 'it''s'", "SELECT `a;b`"]);
+        assert_eq!(split("SELECT 5--1;"), vec!["SELECT 5--1"]);
+        assert_eq!(
+            split("/*!40101 SET NAMES utf8 */;\nSELECT 1"),
+            vec!["/*!40101 SET NAMES utf8 */", "SELECT 1"]
+        );
+    }
+
+    #[test]
+    fn delimiter_blocks() {
+        let sql = "DROP PROCEDURE IF EXISTS p;\nDELIMITER //\nCREATE PROCEDURE p()\nBEGIN\n  SELECT 1; -- uno\n  SELECT 2;\nEND //\nDELIMITER ;\nCALL p();\ndelimiter $$\nCREATE TRIGGER t BEFORE INSERT ON x FOR EACH ROW BEGIN SET NEW.a = 1; END$$\nDELIMITER ;\n";
+        let st = split(sql);
+        assert_eq!(st.len(), 4, "{st:#?}");
+        assert_eq!(st[0], "DROP PROCEDURE IF EXISTS p");
+        assert!(st[1].starts_with("CREATE PROCEDURE p()") && st[1].ends_with("END"));
+        assert!(st[1].contains("SELECT 1; -- uno\n  SELECT 2;"));
+        assert_eq!(st[2], "CALL p()");
+        assert!(st[3].starts_with("CREATE TRIGGER t") && st[3].ends_with("END"));
+    }
 }
 
 /// Full CREATE statement of a view, function, procedure or event.
@@ -1471,4 +1782,293 @@ fn dump_sql_generic(
         tables.len(),
         out_path.display()
     ))
+}
+
+
+/// Options of "Exportar objetos a SQL".
+#[derive(Clone, Copy)]
+pub struct ObjScriptOptions {
+    /// `DROP <kind> IF EXISTS` before each routine, trigger and event
+    /// (views are written as CREATE OR REPLACE).
+    pub drop_first: bool,
+    /// Remove the `DEFINER=user@host` clause, so the objects are owned by
+    /// whoever runs the script.
+    pub strip_definer: bool,
+    /// Remove the "`db`." qualifier, so the script can run on another database.
+    pub strip_schema: bool,
+    /// Wrap bodies that may contain `;` in `DELIMITER $$ ... $$` (MySQL client style).
+    pub delimiter: bool,
+}
+
+/// Order in the script: routines before the views that may call them, views
+/// before triggers and events.
+fn script_rank(kind: &str) -> u8 {
+    match kind {
+        "FUNCTION" => 0,
+        "PROCEDURE" => 1,
+        "VIEW" => 2,
+        "TRIGGER" => 3,
+        _ => 4,
+    }
+}
+
+fn script_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "VIEW" => "Vista",
+        "FUNCTION" => "Función",
+        "PROCEDURE" => "Procedimiento",
+        "TRIGGER" => "Trigger",
+        _ => "Evento",
+    }
+}
+
+/// Removes the first `DEFINER=<user>@<host>` of a CREATE statement.
+pub fn strip_definer_clause(ddl: &str) -> String {
+    let upper = ddl.to_ascii_uppercase();
+    let Some(pos) = upper.find("DEFINER=") else {
+        return ddl.to_string();
+    };
+    let rest = &ddl[pos + "DEFINER=".len()..];
+    // One part of user@host: quoted with ` ' " or bare.
+    fn part(s: &str) -> usize {
+        let mut it = s.char_indices();
+        match it.next() {
+            Some((_, q @ ('`' | '\'' | '"'))) => {
+                let mut prev_q = false;
+                for (i, c) in it {
+                    if c == q {
+                        if prev_q {
+                            prev_q = false;
+                            continue;
+                        }
+                        prev_q = true;
+                        continue;
+                    }
+                    if prev_q {
+                        return i;
+                    }
+                }
+                s.len()
+            }
+            _ => s.find(|c: char| c == '@' || c.is_whitespace()).unwrap_or(s.len()),
+        }
+    }
+    let mut used = part(rest);
+    if rest[used..].starts_with('@') {
+        used += 1;
+        used += part(&rest[used..]);
+    }
+    let tail = rest[used..].trim_start();
+    format!("{}{}", &ddl[..pos], tail)
+}
+
+/// Views first in dependency order: a view that reads another selected view
+/// goes after it. Cycles (impossible on a real server) keep the given order.
+fn order_views(views: Vec<(String, String)>) -> Vec<(String, String)> {
+    let names: Vec<String> = views.iter().map(|(n, _)| n.clone()).collect();
+    let deps: Vec<Vec<usize>> = views
+        .iter()
+        .enumerate()
+        .map(|(i, (_, ddl))| {
+            names
+                .iter()
+                .enumerate()
+                .filter(|(j, n)| *j != i && ddl.contains(&backtick_ident(n)))
+                .map(|(j, _)| j)
+                .collect()
+        })
+        .collect();
+    let mut done = vec![false; views.len()];
+    let mut order = Vec::with_capacity(views.len());
+    loop {
+        let mut progressed = false;
+        for i in 0..views.len() {
+            if !done[i] && deps[i].iter().all(|&d| done[d]) {
+                done[i] = true;
+                order.push(i);
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    order.extend((0..views.len()).filter(|i| !done[*i]));
+    let mut slots: Vec<Option<(String, String)>> = views.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
+/// Builds one SQL script with the CREATE statements of the given objects
+/// (kind, name). Returns the script and how many objects could not be read
+/// (their error is written as a comment).
+pub fn objects_sql_script(
+    b: &Backend,
+    db: &str,
+    items: &[(&'static str, String)],
+    o: ObjScriptOptions,
+) -> Result<(String, usize), String> {
+    let pg = matches!(b, Backend::Pg(_));
+    let mut fetched: Vec<(&'static str, String, Result<String, String>)> = items
+        .iter()
+        .map(|(k, n)| (*k, n.clone(), fetch_object_ddl(b, db, k, n)))
+        .collect();
+    fetched.sort_by_key(|(k, _, _)| script_rank(k));
+
+    // Views in dependency order (kept among themselves, rank 2).
+    let view_pos: Vec<usize> = (0..fetched.len()).filter(|&i| fetched[i].0 == "VIEW").collect();
+    if view_pos.len() > 1 {
+        let ok_views: Vec<(String, String)> = view_pos
+            .iter()
+            .filter_map(|&i| fetched[i].2.as_ref().ok().map(|d| (fetched[i].1.clone(), d.clone())))
+            .collect();
+        if ok_views.len() == view_pos.len() {
+            for (slot, (n, d)) in view_pos.iter().zip(order_views(ok_views)) {
+                fetched[*slot] = ("VIEW", n, Ok(d));
+            }
+        }
+    }
+
+    let schema_prefix = backtick_ident(db) + ".";
+    let mut out = String::new();
+    out.push_str(&format!(
+        "-- Objetos de la base de datos {}\n-- Generado por NaviCraft: {} objeto(s)\n\n",
+        if pg { format!("\"{db}\"") } else { backtick_ident(db) },
+        fetched.len()
+    ));
+    let mut failed = 0usize;
+    for (kind, name, ddl) in fetched {
+        out.push_str(&format!(
+            "-- ----------------------------\n-- {}: {name}\n-- ----------------------------\n",
+            script_kind_label(kind)
+        ));
+        let mut ddl = match ddl {
+            Ok(d) => d,
+            Err(e) => {
+                failed += 1;
+                out.push_str(&format!("-- ERROR: {}\n\n", e.replace('\n', " ")));
+                continue;
+            }
+        };
+        ddl = ddl.trim().trim_end_matches(';').trim_end().to_string();
+        if pg {
+            out.push_str(&ddl);
+            out.push_str(";\n\n");
+            continue;
+        }
+        if o.strip_definer {
+            ddl = strip_definer_clause(&ddl);
+        }
+        if o.strip_schema {
+            ddl = ddl.replace(&schema_prefix, "");
+        }
+        if kind == "VIEW" {
+            out.push_str(&ddl);
+            out.push_str(";\n\n");
+            continue;
+        }
+        if o.drop_first {
+            let target = if o.strip_schema {
+                backtick_ident(&name)
+            } else {
+                format!("{schema_prefix}{}", backtick_ident(&name))
+            };
+            out.push_str(&format!("DROP {kind} IF EXISTS {target};\n"));
+        }
+        if o.delimiter {
+            let d = ["$$", "//", ";;"]
+                .into_iter()
+                .find(|d| !ddl.contains(d))
+                .unwrap_or("$$");
+            out.push_str(&format!("DELIMITER {d}\n{ddl}{d}\nDELIMITER ;\n\n"));
+        } else {
+            out.push_str(&ddl);
+            out.push_str(";\n\n");
+        }
+    }
+    Ok((out, failed))
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    #[test]
+    fn definer_is_removed() {
+        assert_eq!(
+            strip_definer_clause("CREATE DEFINER=`root`@`%` PROCEDURE `p`() BEGIN END"),
+            "CREATE PROCEDURE `p`() BEGIN END"
+        );
+        assert_eq!(
+            strip_definer_clause("CREATE ALGORITHM=UNDEFINED DEFINER=`a``b`@`localhost` SQL SECURITY DEFINER VIEW `v` AS select 1"),
+            "CREATE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v` AS select 1"
+        );
+        assert_eq!(strip_definer_clause("CREATE DEFINER=root@localhost EVENT e"), "CREATE EVENT e");
+        assert_eq!(strip_definer_clause("CREATE VIEW v AS select 1"), "CREATE VIEW v AS select 1");
+    }
+
+    #[test]
+    fn views_follow_dependencies() {
+        let v = |n: &str, d: &str| (n.to_string(), d.to_string());
+        let out = order_views(vec![
+            v("b", "VIEW `b` AS select * from `a`"),
+            v("c", "VIEW `c` AS select * from `b` join `a`"),
+            v("a", "VIEW `a` AS select 1"),
+        ]);
+        let names: Vec<&str> = out.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c"]);
+    }
+
+    #[test]
+    fn script_splits_back() {
+        // A generated routine block is read back whole by the splitter.
+        let block = "DELIMITER $$\nCREATE FUNCTION `f`() RETURNS INT BEGIN DECLARE x INT; RETURN 1; END$$\nDELIMITER ;\n";
+        let st = split_sql_statements(block);
+        assert_eq!(st.len(), 1);
+        assert!(st[0].ends_with("END"));
+    }
+}
+
+/// Runs the statements of a table design in order. When one fails and has a
+/// `restore` statement (the original of a trigger dropped just before), that
+/// one is run to put things back, and the error says so.
+pub fn run_design_plan(b: &Backend, db: &str, plan: &[(String, Option<String>)]) -> Result<(), String> {
+    let pool = match b {
+        Backend::My(p) => p,
+        Backend::Pg(h) => {
+            let stmts: Vec<String> = plan.iter().map(|(s, _)| s.clone()).collect();
+            return crate::pg::run_statements(h, Some(db), &stmts);
+        }
+    };
+    let mut conn = pool
+        .get_conn()
+        .map_err(|e| format!("Error obteniendo conexión: {e}"))?;
+    conn.query_drop(format!("USE {}", backtick_ident(db)))
+        .map_err(|e| format!("No se pudo usar `{db}`: {e}"))?;
+    for (k, (st, restore)) in plan.iter().enumerate() {
+        if let Err(e) = conn.query_drop(st) {
+            let mut msg = format!("{e}\n\nSQL: {}", sql_excerpt(st));
+            if let Some(r) = restore {
+                msg.push_str(match conn.query_drop(r) {
+                    Ok(()) => "\n\n(Se restauró la definición anterior.)",
+                    Err(_) => "\n\n(No se pudo restaurar la definición anterior.)",
+                });
+            }
+            if k > 0 {
+                msg.push_str(&format!("\n\nSentencias ya aplicadas antes del error: {k}."));
+            }
+            return Err(msg);
+        }
+    }
+    Ok(())
+}
+
+/// Column names of a table, in order (for the foreign key menus).
+pub fn table_column_names(b: &Backend, db: &str, table: &str) -> Result<Vec<String>, String> {
+    let sql = format!(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} ORDER BY ORDINAL_POSITION",
+        quote_sql_string(db),
+        quote_sql_string(table)
+    );
+    let (_, rows) = query_rows(b, None, &sql)?;
+    Ok(rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
 }

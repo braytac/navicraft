@@ -17,6 +17,8 @@ pub enum FileTarget {
     OpenSql,
     CnxImport,
     CnxExport,
+    /// "Exportar objetos a SQL" (views, routines, triggers, events).
+    ObjSqlExport,
     /// Report of a finished transfer: only the errors (true) or the whole log.
     TransferReport(bool),
 }

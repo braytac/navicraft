@@ -1,7 +1,8 @@
 //! Table designer: edit fields and indexes, then generate CREATE / ALTER TABLE.
 
 use crate::db::{quote_sql_string, Dialect};
-use crate::models::TableDesignData;
+use crate::models::{TableDesignData, TableOptions};
+use std::collections::{HashMap, HashSet};
 use crate::ui::{columns, theme};
 use egui::{ComboBox, RichText};
 
@@ -44,6 +45,25 @@ pub struct DesignEdit {
     /// PostgreSQL table (different SQL for CREATE / ALTER).
     pub pg: bool,
     pg_pk_name: String,
+    pub fks: Vec<FkDraft>,
+    orig_fks: Vec<FkDraft>,
+    pub sel_fk: Option<usize>,
+    pub checks: Vec<CheckDraft>,
+    orig_checks: Vec<CheckDraft>,
+    pub sel_check: Option<usize>,
+    pub trigs: Vec<TrigDraft>,
+    orig_trigs: Vec<TrigDraft>,
+    pub sel_trig: Option<usize>,
+    pub opts: TableOptions,
+    orig_opts: TableOptions,
+    /// Charset change converts the stored data too (CONVERT TO CHARACTER SET).
+    pub convert_charset: bool,
+    collations: Vec<(String, String, bool)>,
+    /// Columns of referenced tables, for the foreign key menus.
+    pub ref_cols: HashMap<(String, String), Vec<String>>,
+    /// Columns the app should load into `ref_cols` (db, table).
+    pub ref_cols_wanted: Option<(String, String)>,
+    ref_cols_asked: HashSet<(String, String)>,
 }
 
 #[derive(Clone, Copy)]
@@ -183,6 +203,114 @@ impl IdxDraft {
     }
 }
 
+/// Foreign key being edited; column lists are comma separated.
+#[derive(Clone, PartialEq)]
+pub struct FkDraft {
+    pub orig_name: Option<String>,
+    pub name: String,
+    pub columns: String,
+    pub ref_db: String,
+    pub ref_table: String,
+    pub ref_columns: String,
+    pub on_delete: String,
+    pub on_update: String,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct CheckDraft {
+    pub orig_name: Option<String>,
+    pub name: String,
+    pub clause: String,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct TrigDraft {
+    pub orig_name: Option<String>,
+    pub name: String,
+    pub timing: String,
+    pub event: String,
+    pub body: String,
+}
+
+/// One statement of the plan that saves a design.
+pub struct Stmt {
+    pub sql: String,
+    /// Run when `sql` fails, to put back what an earlier statement dropped
+    /// (the original trigger, foreign keys or checks).
+    pub restore: Option<String>,
+    /// Has `;` inside (shown between DELIMITER lines in the preview).
+    pub block: bool,
+}
+
+pub const FK_RULES: [&str; 5] = ["RESTRICT", "CASCADE", "SET NULL", "NO ACTION", "SET DEFAULT"];
+const ROW_FORMATS: [&str; 8] = ["", "DEFAULT", "DYNAMIC", "FIXED", "COMPRESSED", "REDUNDANT", "COMPACT", "PAGE"];
+const STATS_VALUES: [&str; 4] = ["", "DEFAULT", "0", "1"];
+
+fn split_list(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(|c| c.trim().trim_matches('`').to_string())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+impl FkDraft {
+    fn is_complete(&self) -> bool {
+        !split_list(&self.columns).is_empty()
+            && !self.ref_table.trim().is_empty()
+            && !split_list(&self.ref_columns).is_empty()
+    }
+
+    fn clause(&self, db: &str) -> String {
+        let ref_db = if self.ref_db.trim().is_empty() { db } else { self.ref_db.trim() };
+        let list = |s: &str| split_list(s).iter().map(|c| bt(c)).collect::<Vec<_>>().join(", ");
+        let rule = |r: &str| if r.trim().is_empty() { "RESTRICT".to_string() } else { r.trim().to_string() };
+        let named = if self.name.trim().is_empty() {
+            String::new()
+        } else {
+            format!("CONSTRAINT {} ", bt(self.name.trim()))
+        };
+        format!(
+            "{named}FOREIGN KEY ({}) REFERENCES {}.{} ({}) ON DELETE {} ON UPDATE {}",
+            list(&self.columns),
+            bt(ref_db),
+            bt(self.ref_table.trim()),
+            list(&self.ref_columns),
+            rule(&self.on_delete),
+            rule(&self.on_update)
+        )
+    }
+}
+
+impl CheckDraft {
+    fn clause(&self) -> String {
+        let named = if self.name.trim().is_empty() {
+            String::new()
+        } else {
+            format!("CONSTRAINT {} ", bt(self.name.trim()))
+        };
+        format!("{named}CHECK ({})", self.clause.trim())
+    }
+}
+
+impl TrigDraft {
+    fn is_complete(&self) -> bool {
+        !self.name.trim().is_empty() && !self.body.trim().is_empty()
+    }
+
+    fn create_sql(&self, db: &str, table: &str) -> String {
+        format!(
+            "CREATE TRIGGER {}.{} {} {} ON {}.{}\nFOR EACH ROW\n{}",
+            bt(db),
+            bt(self.name.trim()),
+            self.timing,
+            self.event,
+            bt(db),
+            bt(table),
+            self.body.trim().trim_end_matches(';').trim_end()
+        )
+    }
+}
+
 impl DesignEdit {
     pub fn new_table() -> Self {
         let mut id = ColDraft::blank("id");
@@ -204,6 +332,22 @@ impl DesignEdit {
             sel_idx: None,
             pg: false,
             pg_pk_name: String::new(),
+            fks: Vec::new(),
+            orig_fks: Vec::new(),
+            sel_fk: None,
+            checks: Vec::new(),
+            orig_checks: Vec::new(),
+            sel_check: None,
+            trigs: Vec::new(),
+            orig_trigs: Vec::new(),
+            sel_trig: None,
+            opts: TableOptions::default(),
+            orig_opts: TableOptions::default(),
+            convert_charset: false,
+            collations: Vec::new(),
+            ref_cols: HashMap::new(),
+            ref_cols_wanted: None,
+            ref_cols_asked: HashSet::new(),
         }
     }
 
@@ -277,6 +421,37 @@ impl DesignEdit {
             .unwrap_or("InnoDB")
             .to_string();
 
+        let fks: Vec<FkDraft> = d
+            .foreign_keys
+            .iter()
+            .map(|f| FkDraft {
+                orig_name: Some(f.name.clone()),
+                name: f.name.clone(),
+                columns: f.columns.join(", "),
+                ref_db: f.ref_db.clone(),
+                ref_table: f.ref_table.clone(),
+                ref_columns: f.ref_columns.join(", "),
+                on_delete: f.on_delete.clone(),
+                on_update: f.on_update.clone(),
+            })
+            .collect();
+        let checks: Vec<CheckDraft> = d
+            .checks
+            .iter()
+            .map(|c| CheckDraft { orig_name: Some(c.name.clone()), name: c.name.clone(), clause: c.clause.clone() })
+            .collect();
+        let trigs: Vec<TrigDraft> = d
+            .triggers
+            .iter()
+            .map(|t| TrigDraft {
+                orig_name: Some(t.name.clone()),
+                name: t.name.clone(),
+                timing: t.timing.clone(),
+                event: t.event.clone(),
+                body: t.body.clone(),
+            })
+            .collect();
+
         Self {
             table_name: table.to_string(),
             orig_table: Some(table.to_string()),
@@ -296,6 +471,22 @@ impl DesignEdit {
                 .find(|i| i.key_name == "PRIMARY")
                 .map(|i| i.comment.clone())
                 .unwrap_or_default(),
+            orig_fks: fks.clone(),
+            fks,
+            sel_fk: None,
+            orig_checks: checks.clone(),
+            checks,
+            sel_check: None,
+            orig_trigs: trigs.clone(),
+            sel_trig: if trigs.is_empty() { None } else { Some(0) },
+            trigs,
+            opts: d.options.clone(),
+            orig_opts: d.options.clone(),
+            convert_charset: false,
+            collations: d.collations.clone(),
+            ref_cols: HashMap::new(),
+            ref_cols_wanted: None,
+            ref_cols_asked: HashSet::new(),
         }
     }
 
@@ -303,21 +494,50 @@ impl DesignEdit {
         self.orig_table.is_none()
     }
 
-    /// SQL that applies the edits, or None when nothing changed.
+    /// SQL shown in "Vista previa SQL", or None when nothing changed. Blocks
+    /// with `;` inside (triggers) are wrapped in DELIMITER, so the text can be
+    /// pasted as is into a query tab.
     pub fn sql(&self, db: &str) -> Option<String> {
         if self.pg {
             return self.sql_pg(db);
         }
+        let plan = self.plan(db);
+        if plan.is_empty() {
+            return None;
+        }
+        let mut out = String::new();
+        for st in plan {
+            if st.block {
+                out.push_str(&format!("DELIMITER $$\n{}$$\nDELIMITER ;\n\n", st.sql));
+            } else {
+                out.push_str(&format!("{};\n\n", st.sql));
+            }
+        }
+        Some(out.trim_end().to_string())
+    }
+
+    /// Statements that apply the edits, in order (empty when nothing changed).
+    pub fn plan(&self, db: &str) -> Vec<Stmt> {
+        if self.pg {
+            return self
+                .sql_pg(db)
+                .map(|s| vec![Stmt { sql: s, restore: None, block: false }])
+                .unwrap_or_default();
+        }
+        let mut out: Vec<Stmt> = Vec::new();
+        let plain = |sql: String| Stmt { sql, restore: None, block: false };
         let name = self.table_name.trim();
         if name.is_empty() {
-            return None;
+            return out;
         }
         let cols: Vec<&ColDraft> = self.cols.iter().filter(|c| !c.name.trim().is_empty()).collect();
         let pk: Vec<String> = cols.iter().filter(|c| c.pk).map(|c| bt(c.name.trim())).collect();
+        let fks: Vec<&FkDraft> = self.fks.iter().filter(|f| f.is_complete()).collect();
+        let checks: Vec<&CheckDraft> = self.checks.iter().filter(|c| !c.clause.trim().is_empty()).collect();
 
         if self.is_new() {
             if cols.is_empty() {
-                return None;
+                return out;
             }
             let mut defs: Vec<String> = cols.iter().map(|c| c.definition()).collect();
             if !pk.is_empty() {
@@ -328,18 +548,42 @@ impl DesignEdit {
                     defs.push(i.clause());
                 }
             }
-            return Some(format!(
-                "CREATE TABLE {}.{} (\n  {}\n) ENGINE={};",
+            defs.extend(fks.iter().map(|f| f.clause(db)));
+            defs.extend(checks.iter().map(|c| c.clause()));
+            let mut opts = vec![format!("ENGINE={}", self.engine.trim())];
+            opts.extend(self.option_clauses(true));
+            out.push(plain(format!(
+                "CREATE TABLE {}.{} (\n  {}\n) {}",
                 bt(db),
                 bt(name),
                 defs.join(",\n  "),
-                self.engine.trim()
-            ));
+                opts.join(" ")
+            )));
+            for t in &self.trigs {
+                if t.is_complete() {
+                    out.push(Stmt { sql: t.create_sql(db, name), restore: None, block: true });
+                }
+            }
+            return out;
         }
 
         let orig_table = self.orig_table.as_deref().unwrap_or(name);
         let mut clauses: Vec<String> = Vec::new();
 
+        // Foreign keys and checks removed or changed go first: an index used
+        // by a foreign key cannot be dropped before the key.
+        for o in &self.orig_fks {
+            let cur = self.fks.iter().find(|f| f.orig_name == o.orig_name);
+            if cur.map(|c| c != o).unwrap_or(true) {
+                clauses.push(format!("DROP FOREIGN KEY {}", bt(&o.name)));
+            }
+        }
+        for o in &self.orig_checks {
+            let cur = self.checks.iter().find(|c| c.orig_name == o.orig_name);
+            if cur.map(|c| c != o).unwrap_or(true) {
+                clauses.push(format!("DROP CONSTRAINT {}", bt(&o.name)));
+            }
+        }
         // Indexes removed or changed
         for o in &self.orig_idx {
             let cur = self.idx.iter().find(|i| i.orig_name.as_deref() == o.orig_name.as_deref());
@@ -417,21 +661,124 @@ impl DesignEdit {
         if engine_changed {
             clauses.push(format!("ENGINE={}", self.engine.trim()));
         }
+        clauses.extend(self.option_clauses(false));
 
         if name != orig_table {
             clauses.push(format!("RENAME TO {}.{}", bt(db), bt(name)));
         }
 
-        if clauses.is_empty() {
-            None
-        } else {
-            Some(format!(
-                "ALTER TABLE {}.{}\n  {};",
+        if !clauses.is_empty() {
+            out.push(plain(format!(
+                "ALTER TABLE {}.{}\n  {}",
                 bt(db),
                 bt(orig_table),
                 clauses.join(",\n  ")
-            ))
+            )));
         }
+
+        // Foreign keys and checks added or changed, in a second statement so a
+        // changed one can keep its name.
+        // If it fails (e.g. rows that break the new rule) the originals of
+        // the changed ones, dropped above, are added back.
+        let mut adds: Vec<String> = Vec::new();
+        let mut originals: Vec<String> = Vec::new();
+        for f in &fks {
+            let orig = self.orig_fks.iter().find(|o| o.orig_name.is_some() && o.orig_name == f.orig_name);
+            if orig.map(|o| o != *f).unwrap_or(true) {
+                adds.push(format!("ADD {}", f.clause(db)));
+                if let Some(o) = orig.filter(|o| o.is_complete()) {
+                    originals.push(format!("ADD {}", o.clause(db)));
+                }
+            }
+        }
+        for c in &checks {
+            let orig = self.orig_checks.iter().find(|o| o.orig_name.is_some() && o.orig_name == c.orig_name);
+            if orig.map(|o| o != *c).unwrap_or(true) {
+                adds.push(format!("ADD {}", c.clause()));
+                if let Some(o) = orig {
+                    originals.push(format!("ADD {}", o.clause()));
+                }
+            }
+        }
+        if !adds.is_empty() {
+            let alter = |list: &[String]| format!("ALTER TABLE {}.{}\n  {}", bt(db), bt(name), list.join(",\n  "));
+            out.push(Stmt {
+                sql: alter(&adds),
+                restore: if originals.is_empty() { None } else { Some(alter(&originals)) },
+                block: false,
+            });
+        }
+
+        // Triggers: a changed one is dropped and created again; if the new
+        // version fails the original is put back.
+        for o in &self.orig_trigs {
+            let cur = self.trigs.iter().find(|t| t.orig_name == o.orig_name);
+            if cur.map(|c| c != o).unwrap_or(true) {
+                out.push(plain(format!("DROP TRIGGER IF EXISTS {}.{}", bt(db), bt(&o.name))));
+            }
+        }
+        for t in &self.trigs {
+            if !t.is_complete() {
+                continue;
+            }
+            let orig = self.orig_trigs.iter().find(|o| o.orig_name.is_some() && o.orig_name == t.orig_name);
+            if orig.map(|o| o != t).unwrap_or(true) {
+                out.push(Stmt {
+                    sql: t.create_sql(db, name),
+                    restore: orig.map(|o| o.create_sql(db, name)),
+                    block: true,
+                });
+            }
+        }
+        out
+    }
+
+    /// Table options: all that are set (new table) or only those changed.
+    fn option_clauses(&self, all: bool) -> Vec<String> {
+        let (o, p) = (&self.opts, &self.orig_opts);
+        let mut out = Vec::new();
+        let changed = |a: &str, b: &str| if all { !a.trim().is_empty() } else { a.trim() != b.trim() };
+        if changed(&o.auto_increment, &p.auto_increment) && !o.auto_increment.trim().is_empty() {
+            out.push(format!("AUTO_INCREMENT={}", o.auto_increment.trim()));
+        }
+        if changed(&o.charset, &p.charset) || changed(&o.collation, &p.collation) {
+            let cs = o.charset.trim();
+            let coll = o.collation.trim();
+            if self.convert_charset && !all && !cs.is_empty() {
+                let c = if coll.is_empty() { String::new() } else { format!(" COLLATE {coll}") };
+                out.push(format!("CONVERT TO CHARACTER SET {cs}{c}"));
+            } else {
+                if !cs.is_empty() {
+                    out.push(format!("DEFAULT CHARSET={cs}"));
+                }
+                if !coll.is_empty() {
+                    out.push(format!("COLLATE={coll}"));
+                }
+            }
+        }
+        // Clearing a value goes back to the server default.
+        for (key, cur, orig, empty) in [
+            ("ROW_FORMAT", &o.row_format, &p.row_format, "DEFAULT"),
+            ("AVG_ROW_LENGTH", &o.avg_row_length, &p.avg_row_length, "0"),
+            ("MAX_ROWS", &o.max_rows, &p.max_rows, "0"),
+            ("MIN_ROWS", &o.min_rows, &p.min_rows, "0"),
+            ("KEY_BLOCK_SIZE", &o.key_block_size, &p.key_block_size, "0"),
+            ("STATS_AUTO_RECALC", &o.stats_auto_recalc, &p.stats_auto_recalc, "DEFAULT"),
+            ("STATS_PERSISTENT", &o.stats_persistent, &p.stats_persistent, "DEFAULT"),
+            ("STATS_SAMPLE_PAGES", &o.stats_sample_pages, &p.stats_sample_pages, "DEFAULT"),
+        ] {
+            if changed(cur, orig) {
+                let v = if cur.trim().is_empty() { empty } else { cur.trim() };
+                out.push(format!("{key}={v}"));
+            }
+        }
+        if if all { o.checksum } else { o.checksum != p.checksum } {
+            out.push(format!("CHECKSUM={}", if o.checksum { 1 } else { 0 }));
+        }
+        if if all { !o.comment.is_empty() } else { o.comment != p.comment } {
+            out.push(format!("COMMENT={}", quote_sql_string(&o.comment)));
+        }
+        out
     }
 
     fn pg_definition(c: &ColDraft) -> String {
@@ -1019,5 +1366,576 @@ impl DesignEdit {
             }
             self.sel_idx = None;
         }
+    }
+}
+
+/// Text field plus a "⏷" menu of choices: a choice replaces the text, or is
+/// appended to a comma separated list when `append` is true.
+fn edit_with_menu(ui: &mut egui::Ui, text: &mut String, options: &[String], append: bool, hint: &str) {
+    let menu_btn = ui.spacing().interact_size.y + 6.0;
+    let fill_w = ui.available_width();
+    ui.spacing_mut().item_spacing.x = 2.0;
+    ui.add(egui::TextEdit::singleline(text).desired_width(fill_w - menu_btn).hint_text(hint));
+    ui.add_enabled_ui(!options.is_empty(), |ui| {
+        ui.menu_button("⏷", |ui| {
+            ui.set_min_width(170.0);
+            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                for o in options {
+                    if ui.button(o).clicked() {
+                        if append && !text.trim().is_empty() {
+                            text.push_str(&format!(", {o}"));
+                        } else {
+                            *text = o.clone();
+                        }
+                        ui.close_menu();
+                    }
+                }
+            });
+        });
+    });
+}
+
+fn muted(ui: &mut egui::Ui, text: &str) {
+    ui.label(RichText::new(text).size(11.5).color(theme::TEXT_MUTED()));
+}
+
+fn row_marker(ui: &mut egui::Ui, selected: bool, i: usize) -> egui::Response {
+    ui.selectable_label(selected, RichText::new(format!("{:>2}", i + 1)).size(11.0).color(theme::TEXT_MUTED()))
+}
+
+fn outline_selected(ui: &egui::Ui, rect: egui::Rect) {
+    ui.painter()
+        .rect_stroke(rect.shrink(0.5), 0.0, egui::Stroke::new(1.0, theme::SELECTION_BORDER()));
+}
+
+impl DesignEdit {
+    /// "Claves foráneas" tab. `tables_of` has the tables of the databases
+    /// already opened in the tree.
+    pub fn show_foreign_keys(
+        &mut self,
+        ui: &mut egui::Ui,
+        db: &str,
+        dbs: &[String],
+        tables_of: &HashMap<String, Vec<String>>,
+    ) {
+        let col_names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
+        let own_table = self.table_name.trim().to_string();
+        let mut remove: Option<usize> = None;
+        ui.horizontal(|ui| {
+            if ui.button("Añadir Clave Foránea").clicked() {
+                let n = self.fks.len() + 1;
+                self.fks.push(FkDraft {
+                    orig_name: None,
+                    name: format!("fk_{}_{n}", if own_table.is_empty() { "tabla" } else { &own_table }),
+                    columns: String::new(),
+                    ref_db: db.to_string(),
+                    ref_table: String::new(),
+                    ref_columns: String::new(),
+                    on_delete: "RESTRICT".into(),
+                    on_update: "RESTRICT".into(),
+                });
+                self.sel_fk = Some(self.fks.len() - 1);
+            }
+            if ui.add_enabled(self.sel_fk.is_some(), egui::Button::new("Eliminar Clave Foránea")).clicked() {
+                remove = self.sel_fk;
+            }
+            muted(ui, "Varios campos separados por comas; los referidos, en el mismo orden.");
+        });
+        ui.separator();
+        egui::ScrollArea::both()
+            .id_salt("design_fk_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
+                let menu_btn = ui.spacing().interact_size.y + 6.0;
+                let fit = |ui: &egui::Ui, title: &str, vals: Vec<&str>, min: f32, max: f32| {
+                    let mut w = columns::text_w(ui, title, 12.0) + 12.0;
+                    for v in vals {
+                        w = w.max(columns::body_w(ui, v) + edit_pad);
+                    }
+                    w.clamp(min, max)
+                };
+                let rule_w = columns::body_w(ui, "SET DEFAULT") + 44.0;
+                let auto = [
+                    30.0,
+                    fit(ui, "Nombre", self.fks.iter().map(|f| f.name.as_str()).collect(), 120.0, 320.0),
+                    fit(ui, "Campos", self.fks.iter().map(|f| f.columns.as_str()).collect(), 110.0, 320.0) + menu_btn,
+                    fit(ui, "Base de datos referida", self.fks.iter().map(|f| f.ref_db.as_str()).collect(), 120.0, 260.0) + 24.0,
+                    fit(ui, "Tabla referida", self.fks.iter().map(|f| f.ref_table.as_str()).collect(), 120.0, 320.0) + menu_btn,
+                    fit(ui, "Campos referidos", self.fks.iter().map(|f| f.ref_columns.as_str()).collect(), 110.0, 320.0) + menu_btn,
+                    rule_w.max(columns::text_w(ui, "Al eliminar", 12.0) + 16.0),
+                    rule_w.max(columns::text_w(ui, "Al actualizar", 12.0) + 16.0),
+                ];
+                let cols_id = ui.id().with("design_fk_widths");
+                let mut widths = columns::widths(ui, cols_id, &auto);
+                columns::header(
+                    ui,
+                    cols_id,
+                    &["", "Nombre", "Campos", "Base de datos referida", "Tabla referida", "Campos referidos", "Al eliminar", "Al actualizar"],
+                    &mut widths,
+                    24.0,
+                    12.0,
+                );
+                let row_h = ui.spacing().interact_size.y + 4.0;
+                for (i, fk) in self.fks.iter_mut().enumerate() {
+                    let selected = self.sel_fk == Some(i);
+                    let ref_db = if fk.ref_db.trim().is_empty() { db.to_string() } else { fk.ref_db.trim().to_string() };
+                    let key = (ref_db.clone(), fk.ref_table.trim().to_string());
+                    let ref_cols: Vec<String> = if key.0 == db && key.1 == own_table {
+                        col_names.clone()
+                    } else {
+                        match self.ref_cols.get(&key) {
+                            Some(c) => c.clone(),
+                            None => {
+                                if !key.1.is_empty() && self.ref_cols_wanted.is_none() && !self.ref_cols_asked.contains(&key) {
+                                    self.ref_cols_asked.insert(key.clone());
+                                    self.ref_cols_wanted = Some(key.clone());
+                                }
+                                Vec::new()
+                            }
+                        }
+                    };
+                    let ref_tables = tables_of.get(&ref_db).cloned().unwrap_or_default();
+                    let mut marker: Option<egui::Response> = None;
+                    let rect = columns::row(ui, egui::Id::new(("design_fk_row", i)), &widths, row_h, |ui, col| {
+                        let fill_w = ui.available_width();
+                        match col {
+                            0 => marker = Some(row_marker(ui, selected, i)),
+                            1 => {
+                                ui.add(egui::TextEdit::singleline(&mut fk.name).desired_width(fill_w));
+                            }
+                            2 => edit_with_menu(ui, &mut fk.columns, &col_names, true, "campo1, campo2"),
+                            3 => {
+                                ComboBox::from_id_salt(("fk_db", i))
+                                    .selected_text(ref_db.clone())
+                                    .width(fill_w - 4.0)
+                                    .show_ui(ui, |ui| {
+                                        for d in dbs {
+                                            ui.selectable_value(&mut fk.ref_db, d.clone(), d);
+                                        }
+                                    });
+                            }
+                            4 => edit_with_menu(ui, &mut fk.ref_table, &ref_tables, false, "tabla"),
+                            5 => edit_with_menu(ui, &mut fk.ref_columns, &ref_cols, true, "id"),
+                            _ => {
+                                let rule = if col == 6 { &mut fk.on_delete } else { &mut fk.on_update };
+                                ComboBox::from_id_salt(("fk_rule", i, col))
+                                    .selected_text(if rule.is_empty() { "RESTRICT".to_string() } else { rule.clone() })
+                                    .width(fill_w - 4.0)
+                                    .show_ui(ui, |ui| {
+                                        for r in FK_RULES {
+                                            ui.selectable_value(rule, r.to_string(), r);
+                                        }
+                                    });
+                            }
+                        }
+                    });
+                    if selected {
+                        outline_selected(ui, rect);
+                    }
+                    if let Some(m) = marker {
+                        if m.clicked() || m.secondary_clicked() {
+                            self.sel_fk = Some(i);
+                        }
+                        m.context_menu(|ui| {
+                            if ui.button("Eliminar Clave Foránea").clicked() {
+                                remove = Some(i);
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                }
+                if self.fks.is_empty() {
+                    ui.add_space(8.0);
+                    muted(ui, "La tabla no tiene claves foráneas.");
+                }
+            });
+        if let Some(i) = remove {
+            if i < self.fks.len() {
+                self.fks.remove(i);
+            }
+            self.sel_fk = None;
+        }
+    }
+
+    /// "Comprobaciones" tab: CHECK constraints.
+    pub fn show_checks(&mut self, ui: &mut egui::Ui) {
+        let mut remove: Option<usize> = None;
+        let table = self.table_name.trim().to_string();
+        ui.horizontal(|ui| {
+            if ui.button("Añadir Comprobación").clicked() {
+                let n = self.checks.len() + 1;
+                self.checks.push(CheckDraft {
+                    orig_name: None,
+                    name: format!("chk_{}_{n}", if table.is_empty() { "tabla" } else { &table }),
+                    clause: String::new(),
+                });
+                self.sel_check = Some(self.checks.len() - 1);
+            }
+            if ui.add_enabled(self.sel_check.is_some(), egui::Button::new("Eliminar Comprobación")).clicked() {
+                remove = self.sel_check;
+            }
+            muted(ui, "Expresión sin CHECK ni paréntesis exteriores, ej.: precio >= 0");
+        });
+        ui.separator();
+        egui::ScrollArea::both()
+            .id_salt("design_check_scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
+                let mut name_w = columns::text_w(ui, "Nombre", 12.0) + 12.0;
+                let mut expr_w = columns::text_w(ui, "Expresión", 12.0) + 12.0;
+                for c in &self.checks {
+                    name_w = name_w.max(columns::body_w(ui, &c.name) + edit_pad);
+                    expr_w = expr_w.max(columns::body_w(ui, &c.clause) + edit_pad);
+                }
+                let auto = [30.0, name_w.clamp(140.0, 360.0), expr_w.clamp(320.0, 900.0)];
+                let cols_id = ui.id().with("design_check_widths");
+                let mut widths = columns::widths(ui, cols_id, &auto);
+                columns::header(ui, cols_id, &["", "Nombre", "Expresión"], &mut widths, 24.0, 12.0);
+                let row_h = ui.spacing().interact_size.y + 4.0;
+                for (i, c) in self.checks.iter_mut().enumerate() {
+                    let selected = self.sel_check == Some(i);
+                    let mut marker: Option<egui::Response> = None;
+                    let rect = columns::row(ui, egui::Id::new(("design_check_row", i)), &widths, row_h, |ui, col| {
+                        let fill_w = ui.available_width();
+                        match col {
+                            0 => marker = Some(row_marker(ui, selected, i)),
+                            1 => {
+                                ui.add(egui::TextEdit::singleline(&mut c.name).desired_width(fill_w));
+                            }
+                            _ => {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut c.clause)
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_width(fill_w)
+                                        .hint_text("campo > 0"),
+                                );
+                            }
+                        }
+                    });
+                    if selected {
+                        outline_selected(ui, rect);
+                    }
+                    if let Some(m) = marker {
+                        if m.clicked() || m.secondary_clicked() {
+                            self.sel_check = Some(i);
+                        }
+                        m.context_menu(|ui| {
+                            if ui.button("Eliminar Comprobación").clicked() {
+                                remove = Some(i);
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                }
+                if self.checks.is_empty() {
+                    ui.add_space(8.0);
+                    muted(ui, "La tabla no tiene comprobaciones (CHECK).");
+                }
+            });
+        if let Some(i) = remove {
+            if i < self.checks.len() {
+                self.checks.remove(i);
+            }
+            self.sel_check = None;
+        }
+    }
+
+    /// "Triggers" tab: list on top, body of the selected trigger below.
+    pub fn show_triggers(&mut self, ui: &mut egui::Ui) {
+        let mut remove: Option<usize> = None;
+        let table = self.table_name.trim().to_string();
+        ui.horizontal(|ui| {
+            if ui.button("Añadir Trigger").clicked() {
+                let n = self.trigs.len() + 1;
+                self.trigs.push(TrigDraft {
+                    orig_name: None,
+                    name: format!("trg_{}_{n}", if table.is_empty() { "tabla" } else { &table }),
+                    timing: "BEFORE".into(),
+                    event: "INSERT".into(),
+                    body: "BEGIN\n  \nEND".into(),
+                });
+                self.sel_trig = Some(self.trigs.len() - 1);
+            }
+            if ui.add_enabled(self.sel_trig.is_some(), egui::Button::new("Eliminar Trigger")).clicked() {
+                remove = self.sel_trig;
+            }
+            muted(ui, "Cada trigger responde a un solo evento. Al guardar un cambio se recrea (DROP + CREATE).");
+        });
+        ui.separator();
+        let list_h = (ui.available_height() * 0.38).clamp(90.0, 260.0);
+        egui::ScrollArea::both()
+            .id_salt("design_trig_scroll")
+            .auto_shrink([false, false])
+            .max_height(list_h)
+            .min_scrolled_height(list_h)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
+                let mut name_w = columns::text_w(ui, "Nombre", 12.0) + 12.0;
+                for t in &self.trigs {
+                    name_w = name_w.max(columns::body_w(ui, &t.name) + edit_pad);
+                }
+                let check = |ui: &egui::Ui, t: &str| (columns::text_w(ui, t, 12.0) + 16.0).max(60.0);
+                let auto = [
+                    30.0,
+                    name_w.clamp(160.0, 420.0),
+                    columns::body_w(ui, "BEFORE") + 48.0,
+                    check(ui, "Insertar"),
+                    check(ui, "Actualizar"),
+                    check(ui, "Eliminar"),
+                ];
+                let cols_id = ui.id().with("design_trig_widths");
+                let mut widths = columns::widths(ui, cols_id, &auto);
+                columns::header(
+                    ui,
+                    cols_id,
+                    &["", "Nombre", "Momento", "Insertar", "Actualizar", "Eliminar"],
+                    &mut widths,
+                    24.0,
+                    12.0,
+                );
+                let row_h = ui.spacing().interact_size.y + 4.0;
+                for (i, t) in self.trigs.iter_mut().enumerate() {
+                    let selected = self.sel_trig == Some(i);
+                    let mut marker: Option<egui::Response> = None;
+                    let mut name_resp: Option<egui::Response> = None;
+                    let rect = columns::row(ui, egui::Id::new(("design_trig_row", i)), &widths, row_h, |ui, col| {
+                        let fill_w = ui.available_width();
+                        if col >= 3 {
+                            let box_w = ui.spacing().icon_width;
+                            ui.add_space(((fill_w - box_w) / 2.0).max(0.0));
+                        }
+                        match col {
+                            0 => marker = Some(row_marker(ui, selected, i)),
+                            1 => name_resp = Some(ui.add(egui::TextEdit::singleline(&mut t.name).desired_width(fill_w))),
+                            2 => {
+                                ComboBox::from_id_salt(("trig_timing", i))
+                                    .selected_text(t.timing.clone())
+                                    .width(fill_w - 4.0)
+                                    .show_ui(ui, |ui| {
+                                        for k in ["BEFORE", "AFTER"] {
+                                            ui.selectable_value(&mut t.timing, k.to_string(), k);
+                                        }
+                                    });
+                            }
+                            _ => {
+                                let ev = ["INSERT", "UPDATE", "DELETE"][col - 3];
+                                let mut on = t.event == ev;
+                                if ui.add(egui::Checkbox::without_text(&mut on)).changed() && on {
+                                    t.event = ev.to_string();
+                                }
+                            }
+                        }
+                    });
+                    if selected {
+                        outline_selected(ui, rect);
+                    }
+                    if name_resp.is_some_and(|r| r.gained_focus()) {
+                        self.sel_trig = Some(i);
+                    }
+                    if let Some(m) = marker {
+                        if m.clicked() || m.secondary_clicked() {
+                            self.sel_trig = Some(i);
+                        }
+                        m.context_menu(|ui| {
+                            if ui.button("Eliminar Trigger").clicked() {
+                                remove = Some(i);
+                                ui.close_menu();
+                            }
+                        });
+                    }
+                }
+                if self.trigs.is_empty() {
+                    ui.add_space(8.0);
+                    muted(ui, "La tabla no tiene triggers.");
+                }
+            });
+        ui.separator();
+        if let Some(t) = self.sel_trig.and_then(|i| self.trigs.get_mut(i)) {
+            ui.label(
+                RichText::new(format!(
+                    "Definición de «{}»: {} {} ... FOR EACH ROW",
+                    t.name, t.timing, t.event
+                ))
+                .strong()
+                .size(12.0),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("design_trig_body")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.add_sized(
+                        [ui.available_width(), ui.available_height().max(160.0)],
+                        egui::TextEdit::multiline(&mut t.body)
+                            .font(egui::TextStyle::Monospace)
+                            .code_editor(),
+                    );
+                });
+        } else {
+            muted(ui, "Selecciona un trigger para ver y editar su definición.");
+        }
+        if let Some(i) = remove {
+            if i < self.trigs.len() {
+                self.trigs.remove(i);
+            }
+            self.sel_trig = if self.trigs.is_empty() { None } else { Some(i.min(self.trigs.len() - 1)) };
+        }
+    }
+
+    /// "Opciones" tab: engine, charset, row format and the other table options.
+    pub fn show_options(&mut self, ui: &mut egui::Ui) {
+        let charsets: Vec<String> = {
+            let mut v: Vec<String> = self.collations.iter().map(|(c, _, _)| c.clone()).collect();
+            v.dedup();
+            v
+        };
+        let is_new = self.is_new();
+        let charset_changed =
+            self.opts.charset != self.orig_opts.charset || self.opts.collation != self.orig_opts.collation;
+        egui::ScrollArea::vertical()
+            .id_salt("design_options")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                egui::Grid::new("design_options_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 6.0])
+                    .show(ui, |ui| {
+                        let w = 300.0;
+                        let combo = |ui: &mut egui::Ui, id: &str, value: &mut String, items: &[&str]| {
+                            ComboBox::from_id_salt(id)
+                                .selected_text(if value.is_empty() { "(predeterminado)".to_string() } else { value.clone() })
+                                .width(w)
+                                .show_ui(ui, |ui| {
+                                    for it in items {
+                                        let label = if it.is_empty() { "(predeterminado)" } else { it };
+                                        ui.selectable_value(value, it.to_string(), label);
+                                    }
+                                });
+                        };
+                        let text = |ui: &mut egui::Ui, value: &mut String, hint: &str| {
+                            ui.add(egui::TextEdit::singleline(value).desired_width(w).hint_text(hint));
+                        };
+
+                        ui.label("Motor:");
+                        ComboBox::from_id_salt("opt_engine")
+                            .selected_text(self.engine.clone())
+                            .width(w)
+                            .show_ui(ui, |ui| {
+                                for e in ["InnoDB", "MyISAM", "Aria", "MEMORY", "CSV", "ARCHIVE"] {
+                                    ui.selectable_value(&mut self.engine, e.to_string(), e);
+                                }
+                            });
+                        ui.end_row();
+
+                        ui.label("Auto incremento:");
+                        text(ui, &mut self.opts.auto_increment, "(siguiente valor)");
+                        ui.end_row();
+
+                        ui.label("Conjunto de caracteres:");
+                        if charsets.is_empty() {
+                            text(ui, &mut self.opts.charset, "ej. utf8mb4");
+                        } else {
+                            let before = self.opts.charset.clone();
+                            ComboBox::from_id_salt("opt_charset")
+                                .selected_text(if self.opts.charset.is_empty() { "(predeterminado)".to_string() } else { self.opts.charset.clone() })
+                                .width(w)
+                                .height(360.0)
+                                .show_ui(ui, |ui| {
+                                    for c in &charsets {
+                                        ui.selectable_value(&mut self.opts.charset, c.clone(), c);
+                                    }
+                                });
+                            if self.opts.charset != before {
+                                // The collation follows: the new charset's default one.
+                                self.opts.collation = self
+                                    .collations
+                                    .iter()
+                                    .find(|(c, _, d)| *c == self.opts.charset && *d)
+                                    .map(|(_, n, _)| n.clone())
+                                    .unwrap_or_default();
+                            }
+                        }
+                        ui.end_row();
+
+                        ui.label("Collation:");
+                        if self.collations.is_empty() {
+                            text(ui, &mut self.opts.collation, "ej. utf8mb4_unicode_ci");
+                        } else {
+                            let cs = self.opts.charset.clone();
+                            ComboBox::from_id_salt("opt_collation")
+                                .selected_text(if self.opts.collation.is_empty() { "(predeterminada)".to_string() } else { self.opts.collation.clone() })
+                                .width(w)
+                                .height(360.0)
+                                .show_ui(ui, |ui| {
+                                    for (c, n, d) in &self.collations {
+                                        if !cs.is_empty() && *c != cs {
+                                            continue;
+                                        }
+                                        let label = if *d { format!("{n} (predeterminada)") } else { n.clone() };
+                                        ui.selectable_value(&mut self.opts.collation, n.clone(), label);
+                                    }
+                                });
+                        }
+                        ui.end_row();
+
+                        if !is_new && charset_changed {
+                            ui.label("");
+                            ui.checkbox(&mut self.convert_charset, "Convertir también los datos existentes (CONVERT TO)")
+                                .on_hover_text("Sin marcar solo cambia el valor predeterminado para columnas nuevas");
+                            ui.end_row();
+                        }
+
+                        ui.label("Formato de filas:");
+                        combo(ui, "opt_row_format", &mut self.opts.row_format, &ROW_FORMATS);
+                        ui.end_row();
+
+                        ui.label("Promedio de longitud de fila:");
+                        text(ui, &mut self.opts.avg_row_length, "0");
+                        ui.end_row();
+                        ui.label("Filas máx.:");
+                        text(ui, &mut self.opts.max_rows, "0");
+                        ui.end_row();
+                        ui.label("Filas mín.:");
+                        text(ui, &mut self.opts.min_rows, "0");
+                        ui.end_row();
+                        ui.label("Tamaño de bloque de clave:");
+                        text(ui, &mut self.opts.key_block_size, "0");
+                        ui.end_row();
+
+                        ui.label("Recálculo automático de estadísticas:");
+                        combo(ui, "opt_stats_recalc", &mut self.opts.stats_auto_recalc, &STATS_VALUES);
+                        ui.end_row();
+                        ui.label("Estadísticas persistentes:");
+                        combo(ui, "opt_stats_persistent", &mut self.opts.stats_persistent, &STATS_VALUES);
+                        ui.end_row();
+                        ui.label("Páginas de muestra de estadísticas:");
+                        text(ui, &mut self.opts.stats_sample_pages, "(predeterminado)");
+                        ui.end_row();
+
+                        ui.label("");
+                        ui.checkbox(&mut self.opts.checksum, "Checksum (MyISAM / Aria)");
+                        ui.end_row();
+                    });
+                ui.add_space(8.0);
+                muted(ui, "Un valor vacío deja el predeterminado del servidor. Las particiones se editan con SQL.");
+            });
+    }
+
+    /// "Comentario" tab: the table comment.
+    pub fn show_comment(&mut self, ui: &mut egui::Ui) {
+        muted(ui, "Comentario de la tabla (COMMENT). Se guarda con el botón Guardar (Ctrl+S).");
+        egui::ScrollArea::vertical()
+            .id_salt("design_comment")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_sized(
+                    [ui.available_width(), ui.available_height().max(120.0)],
+                    egui::TextEdit::multiline(&mut self.opts.comment).hint_text("Sin comentario"),
+                );
+            });
     }
 }

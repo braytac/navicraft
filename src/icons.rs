@@ -140,6 +140,7 @@ pub fn draw_object_toolbar_icon(painter: &Painter, kind: ObjectKind, center: Pos
                 Stroke::new(1.8, Color32::from_rgb(64, 72, 82)),
             );
         }
+        ObjectKind::Trigger => draw_bolt(painter, center, 1.7),
         ObjectKind::User => {
             let head = Pos2::new(center.x, center.y - 4.5);
             painter.circle_filled(head, 4.8, Color32::from_rgb(220, 148, 62));
@@ -535,6 +536,7 @@ pub fn draw_category_icon(painter: &Painter, kind: ObjectKind, center: Pos2) {
             painter.line_segment([center, Pos2::new(center.x, center.y - 4.0)], st);
             painter.line_segment([center, Pos2::new(center.x + 3.0, center.y + 1.5)], st);
         }
+        ObjectKind::Trigger => draw_bolt(painter, center, 1.0),
         ObjectKind::Query => {
             let back = Rect::from_center_size(Pos2::new(center.x + 2.0, center.y - 2.0), Vec2::new(10.0, 9.0));
             painter.rect_filled(back, 1.5, Color32::from_rgb(240, 110, 80));
@@ -549,6 +551,22 @@ pub fn draw_category_icon(painter: &Painter, kind: ObjectKind, center: Pos2) {
         }
         _ => draw_mini_table_icon(painter, center),
     }
+}
+
+/// Trigger icon: an amber lightning bolt, `scale` 1.0 for tree rows.
+fn draw_bolt(painter: &Painter, center: Pos2, scale: f32) {
+    let p = |x: f32, y: f32| Pos2::new(center.x + x * scale, center.y + y * scale);
+    let fill = Color32::from_rgb(240, 172, 32);
+    let edge = Stroke::new(0.9, Color32::from_rgb(176, 112, 10));
+    // Two convex halves of the zig-zag bolt.
+    let upper = vec![p(1.5, -6.5), p(-4.0, 1.0), p(0.0, 1.0), p(1.0, -1.0)];
+    let lower = vec![p(0.0, 1.0), p(-1.5, 6.5), p(4.0, -1.0), p(1.0, -1.0)];
+    painter.add(egui::Shape::convex_polygon(upper, fill, Stroke::NONE));
+    painter.add(egui::Shape::convex_polygon(lower, fill, Stroke::NONE));
+    painter.add(egui::Shape::closed_line(
+        vec![p(1.5, -6.5), p(-4.0, 1.0), p(0.0, 1.0), p(-1.5, 6.5), p(4.0, -1.0), p(1.0, -1.0)],
+        edge,
+    ));
 }
 
 /// Procedure item icon: like a function, in purple, with a "P".

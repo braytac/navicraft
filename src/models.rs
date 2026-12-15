@@ -175,6 +175,7 @@ pub enum ObjectKind {
     View,
     Function,
     Event,
+    Trigger,
     User,
     Query,
     Backup,
@@ -190,6 +191,7 @@ impl ObjectKind {
             Self::View => "Vista",
             Self::Function => "Función",
             Self::Event => "Evento",
+            Self::Trigger => "Trigger",
             Self::User => "Usuario",
             Self::Query => "Consulta",
             Self::Backup => "Copia de seguridad",
@@ -205,6 +207,7 @@ impl ObjectKind {
             Self::View => "Vistas",
             Self::Function => "Funciones",
             Self::Event => "Eventos",
+            Self::Trigger => "Triggers",
             Self::User => "Usuarios",
             Self::Query => "Consultas",
             Self::Backup => "Copias de seguridad",
@@ -270,6 +273,19 @@ pub struct EventSummary {
 }
 
 #[derive(Debug, Clone)]
+pub struct TriggerSummary {
+    pub name: String,
+    pub table: String,
+    /// BEFORE / AFTER.
+    pub timing: String,
+    /// INSERT / UPDATE / DELETE.
+    pub event: String,
+    pub order: u64,
+    pub definer: String,
+    pub created: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct UserSummary {
     pub user: String,
     pub host: String,
@@ -283,6 +299,7 @@ pub struct DatabaseObjects {
     pub views: Vec<TableSummary>,
     pub routines: Vec<RoutineSummary>,
     pub events: Vec<EventSummary>,
+    pub triggers: Vec<TriggerSummary>,
     pub users: Vec<UserSummary>,
     pub queries: Vec<SavedQuery>,
 }
@@ -309,11 +326,63 @@ pub struct IndexMeta {
     pub comment: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ForeignKeyMeta {
+    pub name: String,
+    pub columns: Vec<String>,
+    pub ref_db: String,
+    pub ref_table: String,
+    pub ref_columns: Vec<String>,
+    pub on_delete: String,
+    pub on_update: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CheckMeta {
+    pub name: String,
+    pub clause: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TriggerMeta {
+    pub name: String,
+    /// BEFORE / AFTER.
+    pub timing: String,
+    /// INSERT / UPDATE / DELETE.
+    pub event: String,
+    /// Statement after FOR EACH ROW (usually BEGIN ... END).
+    pub body: String,
+}
+
+/// Table options of CREATE TABLE (empty = not set / server default).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TableOptions {
+    pub auto_increment: String,
+    pub charset: String,
+    pub collation: String,
+    pub row_format: String,
+    pub avg_row_length: String,
+    pub max_rows: String,
+    pub min_rows: String,
+    pub key_block_size: String,
+    pub stats_auto_recalc: String,
+    pub stats_persistent: String,
+    pub stats_sample_pages: String,
+    pub checksum: bool,
+    pub comment: String,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct TableDesignData {
     pub columns: Vec<ColumnMeta>,
     pub indexes: Vec<IndexMeta>,
     pub create_ddl: String,
+    pub foreign_keys: Vec<ForeignKeyMeta>,
+    pub checks: Vec<CheckMeta>,
+    pub triggers: Vec<TriggerMeta>,
+    pub options: TableOptions,
+    /// (charset, collation, is the charset's default) known by the server.
+    pub collations: Vec<(String, String, bool)>,
 }
 
 #[derive(Debug, Clone)]
