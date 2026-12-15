@@ -542,7 +542,7 @@ pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
 pub fn run_statements(hub: &PgHub, db: Option<&str>, stmts: &[String]) -> Result<(), String> {
     hub.with(db, |c| {
         for st in stmts {
-            c.batch_execute(st).map_err(|e| format!("{}\n\nSQL: {st}", err_text(&e)))?;
+            c.batch_execute(st).map_err(|e| format!("{}\n\nSQL: {}", err_text(&e), crate::db::sql_excerpt(st)))?;
         }
         Ok(())
     })
@@ -553,7 +553,7 @@ pub fn run_in_transaction(hub: &PgHub, db: Option<&str>, stmts: &[String]) -> Re
     hub.with(db, |c| {
         let mut tx = c.transaction().map_err(|e| err_text(&e))?;
         for st in stmts {
-            tx.batch_execute(st).map_err(|e| format!("{}\n\nSQL: {st}", err_text(&e)))?;
+            tx.batch_execute(st).map_err(|e| format!("{}\n\nSQL: {}", err_text(&e), crate::db::sql_excerpt(st)))?;
         }
         tx.commit().map_err(|e| err_text(&e))
     })

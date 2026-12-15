@@ -3,6 +3,8 @@
 
 use crate::db::{self, Backend, Dialect};
 use crate::models::{ColumnMeta, TableDesignData};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum NameCase {
@@ -69,6 +71,17 @@ pub struct TransferJob {
     pub dst_db: String,
     pub tables: Vec<TablePair>,
     pub opts: TransferOptions,
+    /// Set from the dialog ("Cancelar") to stop between two batches.
+    pub cancel: Arc<AtomicBool>,
+}
+
+/// Message of a transfer stopped with "Cancelar".
+pub const CANCELLED: &str = "Transferencia cancelada por el usuario.";
+
+impl TransferJob {
+    fn cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -409,6 +422,7 @@ pub fn create_statements(
                 body = strip_table_option(&body, "DEFAULT CHARSET=");
                 body = strip_table_option(&body, "COLLATE=");
             }
+            body = drop_myisam_row_format(&body);
             return vec![format!("CREATE TABLE {fq} {body}")];
         }
     }
@@ -532,6 +546,18 @@ pub fn create_statements(
     out
 }
 
+/// `ROW_FORMAT=FIXED` only exists for MyISAM and Aria: InnoDB refuses it
+/// (error 1005 "Wrong create options"). It stays when the DDL still names one
+/// of those engines and goes otherwise (engine left out, or another engine).
+fn drop_myisam_row_format(body: &str) -> String {
+    let Some(close) = body.rfind(')') else { return body.to_string() };
+    let opts = body[close..].to_ascii_uppercase();
+    if !opts.contains("ROW_FORMAT=FIXED") || opts.contains("ENGINE=MYISAM") || opts.contains("ENGINE=ARIA") {
+        return body.to_string();
+    }
+    strip_table_option(body, "ROW_FORMAT=")
+}
+
 fn strip_table_option(body: &str, key: &str) -> String {
     let Some(close) = body.rfind(')') else { return body.to_string() };
     let (cols, opts) = body.split_at(close + 1);
@@ -579,15 +605,23 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
     }
     let (mut ok_tables, mut failed, mut total_rows) = (0usize, 0usize, 0u64);
     for pair in &job.tables {
+        if job.cancelled() {
+            log(CANCELLED.to_string());
+            return Err(CANCELLED.to_string());
+        }
         log(format!("[{}] → [{}]", pair.source, pair.target));
         match copy_one(job, sd, dd, pair, log) {
             Ok(n) => {
                 ok_tables += 1;
                 total_rows += n;
             }
+            Err(e) if e == CANCELLED => {
+                log(CANCELLED.to_string());
+                return Err(CANCELLED.to_string());
+            }
             Err(e) => {
                 failed += 1;
-                log(format!("  ERROR: {e}"));
+                log(format!("{}{e}", crate::ui::wizards::ERROR_MARK));
                 if !o.continue_on_error {
                     return Err(format!("Transferencia detenida en \"{}\": {e}", pair.source));
                 }
@@ -638,18 +672,40 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
     if plan.is_empty() {
         return Ok(0);
     }
-    let pk: Vec<String> = design
-        .columns
+    // Primary key in index order: rows are read in that order, and a key of
+    // integers or text lets each page start after the last key read (keyset
+    // paging). LIMIT/OFFSET makes the server skip every row read before, so
+    // big tables get slower page after page; it is only the fallback.
+    let mut pk: Vec<(u32, String)> = design
+        .indexes
         .iter()
-        .filter(|c| c.key == "PRI")
-        .map(|c| sd.q(&c.name))
+        .filter(|i| i.key_name == "PRIMARY")
+        .map(|i| (i.seq_in_index, i.column_name.clone()))
         .collect();
-    let order = if pk.is_empty() {
+    pk.sort();
+    let mut pk: Vec<String> = pk.into_iter().map(|(_, n)| n).collect();
+    if pk.is_empty() {
+        pk = design.columns.iter().filter(|c| c.key == "PRI").map(|c| c.name.clone()).collect();
+    }
+    let keyset = !pk.is_empty()
+        && pk.iter().all(|n| {
+            design
+                .columns
+                .iter()
+                .find(|c| &c.name == n)
+                .is_some_and(|c| keyset_type(&c.col_type))
+        });
+    let pk_q: Vec<String> = pk.iter().map(|n| sd.q(n)).collect();
+    let order = if pk_q.is_empty() {
         String::new()
     } else {
-        format!(" ORDER BY {}", pk.join(", "))
+        format!(" ORDER BY {}", pk_q.join(", "))
     };
-    let select_list: Vec<String> = plan.iter().map(|p| p.select.clone()).collect();
+    let mut select_list: Vec<String> = plan.iter().map(|p| p.select.clone()).collect();
+    if keyset {
+        // The raw key goes last, after the converted values.
+        select_list.extend(pk_q.iter().cloned());
+    }
     let target_cols: Vec<String> = plan.iter().map(|p| dd.q(&p.target)).collect();
     let fq_src = sd.table(&job.src_db, &pair.source);
     let fq_dst = dd.table(&job.dst_db, &pair.target);
@@ -659,32 +715,47 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
         String::new()
     };
     let per = if o.extended_inserts { o.rows_per_insert.max(1) } else { 1 };
+    let max_bytes = max_statement_bytes(&job.dst);
+    let head = format!("INSERT INTO {fq_dst}{col_list} VALUES ");
     let page = 2000u64;
     let mut offset = 0u64;
+    let mut after: Option<Vec<String>> = None;
     let mut count = 0u64;
     loop {
-        let sql = format!(
-            "SELECT {} FROM {fq_src}{order} LIMIT {page} OFFSET {offset}",
-            select_list.join(", ")
-        );
+        if job.cancelled() {
+            return Err(CANCELLED.to_string());
+        }
+        let sql = match (&after, keyset) {
+            (Some(last), true) => {
+                let lits: Vec<String> = last.iter().map(|v| sd.lit(Some(v))).collect();
+                format!(
+                    "SELECT {} FROM {fq_src} WHERE ({}) > ({}){order} LIMIT {page}",
+                    select_list.join(", "),
+                    pk_q.join(", "),
+                    lits.join(", ")
+                )
+            }
+            (None, true) => format!("SELECT {} FROM {fq_src}{order} LIMIT {page}", select_list.join(", ")),
+            (_, false) => format!(
+                "SELECT {} FROM {fq_src}{order} LIMIT {page} OFFSET {offset}",
+                select_list.join(", ")
+            ),
+        };
         let (_, rows) = db::query_rows(&job.src, Some(&job.src_db), &sql)?;
         if rows.is_empty() {
             break;
         }
         let mut stmts = my_prefix.clone();
-        for chunk in rows.chunks(per) {
-            let values: Vec<String> = chunk
+        stmts.extend(insert_statements(&head, &rows, per, max_bytes, |r| {
+            let vals: Vec<String> = r
                 .iter()
-                .map(|r| {
-                    let vals: Vec<String> = r
-                        .iter()
-                        .zip(plan.iter())
-                        .map(|(v, p)| literal(dd, p.conv, v.as_deref()))
-                        .collect();
-                    format!("({})", vals.join(", "))
-                })
+                .zip(plan.iter())
+                .map(|(v, p)| literal(dd, p.conv, v.as_deref()))
                 .collect();
-            stmts.push(format!("INSERT INTO {fq_dst}{col_list} VALUES {}", values.join(", ")));
+            format!("({})", vals.join(", "))
+        }));
+        if job.cancelled() {
+            return Err(CANCELLED.to_string());
         }
         if o.use_transaction {
             db::run_in_transaction(&job.dst, Some(&job.dst_db), &stmts)?;
@@ -695,6 +766,13 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
         log(format!("  {count} registro(s) copiados"));
         if (rows.len() as u64) < page {
             break;
+        }
+        if keyset {
+            let last = rows.last().map(|r| r[plan.len()..].to_vec()).unwrap_or_default();
+            match last.into_iter().collect::<Option<Vec<String>>>() {
+                Some(k) if k.len() == pk_q.len() => after = Some(k),
+                _ => return Err("No se pudo leer la clave primaria de la última fila copiada.".into()),
+            }
         }
         offset += page;
     }
@@ -717,6 +795,66 @@ fn copy_one(job: &TransferJob, sd: Dialect, dd: Dialect, pair: &TablePair, log: 
         }
     }
     Ok(count)
+}
+
+/// Key columns that can be paged with `WHERE (key) > (last key)`: integers
+/// and text. Others (dates with fractions, binaries, floats...) may not come
+/// back exactly as stored in their text form, so those tables use OFFSET.
+fn keyset_type(col_type: &str) -> bool {
+    let t = col_type.trim().to_ascii_lowercase();
+    if t.contains("binary") || t.contains("blob") || t.contains("bytea") {
+        return false;
+    }
+    let base = t.split(['(', ' ']).next().unwrap_or("");
+    matches!(
+        base,
+        "tinyint" | "smallint" | "mediumint" | "int" | "integer" | "bigint" | "serial" | "bigserial"
+            | "smallserial" | "int2" | "int4" | "int8" | "char" | "varchar" | "character" | "text"
+    )
+}
+
+/// Largest INSERT sent to the target. MySQL and MariaDB refuse a statement
+/// bigger than `max_allowed_packet` (and drop the connection), so stay well
+/// under it; PostgreSQL has no such limit but huge statements only cost memory.
+fn max_statement_bytes(dst: &Backend) -> usize {
+    const CAP: usize = 8 * 1024 * 1024;
+    const FLOOR: usize = 256 * 1024;
+    if dst.dialect() == Dialect::Pg {
+        return CAP;
+    }
+    let packet = db::query_rows(dst, None, "SELECT @@max_allowed_packet")
+        .ok()
+        .and_then(|(_, r)| r.into_iter().next())
+        .and_then(|r| r.into_iter().next().flatten())
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .unwrap_or(4 * 1024 * 1024);
+    (packet.saturating_sub(64 * 1024) / 4 * 3).clamp(FLOOR, CAP)
+}
+
+/// INSERT statements for `rows`: up to `per` rows each, and no bigger than
+/// `max_bytes` unless one row alone is.
+fn insert_statements<R>(head: &str, rows: &[R], per: usize, max_bytes: usize, tuple: impl Fn(&R) -> String) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut n = 0usize;
+    for r in rows {
+        let t = tuple(r);
+        if n > 0 && (n >= per || cur.len() + 2 + t.len() > max_bytes) {
+            out.push(std::mem::take(&mut cur));
+            n = 0;
+        }
+        if n == 0 {
+            cur.push_str(head);
+        } else {
+            cur.push_str(", ");
+        }
+        cur.push_str(&t);
+        n += 1;
+    }
+    if n > 0 {
+        out.push(cur);
+    }
+    out
 }
 
 /// Same MySQL server: copies with CREATE TABLE ... LIKE and INSERT ... SELECT.
@@ -919,4 +1057,47 @@ pub fn export_rows(b: &Backend, db_name: &str, job: &ExportJob, log: &dyn Fn(Str
     }
     writer.finish()?;
     Ok(format!("Exportados {count} registro(s) a {}", job.path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inserts_respect_row_count_and_size() {
+        let rows: Vec<String> = (0..10).map(|i| format!("({i})")).collect();
+        let st = insert_statements("INSERT INTO t VALUES ", &rows, 4, 1 << 20, |r| r.clone());
+        assert_eq!(st.len(), 3);
+        assert_eq!(st[0], "INSERT INTO t VALUES (0), (1), (2), (3)");
+        assert_eq!(st[2], "INSERT INTO t VALUES (8), (9)");
+        // Size cap: 'x' * 100 per row, at most ~250 bytes per statement.
+        let big: Vec<String> = (0..6).map(|_| format!("('{}')", "x".repeat(100))).collect();
+        let st = insert_statements("INSERT INTO t VALUES ", &big, 2000, 250, |r| r.clone());
+        assert!(st.len() >= 3, "{}", st.len());
+        assert!(st.iter().all(|s| s.len() <= 250 || s.matches("('").count() == 1));
+        let total: usize = st.iter().map(|s| s.matches("('").count()).sum();
+        assert_eq!(total, 6);
+    }
+
+    #[test]
+    fn keyset_only_for_exact_keys() {
+        assert!(keyset_type("int(11)"));
+        assert!(keyset_type("bigint(20) unsigned"));
+        assert!(keyset_type("varchar(20)"));
+        assert!(keyset_type("character varying(255)"));
+        assert!(!keyset_type("datetime(6)"));
+        assert!(!keyset_type("varbinary(16)"));
+        assert!(!keyset_type("binary(16)"));
+        assert!(!keyset_type("double"));
+    }
+
+    #[test]
+    fn row_format_fixed_only_for_myisam() {
+        let innodb = "(\n  `id` int\n) AUTO_INCREMENT=5 ROW_FORMAT=FIXED";
+        assert_eq!(drop_myisam_row_format(innodb), "(\n  `id` int\n) AUTO_INCREMENT=5 ");
+        let myisam = "(`id` int) ENGINE=MyISAM ROW_FORMAT=FIXED";
+        assert_eq!(drop_myisam_row_format(myisam), myisam);
+        let dynamic = "(`id` int) ENGINE=InnoDB ROW_FORMAT=DYNAMIC";
+        assert_eq!(drop_myisam_row_format(dynamic), dynamic);
+    }
 }

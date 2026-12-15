@@ -9,6 +9,7 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 - **Detección automática del tipo de servidor.** Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.
 - **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
 - **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
+- **Panel doble (F3).** Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra, como el modo de panel doble de un gestor de archivos. Se copian tablas de un panel al otro con un clic derecho.
 - **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, y Ctrl+C copia solo lo seleccionado.
 
 ## Capturas
@@ -90,7 +91,8 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 
 ### Exploración y datos
 - Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos y consultas guardadas, con búsqueda.
-- Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*).
+- Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*). Los títulos de las columnas quedan fijos arriba al hacer scroll, así se puede ordenar desde cualquier punto de una lista larga.
+- **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre tablas → *Al otro panel* copia la estructura (y los datos) a la base de datos del otro panel.
 - En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
 - Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
@@ -106,7 +108,8 @@ En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 ### Importación, exportación y transferencia
 - Asistentes de importación y exportación en txt, csv y xlsx.
 - Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
-- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles.
+- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso.
+- Al terminar, el diálogo indica cuántos errores hubo, permite ver solo los errores (con el SQL que falló) y exportarlos a un archivo `.txt`, o guardar el registro completo.
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
 ### Interfaz

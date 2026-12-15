@@ -131,6 +131,8 @@ enum TreeAction {
     RunSqlFile(String, Option<String>),
     RefreshDbs(String),
     OpenDb(String, String),
+    /// Opens the database in the left (0) or right (1) panel of the double panel.
+    OpenDbInPane(String, String, u8),
     CloseDb(String, String),
     EditDb(String, String),
     DropDb(String, String),
@@ -141,6 +143,9 @@ enum TreeAction {
 
 /// Right-click / toolbar actions on tables of the objects list.
 enum ObjAction {
+    /// Double panel: copy the selected tables into the database of the other
+    /// panel (with their rows when true).
+    CopyToOtherPane(String, bool),
     NewObject(&'static str),
     EditObject(&'static str, String),
     DropObject(&'static str, String),
@@ -318,6 +323,28 @@ struct TableClip {
     tables: Vec<String>,
 }
 
+/// One side of the double panel (F3). The side being used lives in the
+/// fields of `NavicraftApp` (`selected_conn_id`, `selected_db`...), so every
+/// list and action works on it unchanged; the other side waits here and the
+/// two are swapped to draw it or when it becomes the active one.
+#[derive(Clone)]
+struct PaneState {
+    conn_id: Option<String>,
+    db: Option<String>,
+    object: Option<String>,
+    multi_sel: Vec<String>,
+    multi_sel_ctx: Option<(String, String)>,
+    sel_anchor: Option<String>,
+    kind: ObjectKind,
+    search: String,
+    show_search: bool,
+    focus_search: bool,
+    sort: (usize, bool),
+    show_roles: bool,
+    tree_level: u8,
+    side: u8,
+}
+
 pub struct NavicraftApp {
     connections: Vec<ConnectionConfig>,
     active: HashMap<String, ConnectedState>,
@@ -349,6 +376,14 @@ pub struct NavicraftApp {
     type_ahead_at: f64,
     /// Whether `type_ahead` matches no table.
     type_ahead_miss: bool,
+    /// Double panel (F3): two object lists side by side.
+    dual_pane: bool,
+    /// The panel not being used (see `PaneState`).
+    other_pane: Option<PaneState>,
+    /// Side of the panel held in the fields: 0 left, 1 right.
+    pane_side: u8,
+    /// The list being drawn may take the keyboard (false for the idle panel).
+    pane_keys: bool,
     sort_desc: bool,
     show_sidebar: bool,
     show_inspector: bool,
@@ -432,6 +467,10 @@ impl NavicraftApp {
             type_ahead: String::new(),
             type_ahead_at: 0.0,
             type_ahead_miss: false,
+            dual_pane: false,
+            other_pane: None,
+            pane_side: 0,
+            pane_keys: true,
             sort_desc: false,
             show_sidebar: true,
             show_inspector: false,
@@ -914,6 +953,7 @@ impl NavicraftApp {
                             t.file_path = text;
                         }
                     }
+                    FileTarget::TransferReport(only_errors) => app.save_transfer_report(&text, only_errors),
                     FileTarget::OpenSql => app.open_sql_file(&text),
                     FileTarget::CnxImport => app.import_cnx_file(&text),
                     FileTarget::CnxExport => {
@@ -1003,6 +1043,7 @@ impl NavicraftApp {
                             create_records: with_data,
                             ..Default::default()
                         },
+                        cancel: Default::default(),
                     };
                     transfer::run(&job, &|_| {})
                 }
@@ -1279,11 +1320,20 @@ impl NavicraftApp {
                 let tables = t.selected_tables();
                 t.running = true;
                 t.done = None;
+                t.only_errors = false;
+                t.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+                let cancel = t.cancel.clone();
                 let log = t.log.clone();
                 let repaint = ctx.clone();
                 let push = move |m: String| {
                     if let Ok(mut l) = log.lock() {
-                        l.push(m);
+                        // "N registro(s) copiados" replaces the line before it
+                        // of the same table instead of piling up.
+                        let progress = |x: &str| x.starts_with("  ") && x.ends_with(" registro(s) copiados");
+                        match l.last_mut() {
+                            Some(last) if progress(last) && progress(&m) => *last = m,
+                            _ => l.push(m),
+                        }
                     }
                     repaint.request_repaint();
                 };
@@ -1322,6 +1372,7 @@ impl NavicraftApp {
                             })
                             .collect(),
                         opts: t.opts.clone(),
+                        cancel,
                     };
                     let refresh = Some((t.dst_conn.clone(), t.dst_db.trim().to_string()));
                     self.spawn_task(
@@ -1331,6 +1382,35 @@ impl NavicraftApp {
                     );
                 }
             }
+        }
+    }
+
+    /// Writes the errors (or the whole log) of the transfer dialog to `path`.
+    fn save_transfer_report(&mut self, path: &str, only_errors: bool) {
+        let Some(t) = self.transfer_dialog.as_ref() else { return };
+        let name = |id: &str| {
+            self.connections
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| c.display_name().to_string())
+                .unwrap_or_default()
+        };
+        let target = if t.to_file {
+            t.file_path.clone()
+        } else {
+            format!("{} / {}", name(&t.dst_conn), t.dst_db.trim())
+        };
+        let header = format!(
+            "Navicraft · Transferencia de datos\nOrigen: {} / {}\nDestino: {target}\n{}",
+            name(&t.src_conn),
+            t.src_db,
+            if only_errors { "Errores" } else { "Registro completo" }
+        );
+        let lines = t.log.lock().map(|l| l.clone()).unwrap_or_default();
+        let text = crate::ui::wizards::transfer_report(&lines, &t.done, &header, only_errors);
+        match std::fs::write(path, text) {
+            Ok(()) => self.set_status(format!("Guardado en {path}"), false),
+            Err(e) => self.set_status(format!("No se pudo guardar {path}: {e}"), true),
         }
     }
 
@@ -1702,6 +1782,18 @@ impl NavicraftApp {
                 self.expanded_dbs.insert((id.clone(), d.clone()));
                 self.select_database(ctx, &id, &d, false);
             }
+            TreeAction::OpenDbInPane(id, d, side) => {
+                if !self.dual_pane {
+                    self.toggle_dual_pane();
+                }
+                if self.pane_side != side {
+                    self.swap_pane();
+                }
+                self.expanded_conns.insert(id.clone());
+                self.expanded_dbs.insert((id.clone(), d.clone()));
+                self.select_database(ctx, &id, &d, false);
+                self.tree_level = 1;
+            }
             TreeAction::CloseDb(id, d) => {
                 self.expanded_dbs.remove(&(id.clone(), d.clone()));
                 if let Some(state) = self.active.get_mut(&id) {
@@ -1771,6 +1863,176 @@ impl NavicraftApp {
             TreeAction::RefreshDb(id, d) => self.select_database(ctx, &id, &d, true),
             TreeAction::Paste(id, d, with_data) => self.paste_tables(ctx, &id, &d, with_data),
         }
+    }
+
+    /// The side being used, as stored for later.
+    fn current_pane(&self) -> PaneState {
+        PaneState {
+            conn_id: self.selected_conn_id.clone(),
+            db: self.selected_db.clone(),
+            object: self.selected_object.clone(),
+            multi_sel: self.multi_sel.clone(),
+            multi_sel_ctx: self.multi_sel_ctx.clone(),
+            sel_anchor: self.sel_anchor.clone(),
+            kind: self.active_kind,
+            search: self.object_search.clone(),
+            show_search: self.show_object_search,
+            focus_search: false,
+            sort: self.obj_sort,
+            show_roles: self.show_roles,
+            tree_level: self.tree_level,
+            side: self.pane_side,
+        }
+    }
+
+    /// Exchanges the side in the fields with the one waiting in `other_pane`.
+    fn swap_pane(&mut self) {
+        let Some(p) = self.other_pane.as_mut() else { return };
+        std::mem::swap(&mut self.selected_conn_id, &mut p.conn_id);
+        std::mem::swap(&mut self.selected_db, &mut p.db);
+        std::mem::swap(&mut self.selected_object, &mut p.object);
+        std::mem::swap(&mut self.multi_sel, &mut p.multi_sel);
+        std::mem::swap(&mut self.multi_sel_ctx, &mut p.multi_sel_ctx);
+        std::mem::swap(&mut self.sel_anchor, &mut p.sel_anchor);
+        std::mem::swap(&mut self.active_kind, &mut p.kind);
+        std::mem::swap(&mut self.object_search, &mut p.search);
+        std::mem::swap(&mut self.show_object_search, &mut p.show_search);
+        std::mem::swap(&mut self.focus_object_search, &mut p.focus_search);
+        std::mem::swap(&mut self.obj_sort, &mut p.sort);
+        std::mem::swap(&mut self.show_roles, &mut p.show_roles);
+        std::mem::swap(&mut self.tree_level, &mut p.tree_level);
+        std::mem::swap(&mut self.pane_side, &mut p.side);
+        self.type_ahead.clear();
+    }
+
+    /// F3 / Ver → Panel doble / toolbar: shows or hides the second panel.
+    /// The new panel starts on the same database, like a file manager does;
+    /// a panel used before comes back as it was.
+    fn toggle_dual_pane(&mut self) {
+        self.dual_pane = !self.dual_pane;
+        if self.dual_pane {
+            if self.other_pane.as_ref().map_or(true, |p| p.conn_id.is_none()) {
+                let mut p = self.current_pane();
+                p.side = 1 - self.pane_side;
+                p.object = None;
+                p.multi_sel.clear();
+                p.sel_anchor = None;
+                self.other_pane = Some(p);
+            }
+            self.active_tab_idx = 0;
+            self.set_status("Panel doble: clic en un panel para usarlo; el árbol abre las bases de datos en el panel activo (F6 cambia de panel).", false);
+        } else {
+            self.set_status("Panel doble desactivado.", false);
+        }
+        self.type_ahead.clear();
+    }
+
+    /// F6: the other panel becomes the active one.
+    fn switch_pane(&mut self) {
+        if self.dual_pane && self.other_pane.is_some() {
+            self.swap_pane();
+            self.active_tab_idx = 0;
+        }
+    }
+
+    /// Name of the connection `id` as shown in the tree.
+    fn conn_name(&self, id: &str) -> String {
+        self.connections
+            .iter()
+            .find(|c| c.id == id)
+            .map(|c| c.display_name().to_string())
+            .unwrap_or_default()
+    }
+
+    /// The objects tab: one list, or two side by side in double panel mode.
+    fn ui_objects_area(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        if !self.dual_pane || self.other_pane.is_none() {
+            self.pane_keys = true;
+            self.ui_objects_tab(ui, ctx);
+            return;
+        }
+        let full = ui.available_rect_before_wrap();
+        let gap = 5.0;
+        let half = ((full.width() - gap) / 2.0).floor();
+        let rects = [
+            Rect::from_min_size(full.min, Vec2::new(half, full.height())),
+            Rect::from_min_max(Pos2::new(full.left() + half + gap, full.top()), full.max),
+        ];
+        // A press on the idle panel makes it the active one, before drawing.
+        let press = ui.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None });
+        if let Some(p) = press {
+            let idle = rects[(1 - self.pane_side) as usize];
+            if idle.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id()) {
+                self.swap_pane();
+            }
+        }
+        let active_side = self.pane_side;
+        for side in [0u8, 1u8] {
+            let rect = rects[side as usize];
+            let is_active = side == active_side;
+            if !is_active {
+                self.swap_pane();
+            }
+            self.pane_keys = is_active;
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(rect)
+                    .layout(Layout::top_down(Align::Min))
+                    .id_salt(("objects_pane", side)),
+            );
+            child.set_clip_rect(rect.intersect(ui.clip_rect()));
+            self.ui_pane_title(&mut child, is_active);
+            self.ui_objects_tab(&mut child, ctx);
+            if !is_active {
+                self.swap_pane();
+            }
+        }
+        self.pane_keys = true;
+        // Frame of each panel, the active one in the accent colour.
+        let p = ui.painter();
+        for side in [0u8, 1u8] {
+            let r = rects[side as usize].shrink(0.5);
+            if side == self.pane_side {
+                p.rect_stroke(r, 0.0, Stroke::new(1.5, theme::ACCENT_BLUE()));
+            } else {
+                p.rect_stroke(r, 0.0, Stroke::new(1.0, theme::BORDER_LIGHT()));
+            }
+        }
+        ui.allocate_rect(full, Sense::hover());
+    }
+
+    /// Title of a panel of the double panel: which connection and database it
+    /// shows, highlighted on the active panel.
+    fn ui_pane_title(&mut self, ui: &mut egui::Ui, active: bool) {
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.0), Sense::click());
+        let p = ui.painter();
+        let bg = if active { theme::SELECTION_BG() } else { theme::BG_HEADER() };
+        p.rect_filled(rect, 0.0, bg);
+        p.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::BORDER_LIGHT()));
+        let side = if self.pane_side == 0 { "Izquierdo" } else { "Derecho" };
+        let place = match (&self.selected_conn_id, &self.selected_db) {
+            (Some(c), Some(d)) => format!("{}  /  {d}", self.conn_name(c)),
+            (Some(c), None) => format!("{}  /  (elige una base de datos en el árbol)", self.conn_name(c)),
+            _ => "(elige una base de datos en el árbol)".to_string(),
+        };
+        draw_db_icon(p, Pos2::new(rect.left() + 14.0, rect.center().y), self.selected_db.is_some());
+        let color = if active { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
+        p.with_clip_rect(rect.shrink(1.0)).text(
+            Pos2::new(rect.left() + 28.0, rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            &place,
+            egui::FontId::proportional(12.5),
+            color,
+        );
+        let tag = if active { format!("{side} · activo") } else { side.to_string() };
+        p.text(
+            Pos2::new(rect.right() - 8.0, rect.center().y),
+            egui::Align2::RIGHT_CENTER,
+            tag,
+            egui::FontId::proportional(11.0),
+            if active { theme::ACCENT_BLUE() } else { theme::TEXT_MUTED() },
+        );
+        resp.on_hover_text("Clic en el panel para usarlo · F6 cambia de panel · F3 cierra el panel doble");
     }
 
     fn sel_ctx_key(&self) -> (String, String) {
@@ -1907,6 +2169,28 @@ impl NavicraftApp {
                 );
             }
             ObjAction::Paste(with_data) => self.paste_tables(ctx, &cid, &dbn, with_data),
+            ObjAction::CopyToOtherPane(t, with_data) => {
+                let Some((ocid, odb)) = self
+                    .other_pane
+                    .as_ref()
+                    .and_then(|p| Some((p.conn_id.clone()?, p.db.clone()?)))
+                else {
+                    self.set_status("El otro panel no tiene una base de datos abierta.", true);
+                    return;
+                };
+                if ocid == cid && odb == dbn {
+                    self.set_status("Los dos paneles muestran la misma base de datos.", true);
+                    return;
+                }
+                let sel = self.selected_tables();
+                let list = if sel.contains(&t) { sel } else { vec![t] };
+                self.table_clip = Some(TableClip {
+                    conn_id: cid.clone(),
+                    db: dbn.clone(),
+                    tables: list,
+                });
+                self.paste_tables(ctx, &ocid, &odb, with_data);
+            }
             ObjAction::Open(t) => {
                 self.selected_object = Some(t.clone());
                 self.open_table_data_tab(ctx, &cid, &dbn, &t);
@@ -2512,6 +2796,14 @@ impl NavicraftApp {
                             self.menu_was_open = true;
                             ui.checkbox(&mut self.show_inspector, "Mostrar panel de información");
                         });
+                        let mut dual = self.dual_pane;
+                        if ui
+                            .checkbox(&mut dual, "Panel doble          F3")
+                            .on_hover_text("Dos listas de objetos lado a lado, cada una con su base de datos")
+                            .changed()
+                        {
+                            self.toggle_dual_pane();
+                        }
                         ui.separator();
                         let mut detail = !self.grid_compact_view;
                         if ui.checkbox(&mut detail, "Detalle").changed() {
@@ -2751,6 +3043,26 @@ impl NavicraftApp {
                         }
                     }
 
+                    ui.add_space(2.0);
+                    let sep_rect = ui.allocate_space(Vec2::new(6.0, 44.0)).1;
+                    ui.painter().line_segment(
+                        [
+                            Pos2::new(sep_rect.center().x, sep_rect.top() + 4.0),
+                            Pos2::new(sep_rect.center().x, sep_rect.bottom() - 4.0),
+                        ],
+                        Stroke::new(1.0, theme::BORDER_LIGHT()),
+                    );
+                    let dual = self.dual_pane;
+                    if self
+                        .toolbar_icon_button(ui, "Panel doble", dual, true, |p, c| {
+                            icons::draw_dual_pane_toolbar_icon(p, c);
+                        })
+                        .on_hover_text("Dos listas de objetos lado a lado (F3)")
+                        .clicked()
+                    {
+                        self.toggle_dual_pane();
+                    }
+
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (rect, resp) =
                             ui.allocate_exact_size(Vec2::new(34.0, 34.0), Sense::click());
@@ -2956,6 +3268,12 @@ impl NavicraftApp {
                                 }
                             } else if menu_item(ui, true, "Abrir Base de datos", "Enter") {
                                 act = Some(TreeAction::OpenDb(id.clone(), d.clone()));
+                            }
+                            if menu_item(ui, true, "Abrir en panel izquierdo", "") {
+                                act = Some(TreeAction::OpenDbInPane(id.clone(), d.clone(), 0));
+                            }
+                            if menu_item(ui, true, "Abrir en panel derecho", "") {
+                                act = Some(TreeAction::OpenDbInPane(id.clone(), d.clone(), 1));
                             }
                             ui.separator();
                             if menu_item(ui, true, "Editar Base de Datos", "") {
@@ -3180,7 +3498,7 @@ impl NavicraftApp {
             .show(ui, |ui| {
                 let idx = self.active_tab_idx.min(self.tabs.len().saturating_sub(1));
                 match idx {
-                    0 => self.ui_objects_tab(ui, ctx),
+                    0 => self.ui_objects_area(ui, ctx),
                     _ => {
                         let tab_id = self.tabs[idx].key_id();
                         if matches!(self.tabs[idx], WorkspaceTab::TableData { .. }) {
@@ -3372,7 +3690,7 @@ impl NavicraftApp {
                         if self.show_object_search {
                             let resp = ui.add(
                                 egui::TextEdit::singleline(&mut self.object_search)
-                                    .id(egui::Id::new("object_search_box"))
+                                    .id(egui::Id::new(("object_search_box", self.pane_side)))
                                     .desired_width(150.0)
                                     .hint_text("Filtrar objetos... (Ctrl+F)"),
                             );
@@ -3529,7 +3847,7 @@ impl NavicraftApp {
         });
         let cells: Vec<Vec<String>> = rows.iter().map(|r| r.2.clone()).collect();
         let auto = fitted_widths(ui, &headers, &cells, 24.0);
-        let cols_id = egui::Id::new(("generic_objects_cols", kind as u8));
+        let cols_id = egui::Id::new(("generic_objects_cols", kind as u8, self.pane_side));
         let mut widths = columns::widths(ui, cols_id, &auto);
         let total_w: f32 = widths.iter().sum();
         let can_paste = self.table_clip.is_some();
@@ -3540,16 +3858,11 @@ impl NavicraftApp {
             .unwrap_or(false);
         let mut new_sort = self.obj_sort;
 
-        ScrollArea::both()
+        let hdr_slot = header_slot(ui);
+        let scroll = ScrollArea::both()
             .id_salt(("generic_objects", kind as u8))
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                let (hdr, hdr_resp) = ui.allocate_exact_size(
-                    Vec2::new(total_w.max(ui.available_width()), 24.0),
-                    Sense::click(),
-                );
-                sortable_header(ui, cols_id, hdr, &hdr_resp, &mut widths, &headers, (sort_col, sort_desc), &mut new_sort);
-
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
                 for (name, sub, cells) in &rows {
                     let selected = self.selected_object.as_deref() == Some(name.as_str());
@@ -3608,6 +3921,7 @@ impl NavicraftApp {
                     }
                 });
             });
+        sticky_header(ui, hdr_slot, scroll.state.offset.x, total_w, cols_id, &mut widths, &headers, (sort_col, sort_desc), &mut new_sort);
         self.obj_sort = new_sort;
         action
     }
@@ -3684,7 +3998,7 @@ impl NavicraftApp {
             })
             .collect();
         let auto = fitted_widths(ui, &headers, &cell_rows, 24.0);
-        let cols_id = egui::Id::new(("objects_table_cols", vis.clone()));
+        let cols_id = egui::Id::new(("objects_table_cols", vis.clone(), self.pane_side));
         let mut col_widths = columns::widths(ui, cols_id, &auto);
         let disp_sort = vis.iter().position(|&i| i == sort_col).unwrap_or(usize::MAX);
         let mut disp_new_sort = (disp_sort, sort_desc);
@@ -3694,25 +4008,21 @@ impl NavicraftApp {
             action = Some(ObjAction::Open(t));
         }
         let list_rect = ui.available_rect_before_wrap();
+        let total_w: f32 = col_widths.iter().sum();
+        // Double panel: database of the other side, target of "Al otro panel".
+        let other_db: Option<String> = if self.dual_pane && !is_view {
+            self.other_pane.as_ref().and_then(|p| p.db.clone())
+        } else {
+            None
+        };
+        // The titles stay above the rows while they scroll (sorting and
+        // resizing columns work wherever the list is).
+        let hdr_slot = header_slot(ui);
 
-        ScrollArea::both()
+        let scroll = ScrollArea::both()
             .id_salt("objects_table_grid")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                // Header row
-                let header_h = 24.0;
-                let total_w: f32 = col_widths.iter().sum();
-                let (hdr_rect, hdr_resp) = ui.allocate_exact_size(
-                    Vec2::new(total_w.max(ui.available_width()), header_h),
-                    Sense::click(),
-                );
-                sortable_header(ui, cols_id, hdr_rect, &hdr_resp, &mut col_widths, &headers, (disp_sort, sort_desc), &mut disp_new_sort);
-                if disp_new_sort != (disp_sort, sort_desc) {
-                    if let Some(&orig) = vis.get(disp_new_sort.0) {
-                        new_sort = (orig, disp_new_sort.1);
-                    }
-                }
-
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
                 let sel_set: HashSet<String> = self.selected_tables().into_iter().collect();
                 for item in &items {
@@ -3790,6 +4100,16 @@ impl NavicraftApp {
                         if let Some(a) = object_menu(ui, ObjectKind::Table, Some(&t), "", can_paste, pg) {
                             action = Some(a);
                         }
+                        if let Some(other) = &other_db {
+                            ui.separator();
+                            ui.label(RichText::new(format!("Al otro panel ({other})")).size(11.0).color(theme::TEXT_MUTED()));
+                            if menu_item(ui, true, "Copiar estructura y datos", "") {
+                                action = Some(ObjAction::CopyToOtherPane(t.clone(), true));
+                            }
+                            if menu_item(ui, true, "Copiar solo estructura", "") {
+                                action = Some(ObjAction::CopyToOtherPane(t.clone(), false));
+                            }
+                        }
                     });
                 }
 
@@ -3810,6 +4130,22 @@ impl NavicraftApp {
                     }
                 });
             });
+        sticky_header(
+            ui,
+            hdr_slot,
+            scroll.state.offset.x,
+            total_w,
+            cols_id,
+            &mut col_widths,
+            &headers,
+            (disp_sort, sort_desc),
+            &mut disp_new_sort,
+        );
+        if disp_new_sort != (disp_sort, sort_desc) {
+            if let Some(&orig) = vis.get(disp_new_sort.0) {
+                new_sort = (orig, disp_new_sort.1);
+            }
+        }
         self.obj_sort = new_sort;
         self.draw_type_ahead(ui, list_rect);
         action
@@ -3823,6 +4159,9 @@ impl NavicraftApp {
     /// the selection stays where it is. Returns (table to scroll to, table to open).
     fn table_list_keys(&mut self, ui: &egui::Ui, order: &[String]) -> (Option<String>, Option<String>) {
         const FORGET_AFTER: f64 = 5.0;
+        if !self.pane_keys {
+            return (None, None);
+        }
         let now = ui.input(|i| i.time);
         if !self.type_ahead.is_empty()
             && (now - self.type_ahead_at > FORGET_AFTER || ui.input(|i| i.pointer.any_pressed()))
@@ -4282,18 +4621,15 @@ impl NavicraftApp {
         };
         let cell_rows: Vec<Vec<String>> = items.iter().map(|a| account_cells(a)).collect();
         let auto = fitted_widths(ui, &headers, &cell_rows, 26.0);
-        let cols_id = egui::Id::new(("accounts_cols", roles));
+        let cols_id = egui::Id::new(("accounts_cols", roles, self.pane_side));
         let mut widths = columns::widths(ui, cols_id, &auto);
         let total_w: f32 = widths.iter().sum();
-        ScrollArea::both()
+        let hdr_slot = header_slot(ui);
+        let scroll = ScrollArea::both()
             .id_salt("accounts_grid")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
-                let (hdr, hresp) =
-                    ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), 24.0), Sense::click());
-                let mut dummy = (usize::MAX, false);
-                sortable_header(ui, cols_id, hdr, &hresp, &mut widths, &headers, (usize::MAX, false), &mut dummy);
                 let row_h = if self.grid_compact_view { 19.0 } else { 22.0 };
                 for a in &items {
                     let label = a.label();
@@ -4376,6 +4712,8 @@ impl NavicraftApp {
                     }
                 });
             });
+        let mut dummy = (usize::MAX, false);
+        sticky_header(ui, hdr_slot, scroll.state.offset.x, total_w, cols_id, &mut widths, &headers, (usize::MAX, false), &mut dummy);
         action
     }
 
@@ -6105,6 +6443,12 @@ impl NavicraftApp {
         let tab_id = self.tabs[idx].key_id();
         let on_objects = idx == 0;
 
+        if ctx.input(|i| i.key_pressed(Key::F3)) {
+            self.toggle_dual_pane();
+        }
+        if ctx.input(|i| i.key_pressed(Key::F6)) {
+            self.switch_pane();
+        }
         if on_objects && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
             self.show_object_search = true;
             self.focus_object_search = true;
@@ -7352,6 +7696,41 @@ fn sortable_header(
         }
     }
     columns::resize_handles(ui, id, hdr.left(), hdr.top(), hdr.bottom(), widths);
+}
+
+/// Height of the column titles of the objects lists.
+const HEADER_H: f32 = 24.0;
+
+/// Reserves the place of the column titles above an objects list. The titles
+/// are drawn there by `sticky_header` once the rows (and their scroll) are known.
+fn header_slot(ui: &mut egui::Ui) -> Rect {
+    let w = ui.available_width();
+    let (r, _) = ui.allocate_exact_size(Vec2::new(w, HEADER_H), Sense::hover());
+    r
+}
+
+/// Column titles that stay in `slot` while the rows scroll vertically under
+/// them, and follow the horizontal scroll (`x_offset`) of the rows.
+#[allow(clippy::too_many_arguments)]
+fn sticky_header(
+    ui: &mut egui::Ui,
+    slot: Rect,
+    x_offset: f32,
+    total_w: f32,
+    id: egui::Id,
+    widths: &mut [f32],
+    headers: &[&str],
+    current: (usize, bool),
+    new_sort: &mut (usize, bool),
+) {
+    let mut hui = ui.new_child(egui::UiBuilder::new().max_rect(slot));
+    hui.set_clip_rect(slot.intersect(ui.clip_rect()));
+    let resp = hui.interact(slot, id.with("sticky_header"), Sense::click());
+    let hdr = Rect::from_min_size(
+        Pos2::new(slot.left() - x_offset, slot.top()),
+        Vec2::new(total_w.max(slot.width() + x_offset), slot.height()),
+    );
+    sortable_header(&mut hui, id, hdr, &resp, widths, headers, current, new_sort);
 }
 
 /// Column widths fitted to the titles and the values of an objects list

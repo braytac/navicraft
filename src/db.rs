@@ -876,6 +876,22 @@ pub fn list_databases(b: &Backend, filter_csv: &str) -> Result<Vec<String>, Stri
     })
 }
 
+/// Longest piece of a failed statement quoted in an error message.
+const SQL_EXCERPT_CHARS: usize = 1500;
+
+/// The statement quoted in an error message, cut when it is long: a bulk
+/// INSERT can be megabytes, too much to show (or to keep in a log).
+pub fn sql_excerpt(st: &str) -> String {
+    match st.char_indices().nth(SQL_EXCERPT_CHARS) {
+        None => st.to_string(),
+        Some((cut, _)) => format!(
+            "{} … [{} bytes más sin mostrar]",
+            &st[..cut],
+            st.len() - cut
+        ),
+    }
+}
+
 /// Runs several statements on one connection, stopping at the first error.
 pub fn run_statements(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result<(), String> {
     let pool = match b {
@@ -890,7 +906,7 @@ pub fn run_statements(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result
             .map_err(|e| format!("No se pudo usar `{d}`: {e}"))?;
     }
     for st in stmts {
-        conn.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {st}"))?;
+        conn.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {}", sql_excerpt(st)))?;
     }
     Ok(())
 }
@@ -922,7 +938,7 @@ pub fn drop_tables(b: &Backend, db: &str, tables: &[String]) -> Result<(), Strin
         .map(|t| Dialect::My.table(db, t))
         .collect();
     let st = format!("DROP TABLE {}", list.join(", "));
-    conn.query_drop(&st).map_err(|e| format!("{e}\n\nSQL: {st}"))
+    conn.query_drop(&st).map_err(|e| format!("{e}\n\nSQL: {}", sql_excerpt(&st)))
 }
 
 /// `tables` ordered so that a table comes before every table it references
@@ -1373,7 +1389,7 @@ pub fn run_in_transaction(b: &Backend, db: Option<&str>, stmts: &[String]) -> Re
         .start_transaction(mysql::TxOpts::default())
         .map_err(|e| format!("No se pudo iniciar la transacción: {e}"))?;
     for st in stmts {
-        tx.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {st}"))?;
+        tx.query_drop(st).map_err(|e| format!("{e}\n\nSQL: {}", sql_excerpt(st)))?;
     }
     tx.commit().map_err(|e| format!("Error confirmando cambios: {e}"))
 }

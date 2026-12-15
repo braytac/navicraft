@@ -4,6 +4,7 @@ use crate::fileio::{FileFormat, FileTable, DELIMITERS};
 use crate::transfer::{NameCase, TransferOptions};
 use crate::ui::theme;
 use egui::{Align, Color32, ComboBox, Layout, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, Vec2};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 /// Where the path chosen in a file dialog goes.
@@ -16,6 +17,8 @@ pub enum FileTarget {
     OpenSql,
     CnxImport,
     CnxExport,
+    /// Report of a finished transfer: only the errors (true) or the whole log.
+    TransferReport(bool),
 }
 
 pub struct PickRequest {
@@ -57,6 +60,68 @@ pub type Log = Arc<Mutex<Vec<String>>>;
 
 fn log_lines(log: &Log) -> Vec<String> {
     log.lock().map(|l| l.clone()).unwrap_or_default()
+}
+
+/// Longest log entry drawn in full: laying out megabytes of text every frame
+/// would freeze the window. The saved report keeps the whole entry.
+const LOG_LINE_CHARS: usize = 4000;
+
+fn shown_line(l: &str) -> std::borrow::Cow<'_, str> {
+    match l.char_indices().nth(LOG_LINE_CHARS) {
+        None => l.into(),
+        Some((cut, _)) => format!("{} … [{} bytes más]", &l[..cut], l.len() - cut).into(),
+    }
+}
+
+fn home_file(name: &str) -> String {
+    dirs::home_dir()
+        .map(|h| h.join(name).display().to_string())
+        .unwrap_or_else(|| name.to_string())
+}
+
+/// Marks an error line of the transfer log.
+pub const ERROR_MARK: &str = "  ERROR: ";
+
+/// Errors of a transfer log: (table line "[a] → [b]" or "", error text).
+pub fn log_errors(lines: &[String]) -> Vec<(String, String)> {
+    let mut table = String::new();
+    let mut out = Vec::new();
+    for l in lines {
+        if l.starts_with('[') {
+            table = l.clone();
+        } else if let Some(e) = l.strip_prefix(ERROR_MARK) {
+            out.push((table.clone(), e.to_string()));
+        }
+    }
+    out
+}
+
+/// Text file with the errors (or the whole log) of a transfer.
+pub fn transfer_report(lines: &[String], done: &Option<Result<String, String>>, header: &str, only_errors: bool) -> String {
+    let mut out = format!("{header}\n\n");
+    if only_errors {
+        let errs = log_errors(lines);
+        for (i, (t, e)) in errs.iter().enumerate() {
+            out.push_str(&format!("#{} {t}\n{e}\n\n", i + 1));
+        }
+        if errs.is_empty() {
+            if let Some(Err(e)) = done {
+                out.push_str(&format!("{e}\n\n"));
+            }
+        }
+    } else {
+        for l in lines {
+            out.push_str(l);
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    match done {
+        Some(Ok(m)) | Some(Err(m)) => out.push_str(m),
+        None => {}
+    }
+    out.push('\n');
+    out
 }
 
 fn format_filter(f: FileFormat) -> Vec<(&'static str, &'static [&'static str])> {
@@ -158,7 +223,11 @@ fn run_log(ui: &mut egui::Ui, log: &Log, done: &Option<Result<String, String>>, 
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     for l in log_lines(log) {
-                        ui.label(RichText::new(l).monospace().size(11.0));
+                        let mut t = RichText::new(shown_line(&l)).monospace().size(11.0);
+                        if l.starts_with(ERROR_MARK) {
+                            t = t.color(theme::rgb(190, 40, 40));
+                        }
+                        ui.label(t);
                     }
                 });
         });
@@ -738,6 +807,10 @@ pub struct TransferDialog {
     pub profile_name: String,
     pub profiles: Vec<String>,
     pub error: Option<String>,
+    /// Asks the running transfer to stop.
+    pub cancel: Arc<AtomicBool>,
+    /// The log shows only the errors.
+    pub only_errors: bool,
 }
 
 fn conn_combo(ui: &mut egui::Ui, id: &str, conns: &[ConnInfo], sel: &mut String, width: f32) -> bool {
@@ -854,6 +927,8 @@ impl TransferDialog {
             profile_name: String::new(),
             profiles: Vec::new(),
             error: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            only_errors: false,
         }
     }
 
@@ -884,7 +959,7 @@ impl TransferDialog {
                         0 => self.ui_general(ui, conns, &mut out),
                         1 => self.ui_options(ui, conns),
                         2 => self.ui_tables(ui),
-                        _ => self.ui_run(ui),
+                        _ => self.ui_run(ui, &mut out),
                     });
                 });
                 ui.separator();
@@ -957,8 +1032,21 @@ impl TransferDialog {
                                 }
                             }
                             _ => {
-                                if ui.button(if finished { "Cerrar" } else { "Cancelar" }).clicked() && !self.running {
-                                    out = TransferOut::Close;
+                                let stopping = self.running && self.cancel.load(std::sync::atomic::Ordering::Relaxed);
+                                let label = if finished {
+                                    "Cerrar"
+                                } else if stopping {
+                                    "Cancelando..."
+                                } else {
+                                    "Cancelar"
+                                };
+                                if ui.add_enabled(!stopping, egui::Button::new(label)).clicked() {
+                                    if self.running {
+                                        // Stops after the batch being written.
+                                        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                                    } else {
+                                        out = TransferOut::Close;
+                                    }
                                 }
                                 if ui
                                     .add_enabled(!self.running && !finished, egui::Button::new(RichText::new("Iniciar").strong()))
@@ -1233,7 +1321,7 @@ impl TransferDialog {
             });
     }
 
-    fn ui_run(&mut self, ui: &mut egui::Ui) {
+    fn ui_run(&mut self, ui: &mut egui::Ui, out: &mut TransferOut) {
         wizard_title(ui, "Pulse «Iniciar» para comenzar la transferencia.");
         let n = self.tables.iter().filter(|t| t.1).count();
         let what = match (self.opts.create_tables, self.opts.create_records) {
@@ -1244,6 +1332,91 @@ impl TransferDialog {
         };
         ui.label(format!("{n} tabla(s) · {what}"));
         ui.add_space(4.0);
-        run_log(ui, &self.log, &self.done, self.running, 300.0);
+        let lines = log_lines(&self.log);
+        let errors = log_errors(&lines);
+        let finished = self.done.is_some() && !self.running;
+        if self.only_errors && !errors.is_empty() {
+            self.ui_errors(ui, &errors, 270.0);
+        } else {
+            run_log(ui, &self.log, &self.done, self.running, if finished { 270.0 } else { 300.0 });
+        }
+        if finished {
+            if self.only_errors {
+                ui.add_space(4.0);
+                if let Some(r) = &self.done {
+                    let (m, c) = match r {
+                        Ok(m) => (m, theme::rgb(30, 130, 60)),
+                        Err(e) => (e, theme::rgb(190, 40, 40)),
+                    };
+                    ui.label(RichText::new(m).color(c));
+                }
+            }
+            self.ui_report_bar(ui, &errors, out);
+        }
+    }
+
+    /// The errors of the transfer, one per table, with the failed SQL.
+    fn ui_errors(&self, ui: &mut egui::Ui, errors: &[(String, String)], height: f32) {
+        egui::Frame::none()
+            .stroke(Stroke::new(1.0, theme::rgb(220, 150, 150)))
+            .fill(theme::BG_PANEL())
+            .inner_margin(egui::Margin::same(6.0))
+            .show(ui, |ui| {
+                ScrollArea::vertical()
+                    .id_salt("transfer_errors")
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        for (i, (t, e)) in errors.iter().enumerate() {
+                            ui.label(RichText::new(format!("#{}  {t}", i + 1)).strong().size(11.5));
+                            ui.label(RichText::new(shown_line(e)).monospace().size(11.0).color(theme::rgb(190, 40, 40)));
+                            ui.add_space(6.0);
+                        }
+                    });
+            });
+    }
+
+    /// Under a finished transfer: how many errors, switch between the log and
+    /// the errors, and save either one to a text file.
+    fn ui_report_bar(&mut self, ui: &mut egui::Ui, errors: &[(String, String)], out: &mut TransferOut) {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            let failed = errors.len() + usize::from(errors.is_empty() && matches!(self.done, Some(Err(_))));
+            if failed > 0 {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                let c = rect.center();
+                ui.painter().circle_filled(c, 7.5, theme::rgb(208, 48, 48));
+                ui.painter().text(c, egui::Align2::CENTER_CENTER, "!", egui::FontId::proportional(11.0), Color32::WHITE);
+                ui.label(
+                    RichText::new(if failed == 1 { "1 error".to_string() } else { format!("{failed} errores") })
+                        .strong()
+                        .color(theme::rgb(190, 40, 40)),
+                );
+                if !errors.is_empty() {
+                    let text = if self.only_errors { "Ver registro completo" } else { "Ver solo errores" };
+                    if ui.button(text).clicked() {
+                        self.only_errors = !self.only_errors;
+                    }
+                }
+                if ui.button("Exportar errores...").on_hover_text("Guarda los errores en un archivo de texto").clicked() {
+                    *out = TransferOut::Pick(PickRequest::save(
+                        FileTarget::TransferReport(true),
+                        "Exportar errores",
+                        vec![("Texto (*.txt)", &["txt"][..]), ("Todos", &["*"][..])],
+                        &home_file("errores_transferencia.txt"),
+                    ));
+                }
+            } else {
+                ui.label(RichText::new("Sin errores").color(theme::rgb(30, 130, 60)));
+            }
+            if ui.button("Guardar registro...").on_hover_text("Guarda todo el registro en un archivo de texto").clicked() {
+                *out = TransferOut::Pick(PickRequest::save(
+                    FileTarget::TransferReport(false),
+                    "Guardar registro",
+                    vec![("Texto (*.txt)", &["txt"][..]), ("Todos", &["*"][..])],
+                    &home_file("registro_transferencia.txt"),
+                ));
+            }
+        });
     }
 }

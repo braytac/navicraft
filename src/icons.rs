@@ -590,3 +590,25 @@ pub fn draw_role_icon(painter: &Painter, center: Pos2) {
         Color32::from_rgb(232, 168, 40),
     );
 }
+
+/// "Panel doble": a window split in two lists, the left one active (blue).
+pub fn draw_dual_pane_toolbar_icon(painter: &Painter, center: Pos2) {
+    let frame = Rect::from_center_size(center, Vec2::new(24.0, 19.0));
+    let border = Color32::from_rgb(96, 110, 126);
+    let blue = Color32::from_rgb(64, 132, 214);
+    painter.rect_filled(frame, 2.0, Color32::from_rgb(250, 251, 253));
+    // Title bar
+    let bar = Rect::from_min_size(frame.min, Vec2::new(frame.width(), 4.0));
+    painter.rect_filled(bar, 2.0, border);
+    let left = Rect::from_min_max(Pos2::new(frame.left() + 2.0, bar.bottom() + 2.0), Pos2::new(center.x - 1.5, frame.bottom() - 2.0));
+    let right = Rect::from_min_max(Pos2::new(center.x + 1.5, bar.bottom() + 2.0), Pos2::new(frame.right() - 2.0, frame.bottom() - 2.0));
+    painter.rect_stroke(left, 1.0, Stroke::new(1.2_f32, blue));
+    painter.rect_stroke(right, 1.0, Stroke::new(1.0_f32, Color32::from_rgb(150, 160, 172)));
+    for (r, c) in [(left, blue), (right, Color32::from_rgb(150, 160, 172))] {
+        for i in 0..3 {
+            let y = r.top() + 3.0 + i as f32 * 3.0;
+            painter.line_segment([Pos2::new(r.left() + 2.0, y), Pos2::new(r.right() - 2.0, y)], Stroke::new(1.0_f32, c));
+        }
+    }
+    painter.rect_stroke(frame, 2.0, Stroke::new(1.0_f32, border));
+}
