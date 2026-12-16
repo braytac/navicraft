@@ -138,7 +138,7 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - Tree of connections and databases with tables, views, functions/procedures, events, triggers and saved queries, with search.
 - **Triggers** (MySQL / MariaDB): the tree category lists every trigger of the database with its table, timing, event, order, definer and date; double click or right click to view and edit them, or to open the design of their table.
 - Object list sorted by any column (also from *View → Sort*) with selectable visible columns (*View → Choose columns*). Column titles stay on top while scrolling.
-- **Double panel** (F3, *Double panel* button or *View → Double panel*): two object lists side by side, each with its own connection, database, scroll, selection, filter and sort. The active panel has a blue border; a click or F6 switches panels. The tree opens databases in the active panel, and its context menu has *Open in left panel* / *Open in right panel*. Right click on the selected tables → *To the other panel* sends them (structure and data) to the other panel's database.
+- **Double panel** (F3, *Double panel* button or *View → Double panel*): two object lists side by side, each with its own connection, database, scroll, selection, filter and sort. The active panel has a blue border; a click or F6 switches panels. The tree opens databases in the active panel, and its context menu has *Open in left panel* / *Open in right panel*. Right click on the selected tables → *To the other panel* sends them (structure and data) to the other panel's database. When the active panel changes, the tree scrolls to put its connection at the top and highlights its database and table.
 - In the table list: Ctrl+F opens the filter; typing a table name jumps to it without filtering (Esc or a click forget what was typed); arrows, Home/End and Enter to move and open; drop several selected tables at once.
 - Data viewing and editing in a grid, with filters and ASC/DESC sorting.
 - *Form view* (button at the bottom right, next to *Grid view*): one record at a time, one field per line and long texts in a scrollable text area; the arrows move to the previous or next record, across pages too.
@@ -164,7 +164,7 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - SQL dump of databases or tables, and running SQL files.
 
 ### Interface
-- *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…). *Help → Keyboard and mouse shortcuts* (F1) lists all of them.
+- *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…). *Help → Keyboard and mouse shortcuts* (F1) lists all of them. Hovering a tab shows its connection and database.
 - *Tools → Options*: **language** (automatic, Spanish or English), **light or dark theme** and **high DPI** (method and scale factor from 100 % to 300 %). Changes apply instantly, without restarting.
 - System file picker for paths (SQL scripts, dumps, imports, SSH keys and certificates).
 - Lightweight `egui` / `eframe` interface with low resource usage.
@@ -216,7 +216,7 @@ The script builds the release version, downloads `appimagetool` into `tools/` if
 
 ## Publishing a version
 
-Pushing a `v*` tag (for example `v0.4.1`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
+Pushing a `v*` tag (for example `v0.4.2`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
 
 ## Layout
 

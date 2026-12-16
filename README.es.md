@@ -136,7 +136,7 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - Árbol de conexiones y bases de datos con tablas, vistas, funciones/procedimientos, eventos, triggers y consultas guardadas, con búsqueda.
 - **Triggers** (MySQL / MariaDB): la categoría del árbol lista todos los triggers de la base con su tabla, momento, evento, orden, definidor y fecha; doble clic o clic derecho para verlos y editarlos, o para abrir el diseño de su tabla.
 - Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*). Los títulos de las columnas quedan fijos arriba al hacer scroll, así se puede ordenar desde cualquier punto de una lista larga.
-- **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre tablas → *Al otro panel* copia la estructura (y los datos) a la base de datos del otro panel.
+- **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre las tablas seleccionadas → *Al otro panel* las envía (estructura y datos) a la base de datos del otro panel. Al cambiar el panel activo, el árbol se desplaza para dejar su conexión arriba y resalta su base de datos y su tabla.
 - En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
 - Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
 - *Vista formulario* (botón abajo a la derecha, junto a *Vista cuadrícula*): un registro por vez, un campo por línea y los textos largos en un área de texto con scroll; las flechas pasan al registro anterior o siguiente, también entre páginas.
@@ -164,7 +164,7 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
 ### Interfaz
-- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…). *Ayuda → Atajos de teclado y ratón* (F1) los muestra todos.
+- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…). *Ayuda → Atajos de teclado y ratón* (F1) los muestra todos. Al pasar el ratón por una pestaña se ve su conexión y su base de datos.
 - *Herramientas → Opciones*: **idioma** (automático, español o inglés), **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
@@ -214,7 +214,7 @@ El script compila la versión release, descarga `appimagetool` en `tools/` si no
 
 ## Publicar una versión
 
-Al subir una etiqueta `v*` (por ejemplo `v0.4.1`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
+Al subir una etiqueta `v*` (por ejemplo `v0.4.2`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
 
 ## Estructura
 
