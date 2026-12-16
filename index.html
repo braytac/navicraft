@@ -20,6 +20,8 @@
   .lang button.active { background:var(--accent); color:#fff; border-color:var(--accent); }
   .lead { color:var(--muted); font-size:1.1rem; }
   .badge { display:inline-block; background:var(--card); border:1px solid var(--line); border-radius:999px; padding:2px 10px; font-size:.85rem; margin:4px 4px 0 0; }
+  .anims { display:grid; grid-template-columns:repeat(auto-fit,minmax(440px,1fr)); gap:18px; }
+  .anims figcaption strong { color:var(--fg); display:block; margin-bottom:2px; }
   .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }
   figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; }
   figure img { width:100%; height:auto; border-radius:6px; display:block; cursor:zoom-in; }
@@ -192,6 +194,43 @@
     </div>
   </div>
 
+  <h2 data-lang="es">En acción</h2>
+  <h2 data-lang="en">In action</h2>
+  <p class="note" data-lang="es">Grabado desde la propia aplicación con bases de datos de ejemplo inventadas. Clic en una animación para verla en grande.</p>
+  <p class="note" data-lang="en">Recorded from the app itself with invented sample databases. Click an animation to see it larger.</p>
+  <div class="anims">
+    <figure>
+      <img data-lang="es" src="shots/anim/dual-es.gif" loading="lazy" alt="Panel doble (animación)">
+      <img data-lang="en" src="shots/anim/dual-en.gif" loading="lazy" alt="Double panel (animation)">
+      <figcaption data-lang="es"><strong>Panel doble</strong>Dos bases de datos lado a lado: las tablas pasan al otro panel con un clic derecho (entre conexiones, mediante la transferencia de datos), y el árbol sigue al panel activo y resalta su tabla.</figcaption>
+      <figcaption data-lang="en"><strong>Double panel</strong>Two databases side by side: tables go to the other panel with a right click (between connections, through the data transfer), and the tree follows the active panel and highlights its table.</figcaption>
+    </figure>
+    <figure>
+      <img data-lang="es" src="shots/anim/readonly-es.gif" loading="lazy" alt="Conexiones de solo lectura (animación)">
+      <img data-lang="en" src="shots/anim/readonly-en.gif" loading="lazy" alt="Read-only connections (animation)">
+      <figcaption data-lang="es"><strong>Conexiones de solo lectura</strong>Abrir (Solo lectura), recorrer y consultar: las escrituras se rechazan, y «Cambiar a Lectura/Escritura» las habilita en caliente sin perder la consulta.</figcaption>
+      <figcaption data-lang="en"><strong>Read-only connections</strong>Open (Read-only), browse and query: writes are refused, and “Switch to Read/Write” enables them on the fly, keeping the query.</figcaption>
+    </figure>
+    <figure>
+      <img data-lang="es" src="shots/anim/autocomplete-es.gif" loading="lazy" alt="Autocompletado SQL (animación)">
+      <img data-lang="en" src="shots/anim/autocomplete-en.gif" loading="lazy" alt="SQL autocomplete (animation)">
+      <figcaption data-lang="es"><strong>Autocompletado SQL</strong>Tablas, campos, alias y palabras SQL mientras escribes; Ctrl+R ejecuta.</figcaption>
+      <figcaption data-lang="en"><strong>SQL autocomplete</strong>Tables, columns, aliases and SQL words as you type; Ctrl+R runs the query.</figcaption>
+    </figure>
+    <figure>
+      <img data-lang="es" src="shots/anim/dba-es.gif" loading="lazy" alt="Tareas típicas de DBA (animación)">
+      <img data-lang="en" src="shots/anim/dba-en.gif" loading="lazy" alt="Everyday DBA work (animation)">
+      <figcaption data-lang="es"><strong>Tareas típicas de DBA</strong>Diseño de tablas (índices, claves foráneas, DDL), usuarios con sus privilegios y la lista de atajos (F1).</figcaption>
+      <figcaption data-lang="en"><strong>Everyday DBA work</strong>Table design (indexes, foreign keys, DDL), users with their privileges and the shortcuts list (F1).</figcaption>
+    </figure>
+    <figure>
+      <img data-lang="es" src="shots/anim/transfer-es.gif" loading="lazy" alt="Transferencia inteligente (animación)">
+      <img data-lang="en" src="shots/anim/transfer-en.gif" loading="lazy" alt="Smart transfer (animation)">
+      <figcaption data-lang="es"><strong>Transferencia inteligente</strong>Una tabla de 180 000 filas se detecta como grande: los índices secundarios se construyen al final, en bloque.</figcaption>
+      <figcaption data-lang="en"><strong>Smart transfer</strong>A table of 180,000 rows is detected as large: secondary indexes are built at the end, in bulk.</figcaption>
+    </figure>
+  </div>
+
   <h2 data-lang="es">Capturas</h2>
   <h2 data-lang="en">Screenshots</h2>
   <p class="note" data-lang="es">Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.</p>
@@ -290,7 +329,7 @@
       if (box.lastTrigger) box.lastTrigger.focus();
     }
 
-    document.querySelectorAll('.shots figure img').forEach(function (el) {
+    document.querySelectorAll('.shots figure img, .anims figure img').forEach(function (el) {
       el.tabIndex = 0;
       el.setAttribute('role', 'button');
       el.addEventListener('click', function () { show(el.getAttribute('src'), el.alt, el); });
