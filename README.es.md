@@ -22,6 +22,35 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 - **Transferencia inteligente de tablas grandes.** Las tablas de más de 10 000 filas o 20 MB se detectan solas: se crean solo con la clave primaria, las filas se cargan en páginas del tamaño justo y los índices secundarios se construyen al final en un único `ALTER TABLE`. Si la conexión se corta («Lost connection…», «gone away»), navicraft reconecta y sigue desde la última fila copiada.
 - **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, incluso celdas sueltas no contiguas, y Ctrl+C copia solo lo seleccionado.
 
+## En acción
+
+Grabado desde la propia aplicación con bases de datos de ejemplo inventadas (`comercial`, `rrhh` y `sandbox`, ver [`record/`](record)).
+
+### Panel doble
+Dos bases de datos lado a lado; las tablas pasan al otro panel con un clic derecho (entre conexiones, mediante la transferencia de datos), y el árbol sigue al panel activo.
+
+![Panel doble: enviar tablas al otro panel](shots/anim/dual-es.gif)
+
+### Conexiones de solo lectura
+Abre una conexión en solo lectura, recórrela y consúltala; las escrituras se rechazan, y *Cambiar a Lectura/Escritura* las habilita sin perder la consulta.
+
+![Conexión de solo lectura](shots/anim/readonly-es.gif)
+
+### Autocompletado SQL
+Tablas, campos, alias y palabras SQL mientras escribes.
+
+![Autocompletado SQL](shots/anim/autocomplete-es.gif)
+
+### Tareas típicas de DBA
+Diseño de tablas (índices, claves foráneas, DDL), usuarios y privilegios, y la lista de atajos (F1).
+
+![Diseño de tablas, usuarios y atajos](shots/anim/dba-es.gif)
+
+### Transferencia inteligente de tablas grandes
+Una tabla de 180 000 filas se detecta como grande: los índices secundarios se construyen al final, en bloque.
+
+![Transferencia de datos inteligente](shots/anim/transfer-es.gif)
+
 ## Capturas
 
 Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.
@@ -168,6 +197,7 @@ Opciones de línea de comandos:
 - `--theme claro|oscuro` (o `light|dark`): tema solo para esa ejecución.
 - `--lang es|en`: idioma de la interfaz solo para esa ejecución.
 - `--screenshot archivo.png`: dibuja la ventana, guarda una captura y se cierra.
+- `--record <historia> --record-dir <carpeta>`: reproduce un recorrido guionizado por la aplicación (`dual`, `readonly`, `autocomplete`, `dba`, `transfer`) y guarda cada fotograma; [`record/record.sh`](record/record.sh) los convierte en las animaciones de «En acción», dentro de un Weston sin pantalla.
 - `--demo <escena>` (con `--screenshot`): se conecta a la primera conexión guardada y abre una pantalla de ejemplo (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). Es lo que se usó para las capturas.
 
 ## Traducciones

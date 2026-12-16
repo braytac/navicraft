@@ -51,7 +51,11 @@ impl NavicraftApp {
             return;
         }
         ctx.request_repaint();
-        let Some(cid) = self.connections.first().map(|c| c.id.clone()) else {
+        // `--demo-conn <name>`: the connection to use (default: the first one).
+        let args: Vec<String> = std::env::args().collect();
+        let wanted = args.iter().position(|a| a == "--demo-conn").and_then(|i| args.get(i + 1).cloned());
+        let pick = self.connections.iter().find(|c| wanted.as_deref().is_some_and(|w| c.name == w)).or(self.connections.first());
+        let Some(cid) = pick.map(|c| c.id.clone()) else {
             d.done = true;
             return;
         };
@@ -119,6 +123,7 @@ impl NavicraftApp {
             "dual" => {
                 self.toggle_dual_pane();
                 self.select_database(ctx, cid, db, false);
+                self.selected_object = Some(DEMO_TABLE_DESIGN.to_string());
             }
             "users" | "user-edit" | "role-edit" => {
                 self.active_kind = ObjectKind::User;

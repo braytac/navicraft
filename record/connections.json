@@ -1,0 +1,125 @@
+[
+ {
+  "id": "rec_f1",
+  "name": "analitica",
+  "host": "10.20.0.15",
+  "port": 5432,
+  "username": "dba",
+  "engine": "Postgres",
+  "server_kind": "Postgres"
+ },
+ {
+  "id": "rec_f2",
+  "name": "backup-nocturno",
+  "host": "10.20.0.40",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MariaDb"
+ },
+ {
+  "id": "rec_f3",
+  "name": "crm",
+  "host": "10.20.1.12",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MySql"
+ },
+ {
+  "id": "rec_dev",
+  "name": "desarrollo",
+  "host": "127.0.0.1",
+  "port": 33999,
+  "username": "root",
+  "password": "test",
+  "save_password": true,
+  "engine": "MySql",
+  "server_kind": "MariaDb",
+  "filter_databases": "sandbox"
+ },
+ {
+  "id": "rec_f4",
+  "name": "erp-legacy",
+  "host": "192.168.10.8",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MySql"
+ },
+ {
+  "id": "rec_f5",
+  "name": "facturacion",
+  "host": "10.20.2.30",
+  "port": 5432,
+  "username": "dba",
+  "engine": "Postgres",
+  "server_kind": "Postgres"
+ },
+ {
+  "id": "rec_f6",
+  "name": "logistica",
+  "host": "10.20.2.31",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MySql"
+ },
+ {
+  "id": "rec_prod",
+  "name": "produccion",
+  "host": "127.0.0.1",
+  "port": 33999,
+  "username": "root",
+  "password": "test",
+  "save_password": true,
+  "engine": "MySql",
+  "server_kind": "MariaDb",
+  "filter_databases": "comercial,rrhh"
+ },
+ {
+  "id": "rec_f7",
+  "name": "reportes",
+  "host": "10.20.3.5",
+  "port": 5432,
+  "username": "dba",
+  "engine": "Postgres",
+  "server_kind": "Postgres"
+ },
+ {
+  "id": "rec_f8",
+  "name": "soporte",
+  "host": "10.20.3.9",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MariaDb"
+ },
+ {
+  "id": "rec_f9",
+  "name": "staging",
+  "host": "10.30.0.2",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MariaDb"
+ },
+ {
+  "id": "rec_f10",
+  "name": "testing",
+  "host": "10.30.0.3",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MariaDb"
+ },
+ {
+  "id": "rec_f11",
+  "name": "ventas-online",
+  "host": "10.20.4.1",
+  "port": 3306,
+  "username": "dba",
+  "engine": "MySql",
+  "server_kind": "MySql"
+ }
+]

@@ -24,6 +24,35 @@ The app was built with [Craft Anything](https://github.com/) from a single promp
 - **Smart transfer of large tables.** Tables over 10,000 rows or 20 MB are detected automatically: they are created with only the primary key, the rows are loaded in pages sized to the data, and the secondary indexes are built at the end in a single `ALTER TABLE`. If the connection drops ("Lost connection…", "gone away"), navicraft reconnects and continues from the last copied row.
 - **Keyboard-driven data grid.** Arrows, Tab, Page Up/Down, Ctrl+Home/End and F2 to edit, like a spreadsheet. Select cells, rows or columns with Shift and Ctrl, even scattered non-contiguous cells, and Ctrl+C copies just the selection.
 
+## In action
+
+Recorded from the app itself with invented sample databases (`comercial`, `rrhh` and `sandbox`, see [`record/`](record)).
+
+### Double panel
+Two databases side by side; tables go to the other panel with a right click (between connections, through the data transfer), and the tree follows the active panel.
+
+![Double panel: send tables to the other panel](shots/anim/dual-en.gif)
+
+### Read-only connections
+Open a connection read-only, browse and query it; writes are refused, and *Switch to Read/Write* enables them without losing the query.
+
+![Read-only connection](shots/anim/readonly-en.gif)
+
+### SQL autocomplete
+Tables, columns, aliases and SQL words while you type.
+
+![SQL autocomplete](shots/anim/autocomplete-en.gif)
+
+### Everyday DBA work
+Table design (indexes, foreign keys, DDL), users and privileges, and the shortcuts list (F1).
+
+![Table design, users and shortcuts](shots/anim/dba-en.gif)
+
+### Smart transfer of large tables
+A table of 180,000 rows is detected as large: secondary indexes are built at the end, in bulk.
+
+![Smart data transfer](shots/anim/transfer-en.gif)
+
 ## Screenshots
 
 The screenshots use a sample database ("tienda", a shop) with invented data, and show the Spanish interface.
@@ -169,6 +198,7 @@ Command line options:
 - `--lang es|en`: interface language for that run only.
 - `--screenshot file.png`: draws the window, saves a screenshot and exits.
 - `--demo <scene>` (with `--screenshot`): connects to the first saved connection and opens a sample screen (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). This is how the screenshots were made.
+- `--record <story> --record-dir <folder>`: plays a scripted walk through the app (`dual`, `readonly`, `autocomplete`, `dba`, `transfer`) and saves every frame; [`record/record.sh`](record/record.sh) turns them into the animated pictures above, inside a headless Weston.
 
 ## Translations
 

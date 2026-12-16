@@ -3106,8 +3106,8 @@ Mantener el Intervalo (seg):
 Menú contextual
 > Context menu
 
-Modo Solo lectura activo · Las escrituras están bloqueadas (INSERT, UPDATE, DELETE, DDL)
-> Read-only mode active · Writes are blocked (INSERT, UPDATE, DELETE, DDL)
+Modo Solo lectura activo
+> Read-only mode active
 
 Mover el cursor
 > Move the cursor
@@ -3210,3 +3210,62 @@ Usar canalizaciones con nombre, Socket:
 
 Volver a la altura por defecto
 > Back to the default height
+
+Conexión: {}
+> Connection: {}
+
+# Captions of the animated pictures (src/ui/recorder.rs)
+
+Panel doble (F3): dos bases de datos lado a lado
+> Double panel (F3): two databases side by side
+
+El árbol abre cada base en el panel que elijas
+> The tree opens each database in the panel you choose
+
+Selecciona tablas con Ctrl+clic y envíalas al otro panel
+> Pick tables with Ctrl+click and send them to the other panel
+
+Entre conexiones distintas se abre la Transferencia de datos
+> Between different connections the Data transfer opens
+
+Al cambiar de panel, el árbol sigue su conexión y resalta la tabla
+> Switching panels, the tree follows its connection and highlights the table
+
+Cada pestaña indica de qué conexión es
+> Every tab tells which connection it belongs to
+
+Abrir (Solo lectura): menú contextual o Shift+doble clic
+> Open (Read-only): context menu or Shift+double click
+
+Se ve, se copia y se exporta; escribir está deshabilitado
+> View, copy and export; writing is disabled
+
+El editor SQL acepta lecturas y rechaza las escrituras
+> The SQL editor runs reads and refuses writes
+
+Cambiar a Lectura/Escritura: en caliente, sin perder la consulta
+> Switch to Read/Write: on the fly, keeping the query
+
+Autocompletado: palabras SQL, tablas, campos y alias
+> Autocomplete: SQL words, tables, columns and aliases
+
+alias. lista los campos de su tabla
+> alias. lists the columns of its table
+
+Ctrl+R ejecuta; los resultados se exportan a txt, csv o xlsx
+> Ctrl+R runs it; results export to txt, csv or xlsx
+
+Diseño de tablas: campos, índices, claves foráneas y DDL
+> Table design: fields, indexes, foreign keys and DDL
+
+Usuarios y roles, con privilegios de servidor y por objeto
+> Users and roles, with server and object privileges
+
+F1: todos los atajos de teclado y ratón
+> F1: every keyboard and mouse shortcut
+
+Transferencia de datos inteligente para tablas grandes
+> Smart data transfer for large tables
+
+Tabla grande detectada: índices al final, páginas adaptativas y reconexión
+> Large table detected: indexes at the end, adaptive pages, reconnection

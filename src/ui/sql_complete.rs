@@ -438,7 +438,7 @@ fn match_rank(candidate: &str, typed_lower: &str) -> Option<u8> {
 }
 
 impl SqlAutocomplete {
-    fn close(&mut self) {
+    pub fn close(&mut self) {
         self.open = false;
         self.items.clear();
         self.note = None;

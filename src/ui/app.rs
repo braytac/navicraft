@@ -31,6 +31,8 @@ use std::sync::Arc;
 
 #[path = "demo.rs"]
 mod demo;
+#[path = "recorder.rs"]
+pub(crate) mod recorder;
 
 enum BackgroundEvent {
     Connected {
@@ -506,10 +508,15 @@ pub struct NavicraftApp {
     last_ping: HashMap<String, f64>,
     /// Ayuda → Atajos de teclado.
     show_shortcuts: bool,
+    /// Double panel: side whose connection the tree last scrolled to; when
+    /// the active panel changes the tree brings its connection to the top.
+    tree_reveal_side: Option<u8>,
     /// "Conexión automática" already done at start.
     auto_connected: bool,
     /// `--demo <escena>` driver (README pictures).
     demo: Option<demo::Demo>,
+    /// `--record <story>` driver (animated pictures).
+    recorder: Option<recorder::Recorder>,
 }
 
 impl NavicraftApp {
@@ -618,8 +625,10 @@ impl NavicraftApp {
             read_only: HashSet::new(),
             last_ping: HashMap::new(),
             show_shortcuts: false,
+            tree_reveal_side: None,
             auto_connected: false,
             demo: demo::Demo::from_args(),
+            recorder: recorder::Recorder::from_args(),
         };
         // `--show-options` opens Herramientas → Opciones at start (used for previews).
         if std::env::args().any(|a| a == "--show-options") {
@@ -677,6 +686,29 @@ impl NavicraftApp {
         }
     }
 
+    /// Tooltip of a tab: the connection (and database) it belongs to, so the
+    /// user knows where a tab points before activating it.
+    fn tab_hover_text(&self, idx: usize) -> Option<String> {
+        let (cid, db) = match self.tabs.get(idx)? {
+            WorkspaceTab::TableData { conn_id, db, .. }
+            | WorkspaceTab::TableDesign { conn_id, db, .. }
+            | WorkspaceTab::ObjectEditor { conn_id, db, .. } => (conn_id.clone(), Some(db.clone())),
+            WorkspaceTab::SqlQuery { conn_id, db, .. } => (conn_id.clone()?, db.clone()),
+            WorkspaceTab::Account { ed, .. } => (ed.conn_id.clone(), None),
+            WorkspaceTab::Objects => return None,
+        };
+        let name = self.conn_name(&cid);
+        let mut text = tf!("Conexión: {}", name);
+        if let Some(db) = db.filter(|d| !d.is_empty()) {
+            text.push('\n');
+            text.push_str(&tf!("Base de datos: {}", db));
+        }
+        if self.is_ro(&cid) {
+            text.push_str(&format!("\n{}", tr("Solo lectura")));
+        }
+        Some(text)
+    }
+
     /// Orange "Solo lectura" bar shown over the objects list and the tabs of
     /// a read-only connection, with the button that switches it to read/write.
     fn ui_ro_banner(&mut self, ui: &mut egui::Ui, conn_id: &str) {
@@ -692,7 +724,7 @@ impl NavicraftApp {
                     draw_lock(ui.painter(), r.center(), 1.0, theme::RO_ICON());
                     ui.label(RichText::new(tr("(Solo lectura)")).size(12.0).strong().color(theme::RO_TEXT()));
                     ui.label(
-                        RichText::new(tr("Modo Solo lectura activo · Las escrituras están bloqueadas (INSERT, UPDATE, DELETE, DDL)"))
+                        RichText::new(tr("Modo Solo lectura activo"))
                             .size(11.5)
                             .color(theme::RO_TEXT()),
                     );
@@ -3463,7 +3495,7 @@ impl NavicraftApp {
                                 egui::popup::PopupCloseBehavior::CloseOnClick,
                                 |ui| {
                                     ui.set_min_width(140.0);
-                                    if ui.button(tr("Usuario")).clicked() {
+                                    if recorder::mk(ui.button(tr("Usuario")), "menu:Usuario").clicked() {
                                         pick = Some(false);
                                     }
                                     if ui.button(tr("Rol")).clicked() {
@@ -3548,6 +3580,7 @@ impl NavicraftApp {
         let width = (label.chars().count() as f32 * 6.6 + 18.0).max(54.0);
         let sense = if enabled { Sense::click() } else { Sense::hover() };
         let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 48.0), sense);
+        recorder::mark(|| format!("tool:{label}"), rect);
 
         if !enabled {
             let icon_center = Pos2::new(rect.center().x, rect.top() + 17.0);
@@ -3598,6 +3631,35 @@ impl NavicraftApp {
         let search_h = 28.0;
         let tree_h = (avail_h - search_h - 4.0).max(80.0);
         let mut act: Option<TreeAction> = None;
+
+        // Double panel: when the active panel changes, unfold its connection,
+        // database and category, and scroll so the connection is the first
+        // row of the tree.
+        let dual = self.dual_pane && self.other_pane.is_some();
+        let mut reveal = false;
+        if dual {
+            if self.tree_reveal_side != Some(self.pane_side) {
+                self.tree_reveal_side = Some(self.pane_side);
+                reveal = self.selected_conn_id.is_some();
+            }
+        } else {
+            self.tree_reveal_side = None;
+        }
+        if reveal {
+            let cid = self.selected_conn_id.clone().unwrap_or_default();
+            if self.active.contains_key(&cid) {
+                self.expanded_conns.insert(cid.clone());
+                if let Some(db) = self.selected_db.clone() {
+                    let loaded = self.active.get(&cid).is_some_and(|s| s.objects_by_db.contains_key(&db));
+                    if loaded {
+                        self.expanded_dbs.insert((cid.clone(), db.clone()));
+                        if self.selected_object.is_some() {
+                            self.expanded_cats.insert((cid, db, self.active_kind));
+                        }
+                    }
+                }
+            }
+        }
 
         ScrollArea::vertical()
             .id_salt("sidebar_tree_scroll")
@@ -3650,6 +3712,9 @@ impl NavicraftApp {
                     let (resp, arrow) = tree_row_ro(ui, 0, true, is_expanded, selected, &label, ro, |p, c| {
                         icons::draw_server_icon(p, c, is_connected, kind, logos);
                     });
+                    if reveal && selected_conn_is(&self.selected_conn_id, &id) {
+                        ui.scroll_to_rect(resp.rect, Some(Align::TOP));
+                    }
                     let resp = resp.on_hover_text(format!(
                         "{} · {}:{}{}",
                         kind.label(),
@@ -3728,12 +3793,14 @@ impl NavicraftApp {
                         let db_expanded = open && self.expanded_dbs.contains(&(id.clone(), d.clone()));
                         let same_db = self.selected_conn_id.as_deref() == Some(id.as_str())
                             && self.selected_db.as_deref() == Some(d.as_str());
-                        let (resp, arrow) = tree_row(ui, 1, true, db_expanded, same_db && self.tree_level == 1, &d, |p, c| {
+                        let (resp, arrow) = tree_row(ui, 1, true, db_expanded, same_db && (self.tree_level == 1 || dual), &d, |p, c| {
                             draw_db_icon(p, c, open);
                         });
                         if arrow || resp.double_clicked() {
                             act = Some(TreeAction::ToggleDb(id.clone(), d.clone()));
-                        } else if resp.clicked() || resp.secondary_clicked() {
+                        } else if resp.clicked() || (resp.secondary_clicked() && !dual) {
+                            // Double panel: a right click only opens the menu, so
+                            // "Abrir en panel …" doesn't replace the active panel first.
                             act = Some(TreeAction::SelectDb(id.clone(), d.clone()));
                         }
                         resp.context_menu(|ui| {
@@ -3824,7 +3891,9 @@ impl NavicraftApp {
                             for (name, sub) in category_items(objs, cat) {
                                 let item_sel = same_db
                                     && self.active_kind == cat
-                                    && self.tree_level == 3
+                                    // Double panel: the table of the active panel
+                                    // stays highlighted, wherever it was chosen.
+                                    && (self.tree_level == 3 || dual)
                                     && (self.selected_object.as_deref() == Some(name.as_str())
                                         || (cat == ObjectKind::Table && tree_sel.contains(&name)));
                                 let (resp, _) = tree_row(ui, 3, false, false, item_sel, &name, |p, c| {
@@ -3905,6 +3974,7 @@ impl NavicraftApp {
                     for idx in 0..self.tabs.len() {
                         let active = idx == self.active_tab_idx;
                         let title = self.tabs[idx].label();
+                        let hover = self.tab_hover_text(idx);
                         let bg = if active {
                             theme::BG_PANEL()
                         } else {
@@ -3926,8 +3996,16 @@ impl NavicraftApp {
                                         egui::Label::new(
                                             RichText::new(title).size(12.0).color(theme::TEXT_PRIMARY()),
                                         )
+                                        .selectable(false)
                                         .sense(Sense::click()),
                                     );
+                                    // A tab is a button, not text: normal arrow pointer.
+                                    let text_resp = text_resp.on_hover_cursor(egui::CursorIcon::Default);
+                                    recorder::mark(|| format!("tab:{}", self.tabs[idx].label()), text_resp.rect);
+                                    let text_resp = match &hover {
+                                        Some(h) => text_resp.on_hover_text(h.as_str()),
+                                        None => text_resp,
+                                    };
                                     if text_resp.clicked() {
                                         self.active_tab_idx = idx;
                                     }
@@ -4581,6 +4659,7 @@ impl NavicraftApp {
                     if scroll_to.as_deref() == Some(item.name.as_str()) {
                         ui.scroll_to_rect(row_rect, None);
                     }
+                    recorder::mark(|| format!("obj:{}", item.name), row_rect);
                     if let Some(d) = self.demo.as_mut() {
                         if item.name == demo::DEMO_CONTEXT_ROW {
                             d.target_pos = Some(Pos2::new(row_rect.left() + 70.0, row_rect.center().y));
@@ -5188,6 +5267,7 @@ impl NavicraftApp {
                     let selected = self.selected_object.as_deref() == Some(label.as_str());
                     let (r, resp) =
                         ui.allocate_exact_size(Vec2::new(total_w.max(ui.available_width()), row_h), Sense::click());
+                    recorder::mark(|| format!("acct:{label}"), r);
                     if selected {
                         ui.painter().rect_filled(r, 0.0, theme::SELECTION_BG());
                     } else if resp.hovered() {
@@ -5440,7 +5520,7 @@ impl NavicraftApp {
                         let has_grid = grid.is_some();
                         let has_sel = grid.as_ref().and_then(|g| g.sel_row).is_some();
                         let ro_tip = |t: &str| if ro { format!("{t} · {}", tr(RO_TIP)) } else { t.to_string() };
-                        if small_icon_button(ui, 0, has_grid && !ro, &ro_tip(tr("Añadir registro"))).clicked() {
+                        if recorder::mk(small_icon_button(ui, 0, has_grid && !ro, &ro_tip(tr("Añadir registro"))), "btn:grid-add").clicked() {
                             if let Some(g) = grid.as_mut() {
                                 g.add_row();
                             }
@@ -5739,11 +5819,11 @@ impl NavicraftApp {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.selectable_value(sub_tab, DesignSubTab::Columns, tr("Campos"));
-                        ui.selectable_value(sub_tab, DesignSubTab::Indexes, tr("Índices"));
+                        recorder::mk(ui.selectable_value(sub_tab, DesignSubTab::Columns, tr("Campos")), "subtab:Campos");
+                        recorder::mk(ui.selectable_value(sub_tab, DesignSubTab::Indexes, tr("Índices")), "subtab:Índices");
                         if !ed.pg {
                             let n = |label: &str, k: usize| if k == 0 { label.to_string() } else { format!("{label} ({k})") };
-                            ui.selectable_value(sub_tab, DesignSubTab::ForeignKeys, n(tr("Claves foráneas"), ed.fks.len()));
+                            recorder::mk(ui.selectable_value(sub_tab, DesignSubTab::ForeignKeys, n(tr("Claves foráneas"), ed.fks.len())), "subtab:Claves foráneas");
                             ui.selectable_value(sub_tab, DesignSubTab::Checks, n(tr("Comprobaciones"), ed.checks.len()));
                             ui.selectable_value(sub_tab, DesignSubTab::Triggers, n(tr("Triggers"), ed.trigs.len()));
                             ui.selectable_value(sub_tab, DesignSubTab::Options, tr("Opciones"));
@@ -5751,7 +5831,7 @@ impl NavicraftApp {
                         }
                         ui.selectable_value(sub_tab, DesignSubTab::Preview, tr("Vista previa SQL"));
                         if design.is_some() {
-                            ui.selectable_value(sub_tab, DesignSubTab::Ddl, tr("DDL actual"));
+                            recorder::mk(ui.selectable_value(sub_tab, DesignSubTab::Ddl, tr("DDL actual")), "subtab:DDL actual");
                         }
                     });
                 });
@@ -5881,8 +5961,8 @@ impl NavicraftApp {
                 .inner_margin(Margin::symmetric(8.0, 5.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if ui
-                            .add_enabled(
+                        if recorder::mk(
+                            ui.add_enabled(
                                 !*running,
                                 egui::Button::new(if *running {
                                     tr("Ejecutando...")
@@ -5890,8 +5970,10 @@ impl NavicraftApp {
                                     tr("▶ Ejecutar (Ctrl+R)")
                                 })
                                 .fill(theme::ACCENT_BLUE()),
-                            )
-                            .clicked()
+                            ),
+                            "btn:Ejecutar",
+                        )
+                        .clicked()
                         {
                             should_run = true;
                         }
@@ -6000,6 +6082,7 @@ impl NavicraftApp {
                         ac,
                         &src,
                     );
+                    recorder::mark(|| "sql:editor".into(), editor.rect);
                     if let Some(n) = need.filter(|_| !cid.is_empty()) {
                         need_load = Some((cid.clone(), n));
                     }
@@ -6074,13 +6157,15 @@ impl NavicraftApp {
                             ui.label(RichText::new(&res.message).size(12.0).color(color));
                             if res.is_error && res.message.starts_with(tr(RO_DENIED)) {
                                 if let Some(c) = conn_id.clone() {
-                                    if ui
-                                        .add(
+                                    if recorder::mk(
+                                        ui.add(
                                             egui::Button::new(RichText::new(tr("Cambiar a Lectura/Escritura")).size(11.5).color(theme::RO_TEXT()))
                                                 .fill(theme::RO_TINT())
                                                 .stroke(Stroke::new(1.0, theme::RO_BORDER())),
-                                        )
-                                        .clicked()
+                                        ),
+                                        "btn:switch-rw-query",
+                                    )
+                                    .clicked()
                                     {
                                         switch_rw = Some(c);
                                     }
@@ -6749,7 +6834,7 @@ impl NavicraftApp {
             return;
         }
         self.auto_connected = true;
-        if self.demo.is_some() || self.screenshot_path.is_some() {
+        if self.demo.is_some() || self.screenshot_path.is_some() || self.recorder.is_some() {
             return;
         }
         let ids: Vec<String> = self.connections.iter().filter(|c| c.auto_connect).map(|c| c.id.clone()).collect();
@@ -8271,10 +8356,19 @@ impl eframe::App for NavicraftApp {
         if let Some(d) = self.demo.as_mut() {
             raw_input.events.append(&mut d.pending);
         }
+        if let Some(r) = self.recorder.as_mut().filter(|r| !r.done) {
+            recorder::filter_input(raw_input);
+            raw_input.events.append(&mut r.pending);
+            raw_input.modifiers = r.modifiers;
+            // A headless compositor gives no keyboard focus to the window;
+            // egui would then drop the focus of the SQL editor every frame.
+            raw_input.focused = true;
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         limit_frame_rate();
+        self.clear_record_marks();
         self.apply_settings(ctx);
         self.run_demo(ctx);
         self.track_text_focus(ctx);
@@ -8355,6 +8449,7 @@ impl eframe::App for NavicraftApp {
         }
         self.handle_shortcuts(ctx);
         self.handle_screenshot(ctx);
+        self.run_recorder(ctx);
     }
 }
 
@@ -8398,6 +8493,7 @@ pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &
     let size = Vec2::new(18.0 + galley.size().x + 4.0, 22.0_f32.max(galley.size().y + 4.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
+    recorder::mark(|| format!("btn:{label}"), rect);
     let p = ui.painter();
     if enabled && resp.hovered() {
         p.rect_filled(rect, 2.0, theme::SELECTION_BG());
@@ -8660,7 +8756,9 @@ fn menu_item(ui: &mut egui::Ui, enabled: bool, text: &str, shortcut: &str) -> bo
     if !shortcut.is_empty() {
         b = b.shortcut_text(shortcut);
     }
-    let clicked = ui.add_enabled(enabled, b).clicked();
+    let resp = ui.add_enabled(enabled, b);
+    recorder::mark(|| format!("menu:{text}"), resp.rect);
+    let clicked = resp.clicked();
     if clicked {
         ui.close_menu();
     }
@@ -8681,6 +8779,7 @@ fn menu_item_w(ui: &mut egui::Ui, enabled: bool, ro: bool, text: &str, shortcut:
         b = b.shortcut_text(shortcut);
     }
     let mut resp = ui.add_enabled(enabled && !ro, b);
+    recorder::mark(|| format!("menu:{text}"), resp.rect);
     if ro {
         resp = resp.on_disabled_hover_text(tr(RO_TIP));
     }
@@ -8698,6 +8797,7 @@ fn lock_menu_item(ui: &mut egui::Ui, enabled: bool, text: &str, shortcut: &str) 
         b = b.shortcut_text(RichText::new(shortcut).color(theme::TEXT_MUTED()));
     }
     let resp = ui.add_enabled(enabled, b);
+    recorder::mark(|| format!("menu:{text}"), resp.rect);
     let color = if enabled { theme::RO_ICON() } else { theme::TEXT_MUTED() };
     let pad = ui.spacing().button_padding.x;
     draw_lock(ui.painter(), Pos2::new(resp.rect.left() + pad + 6.0, resp.rect.center().y - 1.0), 0.85, color);
@@ -8709,6 +8809,10 @@ fn lock_menu_item(ui: &mut egui::Ui, enabled: bool, text: &str, shortcut: &str) 
 }
 
 /// Actions on the objects that change the database (refused on a read-only connection).
+fn selected_conn_is(sel: &Option<String>, id: &str) -> bool {
+    sel.as_deref() == Some(id)
+}
+
 fn obj_action_writes(a: &ObjAction) -> bool {
     match a {
         ObjAction::NewObject(_)
@@ -8864,6 +8968,7 @@ fn tree_row_ro(
     icon: impl FnOnce(&egui::Painter, Pos2),
 ) -> (egui::Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+    recorder::mark(|| format!("tree:{label}"), rect);
     if read_only {
         ui.painter().rect_filled(rect, 0.0, theme::RO_TINT());
         ui.painter().rect_filled(

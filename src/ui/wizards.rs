@@ -1030,7 +1030,7 @@ impl TransferDialog {
                                     out = TransferOut::Close;
                                 }
                                 let ready = self.ready(conns);
-                                if ui.add_enabled(ready, egui::Button::new(RichText::new(tr("Siguiente")).strong())).clicked() {
+                                if crate::ui::app::recorder::mk(ui.add_enabled(ready, egui::Button::new(RichText::new(tr("Siguiente")).strong())), "btn:Siguiente").clicked() {
                                     self.step = 2;
                                     if self.tables_for != (self.src_conn.clone(), self.src_db.clone()) {
                                         out = TransferOut::LoadTables;
@@ -1050,7 +1050,7 @@ impl TransferDialog {
                                     out = TransferOut::Close;
                                 }
                                 let any = self.tables.iter().any(|(_, s)| *s);
-                                if ui.add_enabled(any && !self.loading, egui::Button::new(RichText::new(tr("Siguiente")).strong())).clicked() {
+                                if crate::ui::app::recorder::mk(ui.add_enabled(any && !self.loading, egui::Button::new(RichText::new(tr("Siguiente")).strong())), "btn:Siguiente").clicked() {
                                     self.step = 3;
                                 }
                                 if ui.button(tr("< Anterior")).clicked() {
@@ -1066,7 +1066,7 @@ impl TransferDialog {
                                 } else {
                                     tr("Cancelar")
                                 };
-                                if ui.add_enabled(!stopping, egui::Button::new(label)).clicked() {
+                                if crate::ui::app::recorder::mk(ui.add_enabled(!stopping, egui::Button::new(label)), "btn:Cerrar").clicked() {
                                     if self.running {
                                         // Stops after the batch being written.
                                         self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -1074,9 +1074,11 @@ impl TransferDialog {
                                         out = TransferOut::Close;
                                     }
                                 }
-                                if ui
-                                    .add_enabled(!self.running && !finished, egui::Button::new(RichText::new(tr("Iniciar")).strong()))
-                                    .clicked()
+                                if crate::ui::app::recorder::mk(
+                                    ui.add_enabled(!self.running && !finished, egui::Button::new(RichText::new(tr("Iniciar")).strong())),
+                                    "btn:Iniciar",
+                                )
+                                .clicked()
                                 {
                                     out = TransferOut::Start;
                                 }
