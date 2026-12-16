@@ -157,8 +157,8 @@
     <div class="feat">
       <h3 data-lang="es">Panel doble origen / destino</h3>
       <h3 data-lang="en">Source / target double panel</h3>
-      <p data-lang="es">Origen y destino a la vista al mismo tiempo, como en un gestor de archivos de dos paneles: copias tablas de un lado al otro sin perder de vista qué hay ya en cada base de datos.</p>
-      <p data-lang="en">Source and target in view at the same time, like a two-panel file manager: copy tables from one side to the other without losing sight of what each database already holds.</p>
+      <p data-lang="es">Origen y destino a la vista al mismo tiempo, como en un gestor de archivos de dos paneles: copias tablas de un lado al otro sin perder de vista qué hay ya en cada base de datos. Seleccionas una o varias tablas y con el menú contextual <em>Al otro panel</em> las envías al otro panel, con estructura y datos o solo la estructura.</p>
+      <p data-lang="en">Source and target in view at the same time, like a two-panel file manager: copy tables from one side to the other without losing sight of what each database already holds. Select one or several tables and send them to the other panel from the context menu <em>To the other panel</em>, with structure and data or just the structure.</p>
     </div>
     <div class="feat">
       <h3 data-lang="es">Consultas con nombres descriptivos</h3>
@@ -177,6 +177,18 @@
       <h3 data-lang="en">Every trigger of a database</h3>
       <p data-lang="es">La categoría <em>Triggers</em> lista todos los triggers de la base de datos con su tabla, momento y evento, para saber de un vistazo qué hay implementado en cada base.</p>
       <p data-lang="en">The <em>Triggers</em> category lists every trigger of the database with its table, timing and event, so you see at a glance what is implemented in each database.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Transferencia inteligente de tablas grandes</h3>
+      <h3 data-lang="en">Smart transfer of large tables</h3>
+      <p data-lang="es">Si una tabla supera las 10 000 filas o los 20 MB, navicraft lo detecta solo y cambia de estrategia: la crea únicamente con la clave primaria, carga las filas con las comprobaciones de unicidad relajadas y construye los índices secundarios al final, en un único <code>ALTER TABLE</code> (en PostgreSQL, además, <code>ANALYZE</code>). Lee por clave primaria en páginas de unos 8 MB que se ajustan al tamaño de las filas. Si la conexión se corta («Lost connection to MySQL server during query», «gone away»), espera, reconecta y sigue desde la última fila copiada, sin duplicados.</p>
+      <p data-lang="en">When a table has more than 10,000 rows or 20 MB, navicraft detects it and switches strategy: it creates the table with only the primary key, loads the rows with relaxed uniqueness checks and builds the secondary indexes at the end in a single <code>ALTER TABLE</code> (plus <code>ANALYZE</code> on PostgreSQL). It reads by primary key in pages of about 8 MB that adapt to the row size. If the connection drops ("Lost connection to MySQL server during query", "gone away"), it waits, reconnects and continues from the last copied row, without duplicates.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Conexiones de solo lectura</h3>
+      <h3 data-lang="en">Read-only connections</h3>
+      <p data-lang="es">Abre una conexión con <em>Abrir (Solo lectura)</em> o Shift+doble clic y recorre producción sin miedo a un error: se marca en naranja con un candado, y puedes consultar, copiar, ordenar, filtrar y exportar, mientras INSERT, UPDATE, DELETE y DDL quedan bloqueados en la interfaz y en el propio servidor. El editor SQL te dice qué sentencia rechazó, y <em>Cambiar a Lectura/Escritura</em> pasa a modo escritura en caliente, sin reconectar ni perder tus pestañas y consultas.</p>
+      <p data-lang="en">Open a connection with <em>Open (Read-only)</em> or Shift+double click and browse production without fear of a mistake: it is marked in orange with a lock, and you can query, copy, sort, filter and export, while INSERT, UPDATE, DELETE and DDL are blocked in the interface and on the server itself. The SQL editor tells you which statement it refused, and <em>Switch to Read/Write</em> enables writing on the fly, without reconnecting or losing your tabs and queries.</p>
     </div>
   </div>
 
@@ -200,33 +212,33 @@
 
   <h2 data-lang="es">Descargar</h2>
   <h2 data-lang="en">Download</h2>
-  <p class="note" data-lang="es">Versión <strong>v0.4.0</strong> (última publicada en Releases).</p>
-  <p class="note" data-lang="en">Version <strong>v0.4.0</strong> (latest published release).</p>
+  <p class="note" data-lang="es">Versión <strong>v0.4.1</strong> (última publicada en Releases).</p>
+  <p class="note" data-lang="en">Version <strong>v0.4.1</strong> (latest published release).</p>
 
   <div class="downloads">
     <div class="dl">
       <h3>Linux · Ubuntu 22.04+</h3>
       <p data-lang="es">AppImage para Ubuntu 22.04 o posterior (glibc 2.35+).</p>
       <p data-lang="en">AppImage for Ubuntu 22.04 or later (glibc 2.35+).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.0/navicraft-0.4.0-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.1/navicraft-0.4.1-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
     </div>
     <div class="dl">
       <h3>Linux · Arch Linux</h3>
       <p data-lang="es">AppImage compilado para Arch Linux (glibc reciente).</p>
       <p data-lang="en">AppImage built for Arch Linux (recent glibc).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.0/navicraft-0.4.0-x86_64-archlinux.AppImage">AppImage · Arch</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.1/navicraft-0.4.1-x86_64-archlinux.AppImage">AppImage · Arch</a>
     </div>
     <div class="dl">
       <h3>Windows 10/11 (64 bits)</h3>
       <p data-lang="es">Versión portable en ZIP.</p>
       <p data-lang="en">Portable ZIP version.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.0/navicraft-0.4.0-windows-x64-portable.zip">ZIP · Windows</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.1/navicraft-0.4.1-windows-x64-portable.zip">ZIP · Windows</a>
     </div>
     <div class="dl">
       <h3>macOS (Apple Silicon)</h3>
       <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
       <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.0/navicraft-0.4.0.dmg">DMG · macOS</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.1/navicraft-0.4.1.dmg">DMG · macOS</a>
     </div>
   </div>
   <p class="note" data-lang="es">En Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. Todas las versiones están en <a href="https://github.com/braytac/navicraft/releases">Releases</a>. En Arch Linux está en el <a href="https://aur.archlinux.org/packages/navicraft-bin">AUR</a>: <code>yay -S navicraft-bin</code>.</p>
