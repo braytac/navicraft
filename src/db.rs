@@ -14,7 +14,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Handle to a connected server (cheap to clone).
 #[derive(Clone)]
@@ -152,10 +152,28 @@ fn build_opts(
         } else {
             Some(cfg.password.as_str())
         })
-        .tcp_connect_timeout(Some(Duration::from_secs(cfg.timeout_secs.max(3) as u64)))
+        .tcp_connect_timeout(cfg.connect_timeout())
+        .read_timeout(cfg.read_timeout())
+        .write_timeout(cfg.write_timeout())
         .prefer_socket(false);
+    if let Some(sock) = cfg.socket() {
+        builder = builder.socket(Some(sock));
+    }
+    if cfg.use_compression {
+        builder = builder.compress(Some(mysql::Compression::default()));
+    }
+    if let Some(secs) = cfg.keepalive() {
+        // TCP keep-alive too, so routers and firewalls see traffic.
+        builder = builder.tcp_keepalive_time_ms(Some((secs * 1000).min(u32::MAX as u64) as u32));
+    }
+    if let Some(max) = cfg.session_limit() {
+        if let Some(c) = mysql::PoolConstraints::new(max.min(10), max) {
+            builder = builder.pool_opts(mysql::PoolOpts::default().with_constraints(c));
+        }
+    }
 
-    if use_ssl {
+    // TLS over a local socket is pointless (and many servers refuse it).
+    if use_ssl && cfg.socket().is_none() {
         match cfg.ssl_mode {
             SslMode::Disabled => {}
             SslMode::Preferred => {
@@ -836,9 +854,18 @@ mod table_option_tests {
 }
 
 pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult {
+    execute_sql_ro(b, db_opt, sql, false)
+}
+
+/// Runs a script. With `read_only` the session is put in read-only
+/// transaction mode while it runs (`SET SESSION TRANSACTION READ ONLY`), so
+/// the server itself refuses any change, even one made by a function called
+/// from a SELECT; the normal mode is restored before the connection goes back
+/// to the pool.
+pub fn execute_sql_ro(b: &Backend, db_opt: Option<&str>, sql: &str, read_only: bool) -> QueryResult {
     let pool = match b {
         Backend::My(p) => p,
-        Backend::Pg(h) => return crate::pg::execute_sql(h, db_opt, sql),
+        Backend::Pg(h) => return crate::pg::execute_sql(h, db_opt, sql, read_only),
     };
     let start = Instant::now();
     let mut conn = match pool.get_conn() {
@@ -881,6 +908,23 @@ pub fn execute_sql(b: &Backend, db_opt: Option<&str>, sql: &str) -> QueryResult 
             is_error: true,
         };
     }
+    if !read_only {
+        return run_my_statements(&mut conn, statements, start);
+    }
+    // MySQL 5.6.5+ / MariaDB 10.0+; older servers only have the client check.
+    let ro_set = conn.query_drop("SET SESSION TRANSACTION READ ONLY").is_ok();
+    let res = run_my_statements(&mut conn, statements, start);
+    if ro_set {
+        let _ = conn.query_drop("ROLLBACK");
+        if conn.query_drop("SET SESSION TRANSACTION READ WRITE").is_err() {
+            // Never hand a read-only session back to the pool.
+            drop(mysql::PooledConn::unwrap(conn));
+        }
+    }
+    res
+}
+
+fn run_my_statements(conn: &mut mysql::PooledConn, statements: Vec<String>, start: Instant) -> QueryResult {
 
     let mut last_columns = Vec::new();
     let mut last_rows = Vec::new();
@@ -2119,6 +2163,35 @@ pub fn sql_keywords(b: &Backend) -> Vec<String> {
         }
     }
     words
+}
+
+/// Approximate size of a table from the server statistics: (rows, data
+/// bytes). Cheap (no COUNT(*)); None when the statistics can't be read.
+pub fn table_size_estimate(b: &Backend, db: &str, table: &str) -> Option<(u64, u64)> {
+    let sql = match b {
+        Backend::My(_) => format!(
+            "SELECT TABLE_ROWS, DATA_LENGTH FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {}",
+            quote_sql_string(db),
+            quote_sql_string(table)
+        ),
+        Backend::Pg(_) => {
+            let fq = Dialect::Pg.table(db, table);
+            format!(
+                "SELECT GREATEST(c.reltuples, 0)::bigint, pg_relation_size(c.oid) FROM pg_class c WHERE c.oid = {}::regclass",
+                Dialect::Pg.lit(Some(&fq))
+            )
+        }
+    };
+    let (_, rows) = query_rows(b, Some(db), &sql).ok()?;
+    let r = rows.into_iter().next()?;
+    let n = |i: usize| r.get(i).cloned().flatten().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0) as u64;
+    Some((n(0), n(1)))
+}
+
+/// Keep-alive: a trivial round trip on a pooled connection.
+pub fn ping(b: &Backend) -> Result<(), String> {
+    query_rows(b, None, "SELECT 1").map(|_| ())
 }
 
 // ---------------------------------------------------------------------------

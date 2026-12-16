@@ -18,6 +18,8 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 - **Consultas guardadas con nombres descriptivos.** Los nombres admiten espacios y varias palabras («Alumnos por carrera 2024»), y cada consulta guardada se exporta a un script `.sql`.
 - **Triggers de toda la base en una lista.** La categoría *Triggers* muestra todos los triggers de la base de datos con su tabla, momento y evento, para saber de un vistazo qué hay implementado en cada base.
 - **Autocompletado y colores en el editor SQL.** Mientras se escribe se sugieren instrucciones SQL, bases de datos, tablas, campos y alias de la consulta (`alias.` lista los campos de su tabla, `base.` sus tablas).
+- **Conexiones de solo lectura.** Abre una conexión con *Abrir (Solo lectura)* o Shift+doble clic y navega producción sin miedo: rejillas, diseños y editor SQL siguen leyendo, copiando y exportando, mientras toda escritura (INSERT, UPDATE, DELETE, DDL) queda bloqueada, en la interfaz y en una sesión de solo lectura del servidor. *Cambiar a Lectura/Escritura* cambia el modo en caliente, sin perder las pestañas ni las consultas abiertas.
+- **Transferencia inteligente de tablas grandes.** Las tablas de más de 10 000 filas o 20 MB se detectan solas: se crean solo con la clave primaria, las filas se cargan en páginas del tamaño justo y los índices secundarios se construyen al final en un único `ALTER TABLE`. Si la conexión se corta («Lost connection…», «gone away»), navicraft reconecta y sigue desde la última fila copiada.
 - **Rejilla de datos manejable con el teclado.** Flechas, Tab, Re Pág/Av Pág, Ctrl+Inicio/Fin y F2 para editar, como en una hoja de cálculo. Selección de celdas, filas o columnas con Shift y Ctrl, incluso celdas sueltas no contiguas, y Ctrl+C copia solo lo seleccionado.
 
 ## Capturas
@@ -97,6 +99,8 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - «Confiar host» añade la clave del servidor a `known_hosts` también en Windows y macOS (con `ssh-keyscan` o, si este falla, con el propio `ssh`).
 - La prueba de conexión colorea el diagrama de la pestaña SSH (cliente, servidor SSH y base de datos): cables verdes donde hubo comunicación y una cruz roja en la etapa que falló.
 - SSL, juego de caracteres, tiempo de espera y filtro de bases de datos por conexión.
+- Pestaña *Avanzado*: intervalo de mantenimiento (keep-alive), tiempos de espera de conexión, lectura y escritura, compresión, conexión automática al iniciar, socket Unix y límite de sesiones (MySQL / MariaDB).
+- **Modo Solo lectura** (*Abrir (Solo lectura)* en el menú contextual o Shift+doble clic): tinte naranja y candado en el árbol, barra de aviso y distintivo en la barra de estado. Las rejillas siguen permitiendo seleccionar, copiar, ordenar, filtrar y exportar; añadir, eliminar, guardar e importar quedan deshabilitados. El diseño de tablas se abre solo para inspección. El editor SQL ejecuta lecturas y rechaza escrituras indicando la sentencia rechazada; además las consultas corren en una sesión de solo lectura del servidor. *Cambiar a Lectura/Escritura* cambia el modo sin reconectar y conserva pestañas y consultas abiertas.
 - **Importar y exportar conexiones** en archivos `.ncx` (XML `<Connections Ver="1.5">`). Al exportar se eligen las conexiones y, con la casilla «Exportar Contraseña», si se incluyen las contraseñas cifradas; sin ella el archivo no lleva ninguna contraseña ni frase de paso.
 
 ### Exploración y datos
@@ -125,12 +129,13 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 ### Importación, exportación y transferencia
 - Asistentes de importación y exportación en txt, csv y xlsx.
 - Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
-- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles: claves foráneas, comprobaciones, triggers, motor, juego de caracteres (destildado, las tablas toman el del destino), bloqueo de tablas, transacción única, `INSERT IGNORE` / `REPLACE` / `DELAYED`, tamaño máximo de sentencia, BLOB en hexadecimal, definidor y vaciado de tablas de destino. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso.
+- Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles: claves foráneas, comprobaciones, triggers, motor, juego de caracteres (destildado, las tablas toman el del destino), bloqueo de tablas, transacción única, `INSERT IGNORE` / `REPLACE` / `DELAYED`, tamaño máximo de sentencia, BLOB en hexadecimal, definidor y vaciado de tablas de destino. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso. «Eliminar objetos de destino antes de crear» viene tildado.
+- **Tablas grandes** (más de 10 000 filas o 20 MB, estimado con las estadísticas del servidor): se crean solo con la clave primaria, se cargan con comprobaciones relajadas y los índices secundarios (`UNIQUE`, `KEY`, `FULLTEXT`) se construyen al final en un único `ALTER TABLE`; en PostgreSQL se ejecuta después un `ANALYZE`. Las páginas se leen por clave primaria con un tamaño ajustado para traer unos 8 MB cada una, con tiempos de espera de red más largos. Si la conexión de origen o de destino se corta, la copia espera, reconecta (hasta 4 intentos) y sigue desde la última fila copiada, sin duplicados.
 - Al terminar, el diálogo indica cuántos errores hubo, permite ver solo los errores (con el SQL que falló) y exportarlos a un archivo `.txt`, o guardar el registro completo.
 - Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
 
 ### Interfaz
-- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…).
+- Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…). *Ayuda → Atajos de teclado y ratón* (F1) los muestra todos.
 - *Herramientas → Opciones*: **idioma** (automático, español o inglés), **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
@@ -179,7 +184,7 @@ El script compila la versión release, descarga `appimagetool` en `tools/` si no
 
 ## Publicar una versión
 
-Al subir una etiqueta `v*` (por ejemplo `v0.2.1`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
+Al subir una etiqueta `v*` (por ejemplo `v0.4.1`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
 
 ## Estructura
 
@@ -189,6 +194,7 @@ src/
   i18n.rs        idioma de la interfaz (detección del sistema, tr())
   db.rs          acceso a bases de datos (MySQL/MariaDB y despacho a PostgreSQL)
   pg.rs          soporte de PostgreSQL
+  readonly.rs    detección de escrituras para conexiones de solo lectura
   users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
   cnx.rs         importar y exportar conexiones (.ncx)
   settings.rs    preferencias (idioma, tema, escala, columnas, archivos recientes) y carpeta de configuración

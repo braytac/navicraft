@@ -798,6 +798,8 @@ pub struct ConnInfo {
     pub connecting: bool,
     pub version: String,
     pub databases: Vec<String>,
+    /// Opened in "Solo lectura" mode: can be a source, not a target.
+    pub read_only: bool,
 }
 
 pub enum TransferOut {
@@ -1156,7 +1158,7 @@ impl TransferDialog {
         let dst_ok = if self.to_file {
             !self.file_path.trim().is_empty()
         } else {
-            conns.iter().any(|c| c.id == self.dst_conn && c.connected) && !self.dst_db.trim().is_empty()
+            conns.iter().any(|c| c.id == self.dst_conn && c.connected && !c.read_only) && !self.dst_db.trim().is_empty()
         };
         src_ok && dst_ok && !(self.src_conn == self.dst_conn && self.src_db == self.dst_db && !self.to_file)
     }
@@ -1249,6 +1251,9 @@ impl TransferDialog {
         });
         if self.src_conn == self.dst_conn && self.src_db == self.dst_db && !self.to_file && !self.src_db.is_empty() {
             ui.colored_label(theme::rgb(190, 110, 20), tr("La fuente y el destino son la misma base de datos."));
+        }
+        if !self.to_file && conns.iter().any(|c| c.id == self.dst_conn && c.read_only) {
+            ui.colored_label(theme::RO_TEXT(), tr("La conexión de destino está en modo Solo lectura: no se puede escribir en ella."));
         }
         if let Some(e) = &self.error {
             ui.colored_label(theme::rgb(190, 40, 40), e);

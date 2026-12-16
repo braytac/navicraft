@@ -90,7 +90,7 @@ impl Default for TransferOptions {
             use_show_create: true,
             include_definer: false,
             single_transaction: false,
-            drop_target_first: false,
+            drop_target_first: true,
             empty_target: false,
         }
     }
@@ -869,11 +869,58 @@ struct Sess {
     locked: bool,
     /// MySQL: autocommit turned off (LOCK TABLES with transactional tables).
     no_autocommit: bool,
+    /// Session settings, replayed when the connection is opened again
+    /// after a network cut.
+    setup: Vec<String>,
 }
 
 impl Sess {
     fn open(b: &Backend, dbn: &str) -> Result<Sess, String> {
-        Ok(Sess { s: db::Session::open(b, Some(dbn))?, d: b.dialect(), in_tx: false, locked: false, no_autocommit: false })
+        let mut s = Sess {
+            s: db::Session::open(b, Some(dbn))?,
+            d: b.dialect(),
+            in_tx: false,
+            locked: false,
+            no_autocommit: false,
+            setup: Vec::new(),
+        };
+        if s.d == Dialect::My {
+            // Big rows and slow links: give each packet time instead of
+            // dropping the connection (the defaults are 30 / 60 s).
+            s.setting("SET SESSION net_read_timeout = 600, net_write_timeout = 600", false)?;
+        }
+        Ok(s)
+    }
+
+    /// Runs a session setting and remembers it for `reopen`. With
+    /// `required` false a refusal (old server, missing privilege) is ignored.
+    fn setting(&mut self, sql: &str, required: bool) -> Result<(), String> {
+        match self.exec(sql) {
+            Ok(()) => {
+                self.setup.push(sql.to_string());
+                Ok(())
+            }
+            Err(e) if required => Err(e),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Whether the work in progress can go on in a new connection: not in
+    /// the middle of a transaction or holding table locks.
+    fn can_reopen(&self) -> bool {
+        !self.in_tx && !self.locked && !self.no_autocommit
+    }
+
+    /// A new connection with the same database and session settings.
+    fn reopen(&mut self, b: &Backend, dbn: &str) -> Result<(), String> {
+        let new = db::Session::open(b, Some(dbn))?;
+        // The old connection is dead: forget it without the clean-up of Drop.
+        let old = std::mem::replace(&mut self.s, new);
+        drop(old);
+        for st in self.setup.clone() {
+            let _ = self.exec(&st);
+        }
+        Ok(())
     }
     fn exec(&mut self, sql: &str) -> Result<(), String> {
         self.s.exec(sql)
@@ -908,8 +955,138 @@ impl Drop for Sess {
                 let _ = self.exec("SET autocommit=1");
             }
             let _ = self.exec("SET FOREIGN_KEY_CHECKS=1");
+            let _ = self.exec("SET unique_checks=1");
         }
     }
+}
+
+/// Whether an error means the connection was lost (network cut, server
+/// restart, timeout), so the same work can be tried again on a new one.
+fn connection_lost(e: &str) -> bool {
+    let e = e.to_ascii_lowercase();
+    [
+        "lost connection",
+        "gone away",
+        "connection reset",
+        "broken pipe",
+        "connection closed",
+        "connectionclosed",
+        "connection aborted",
+        "connection refused",
+        "unexpected eof",
+        "timed out",
+        "os error 104",
+        "os error 32",
+        "os error 110",
+        "error communicating with the server",
+        "closed the connection",
+        "server closed",
+    ]
+    .iter()
+    .any(|k| e.contains(k))
+}
+
+/// Attempts after a lost connection, and the wait before each one.
+const RETRY_WAITS: [u64; 4] = [2, 5, 10, 20];
+
+/// Waits before a new attempt, a second at a time so "Cancelar" stays quick.
+fn retry_wait(job: &TransferJob, secs: u64) -> Result<(), String> {
+    for _ in 0..secs {
+        if job.cancelled() {
+            return Err(tr(CANCELLED).to_string());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Ok(())
+}
+
+/// Tables with more rows or data than this get the bulk pipeline: secondary
+/// indexes built once after the rows instead of row by row.
+const BIG_ROWS: u64 = 10_000;
+const BIG_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Rows read from the source per query: a page holds about this much data
+/// (adjusted after each page from the size of the rows read).
+const PAGE_TARGET_BYTES: usize = 8 * 1024 * 1024;
+const PAGE_MIN_ROWS: u64 = 50;
+const PAGE_MAX_ROWS: u64 = 20_000;
+
+fn human_bytes(b: u64) -> String {
+    if b >= 1024 * 1024 * 1024 {
+        format!("{:.1} GB", b as f64 / (1024.0 * 1024.0 * 1024.0))
+    } else if b >= 1024 * 1024 {
+        format!("{:.1} MB", b as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{} KB", b / 1024)
+    }
+}
+
+/// Moves the secondary indexes (and, when no INSERT IGNORE / REPLACE needs
+/// them, the unique ones) out of the CREATE statements, to build them after
+/// the rows: one sorted build per index instead of an update per row. The
+/// primary key stays (InnoDB stores the rows in its order), and so does the
+/// index an AUTO_INCREMENT column needs when it isn't the primary key.
+/// Returns (statements to run now, statements to run after the rows).
+fn defer_secondary_indexes(dd: Dialect, fq: &str, stmts: Vec<String>, o: &TransferOptions) -> (Vec<String>, Vec<String>) {
+    let keep_unique = o.insert_ignore || o.insert_replace;
+    let mut now = Vec::new();
+    let mut later = Vec::new();
+    for st in stmts {
+        let up = st.trim_start().to_ascii_uppercase();
+        if up.starts_with("CREATE INDEX") || up.starts_with("CREATE FULLTEXT INDEX") || up.starts_with("CREATE SPATIAL INDEX") {
+            later.push(st);
+            continue;
+        }
+        if up.starts_with("CREATE UNIQUE INDEX") {
+            if keep_unique {
+                now.push(st);
+            } else {
+                later.push(st);
+            }
+            continue;
+        }
+        if dd == Dialect::My && up.starts_with("CREATE TABLE") {
+            if let (Some(open), Some(close)) = (st.find("(\n"), st.rfind("\n)")) {
+                if open < close {
+                    let head = &st[..open + 2];
+                    let defs = &st[open + 2..close];
+                    let tail = &st[close..];
+                    let parts: Vec<&str> = defs.split(",\n").collect();
+                    // AUTO_INCREMENT outside the primary key needs an index from the start.
+                    let auto_col = parts.iter().find_map(|p| {
+                        let t = p.trim_start();
+                        (t.starts_with('`') && t.to_ascii_uppercase().contains(" AUTO_INCREMENT"))
+                            .then(|| t[1..].split('`').next().unwrap_or("").to_string())
+                    });
+                    let pk_has_auto = auto_col.as_ref().is_some_and(|c| {
+                        parts.iter().any(|p| p.trim_start().to_ascii_uppercase().starts_with("PRIMARY KEY") && p.contains(&format!("(`{c}`")))
+                    });
+                    let mut kept: Vec<&str> = Vec::new();
+                    let mut moved: Vec<String> = Vec::new();
+                    for p in parts {
+                        let t = p.trim();
+                        let tu = t.to_ascii_uppercase();
+                        let is_unique = tu.starts_with("UNIQUE ");
+                        let is_index = is_unique || ["KEY ", "INDEX ", "FULLTEXT ", "SPATIAL "].iter().any(|k| tu.starts_with(k));
+                        let needed = auto_col.as_ref().is_some_and(|c| !pk_has_auto && t.contains(&format!("(`{c}`")));
+                        if is_index && !needed && !(is_unique && keep_unique) {
+                            moved.push(format!("ADD {t}"));
+                        } else {
+                            kept.push(p);
+                        }
+                    }
+                    if !moved.is_empty() {
+                        now.push(format!("{head}{}{tail}", kept.join(",\n")));
+                        // One ALTER for all of them: the table is read once.
+                        later.push(format!("ALTER TABLE {fq} {}", moved.join(", ")));
+                        continue;
+                    }
+                }
+            }
+        }
+        now.push(st);
+    }
+    (now, later)
 }
 
 /// Logs an error; Err stops the transfer (unless "Continuar en error").
@@ -934,12 +1111,15 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
     }
     let mut dst = Sess::open(&job.dst, &job.dst_db)?;
     if dd == Dialect::My {
-        dst.exec("SET FOREIGN_KEY_CHECKS=0")?;
+        dst.setting("SET FOREIGN_KEY_CHECKS=0", true)?;
     }
     let n = job.tables.len();
     let mut errors = 0usize;
     let mut bad = vec![false; n];
     let mut designs: Vec<Option<TableDesignData>> = Vec::with_capacity(n);
+    // Secondary indexes of big tables, built after their rows.
+    let mut deferred: Vec<Vec<String>> = vec![Vec::new(); n];
+    let can_defer = o.create_tables && o.create_records && o.include_indexes;
 
     // 1. Structure
     for (i, pair) in job.tables.iter().enumerate() {
@@ -948,8 +1128,22 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
             return Err(tr(CANCELLED).to_string());
         }
         log(format!("[{}] → [{}]", pair.source, pair.target));
-        match prepare_table(job, &mut dst, sd, dd, pair, log) {
-            Ok(d) => designs.push(Some(d)),
+        let big = can_defer
+            && db::table_size_estimate(&job.src, &job.src_db, &pair.source).is_some_and(|(rows, bytes)| {
+                let big = rows >= BIG_ROWS || bytes >= BIG_BYTES;
+                if big {
+                    log(tf!("  Tabla grande (≈{} registros, {}): los índices secundarios se crean al final, en bloque",
+                        rows,
+                        human_bytes(bytes)
+                    ));
+                }
+                big
+            });
+        match prepare_table(job, &mut dst, sd, dd, pair, big, log) {
+            Ok((d, later)) => {
+                deferred[i] = later;
+                designs.push(Some(d));
+            }
             Err(e) => {
                 bad[i] = true;
                 designs.push(None);
@@ -971,6 +1165,25 @@ pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
             if job.cancelled() {
                 log(tr(CANCELLED).to_string());
                 return Err(tr(CANCELLED).to_string());
+            }
+            if !deferred[i].is_empty() {
+                log(tf!("  [{}] creando índices secundarios...", pair.target));
+                let started = std::time::Instant::now();
+                let mut ok = true;
+                for sql in std::mem::take(&mut deferred[i]) {
+                    if let Err(e) = dst.exec(&sql) {
+                        ok = false;
+                        bad[i] = true;
+                        report(o, log, &mut errors, &pair.source, tf!("[{}] índices: {}", pair.target, e))?;
+                    }
+                }
+                if ok {
+                    log(tf!("  [{}] Índices secundarios creados ({} s)", pair.target, format!("{:.1}", started.elapsed().as_secs_f64())));
+                    if dd == Dialect::Pg {
+                        // Fresh statistics for the planner after a bulk load.
+                        let _ = dst.exec(&format!("ANALYZE {}", dd.table(&job.dst_db, &pair.target)));
+                    }
+                }
             }
             let (stmts, notes) = extra_statements(job, sd, dd, pair, design);
             for note in notes {
@@ -1001,10 +1214,12 @@ fn prepare_table(
     sd: Dialect,
     dd: Dialect,
     pair: &TablePair,
+    defer: bool,
     log: &dyn Fn(String),
-) -> Result<TableDesignData, String> {
+) -> Result<(TableDesignData, Vec<String>), String> {
     let o = &job.opts;
     let design = db::fetch_table_design(&job.src, &job.src_db, &pair.source)?;
+    let mut later = Vec::new();
     if dd == Dialect::Pg {
         if let Some((schema, _)) = pair.target.split_once('.') {
             dst.exec(&format!("CREATE SCHEMA IF NOT EXISTS {}", dd.q(schema)))?;
@@ -1015,12 +1230,17 @@ fn prepare_table(
         log(tr("  Tabla de destino eliminada").into());
     }
     if o.create_tables {
-        for st in create_statements(sd, dd, &job.dst_db, &pair.target, &design, o) {
+        let mut stmts = create_statements(sd, dd, &job.dst_db, &pair.target, &design, o);
+        if defer {
+            let fq = dd.table(&job.dst_db, &pair.target);
+            (stmts, later) = defer_secondary_indexes(dd, &fq, stmts, o);
+        }
+        for st in stmts {
             dst.exec(&st)?;
         }
         log(tr("  Estructura creada").into());
     }
-    Ok(design)
+    Ok((design, later))
 }
 
 /// Copies the rows of every prepared table, with the locks and transactions
@@ -1043,6 +1263,12 @@ fn copy_all_rows(
     }
     let mut src = Sess::open(&job.src, &job.src_db)?;
     let mut setvals: Vec<String> = Vec::new();
+    // Freshly created tables receive rows that were unique in the source:
+    // InnoDB may skip the uniqueness checks of secondary indexes meanwhile.
+    let fresh = o.create_tables && !o.insert_ignore && !o.insert_replace;
+    if dd == Dialect::My && fresh {
+        dst.setting("SET unique_checks=0", false)?;
+    }
 
     if o.lock_source {
         let names: Vec<String> = todo.iter().map(|&i| sd.table(&job.src_db, &job.tables[i].source)).collect();
@@ -1292,10 +1518,15 @@ fn copy_rows(
         Dialect::Pg => String::new(),
     };
     let head_for = |delayed: bool| format!("{} INTO {fq_dst}{col_list} VALUES ", verb(delayed));
-    let page = 2000u64;
+    // Rows per page: starts at 1000 and follows the size of the rows, so
+    // each short query brings about PAGE_TARGET_BYTES (big rows, small pages).
+    let mut page = 1000u64;
     let mut offset = 0u64;
     let mut after: Option<Vec<String>> = None;
     let mut count = 0u64;
+    // A batch may be sent again on a new connection when it ran in a
+    // transaction of its own (a cut undoes all of it).
+    let dst_retry = !outer_tx && !my_lock && (o.use_transaction || pg_lock);
     loop {
         if job.cancelled() {
             return Err(tr(CANCELLED).to_string());
@@ -1316,10 +1547,36 @@ fn copy_rows(
                 select_list.join(", ")
             ),
         };
-        let (_, rows) = src.s.query(&sql)?;
+        let mut attempt = 0usize;
+        let rows = loop {
+            match src.s.query(&sql) {
+                Ok((_, rows)) => break rows,
+                Err(e) if connection_lost(&e) && src.can_reopen() && attempt < RETRY_WAITS.len() => {
+                    log(tf!("  Conexión de origen perdida tras {} registro(s): reintento {} de {} en {} s ({})",
+                        count,
+                        attempt + 1,
+                        RETRY_WAITS.len(),
+                        RETRY_WAITS[attempt],
+                        e.lines().next().unwrap_or("")
+                    ));
+                    retry_wait(job, RETRY_WAITS[attempt])?;
+                    attempt += 1;
+                    if let Err(e2) = src.reopen(&job.src, &job.src_db) {
+                        log(tf!("  No se pudo reconectar: {}", e2));
+                    } else {
+                        log(tr("  Reconectado al origen: se continúa desde el último registro copiado").into());
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        };
         if rows.is_empty() {
             break;
         }
+        let asked = page;
+        let bytes: usize = rows.iter().map(|r| r.iter().map(|v| v.as_ref().map_or(4, |s| s.len() + 3)).sum::<usize>()).sum();
+        let per_row = (bytes / rows.len()).max(1);
+        page = ((PAGE_TARGET_BYTES / per_row) as u64).clamp(PAGE_MIN_ROWS, PAGE_MAX_ROWS);
         let build = |delayed: bool| {
             insert_statements(&head_for(delayed), &tail, &rows, per, max_bytes, |r| {
                 let vals: Vec<String> = r
@@ -1342,10 +1599,32 @@ fn copy_rows(
             stmts = build(false);
             result = write_batch(dst, o, outer_tx, my_lock, pg_lock, &pg_lock_sql, &stmts);
         }
+        let mut attempt = 0usize;
+        while let Err(e) = &result {
+            if !(dst_retry && connection_lost(e) && dst.can_reopen() && attempt < RETRY_WAITS.len()) {
+                break;
+            }
+            log(tf!("  Conexión de destino perdida tras {} registro(s): reintento {} de {} en {} s ({})",
+                count,
+                attempt + 1,
+                RETRY_WAITS.len(),
+                RETRY_WAITS[attempt],
+                e.lines().next().unwrap_or("")
+            ));
+            retry_wait(job, RETRY_WAITS[attempt])?;
+            attempt += 1;
+            match dst.reopen(&job.dst, &job.dst_db) {
+                Ok(()) => {
+                    log(tr("  Reconectado al destino: se reenvía el último lote").into());
+                    result = write_batch(dst, o, outer_tx, my_lock, pg_lock, &pg_lock_sql, &stmts);
+                }
+                Err(e2) => log(tf!("  No se pudo reconectar: {}", e2)),
+            }
+        }
         result?;
         count += rows.len() as u64;
         log(tf!("  {} registro(s) copiados", count));
-        if (rows.len() as u64) < page {
+        if (rows.len() as u64) < asked {
             break;
         }
         if keyset {
@@ -1355,7 +1634,7 @@ fn copy_rows(
                 _ => return Err(tr("No se pudo leer la clave primaria de la última fila copiada.").into()),
             }
         }
-        offset += page;
+        offset += rows.len() as u64;
     }
     if dd == Dialect::Pg && o.create_tables && o.include_auto_increment {
         // move identity sequences past the copied values
@@ -2007,5 +2286,47 @@ mod tests {
         let rows = vec!["(1)".to_string(), "(2)".to_string()];
         let st = insert_statements("INSERT INTO t VALUES ", " ON CONFLICT DO NOTHING", &rows, 1, 1 << 20, |r| r.clone());
         assert_eq!(st, ["INSERT INTO t VALUES (1) ON CONFLICT DO NOTHING", "INSERT INTO t VALUES (2) ON CONFLICT DO NOTHING"]);
+    }
+
+    #[test]
+    fn secondary_indexes_are_deferred() {
+        let o = TransferOptions::default();
+        let create = "CREATE TABLE `d`.`t` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `a` varchar(10) DEFAULT 'x,\ny',\n  `b` int,\n  PRIMARY KEY (`id`),\n  UNIQUE KEY `ua` (`a`),\n  KEY `kb` (`b`),\n  FULLTEXT KEY `fa` (`a`)\n) ENGINE=InnoDB".to_string();
+        let (now, later) = defer_secondary_indexes(Dialect::My, "`d`.`t`", vec![create.clone()], &o);
+        assert_eq!(now.len(), 1);
+        assert!(now[0].contains("PRIMARY KEY (`id`)\n) ENGINE=InnoDB"), "{}", now[0]);
+        assert!(!now[0].contains("KEY `kb`") && !now[0].contains("`ua`"));
+        assert!(now[0].contains("DEFAULT 'x,\ny'"));
+        assert_eq!(later, ["ALTER TABLE `d`.`t` ADD UNIQUE KEY `ua` (`a`), ADD KEY `kb` (`b`), ADD FULLTEXT KEY `fa` (`a`)"]);
+
+        // INSERT IGNORE needs the unique keys while inserting.
+        let ig = TransferOptions { insert_ignore: true, ..Default::default() };
+        let (now, later) = defer_secondary_indexes(Dialect::My, "`d`.`t`", vec![create], &ig);
+        assert!(now[0].contains("UNIQUE KEY `ua`"));
+        assert_eq!(later, ["ALTER TABLE `d`.`t` ADD KEY `kb` (`b`), ADD FULLTEXT KEY `fa` (`a`)"]);
+
+        // AUTO_INCREMENT outside the primary key keeps its index.
+        let c2 = "CREATE TABLE `t` (\n  `id` int NOT NULL AUTO_INCREMENT,\n  `c` int,\n  PRIMARY KEY (`c`),\n  KEY `kid` (`id`),\n  KEY `kc` (`c`)\n)".to_string();
+        let (now, later) = defer_secondary_indexes(Dialect::My, "`t`", vec![c2], &o);
+        assert!(now[0].contains("KEY `kid` (`id`)"));
+        assert_eq!(later, ["ALTER TABLE `t` ADD KEY `kc` (`c`)"]);
+
+        // Separate CREATE INDEX statements (PostgreSQL).
+        let (now, later) = defer_secondary_indexes(
+            Dialect::Pg,
+            "\"public\".\"t\"",
+            vec!["CREATE TABLE x (a int)".into(), "CREATE INDEX \"i\" ON x (a)".into(), "COMMENT ON TABLE x IS 'c'".into()],
+            &o,
+        );
+        assert_eq!(now, ["CREATE TABLE x (a int)", "COMMENT ON TABLE x IS 'c'"]);
+        assert_eq!(later, ["CREATE INDEX \"i\" ON x (a)"]);
+    }
+
+    #[test]
+    fn lost_connections_are_recognised() {
+        assert!(connection_lost("Lost connection to MySQL server during query"));
+        assert!(connection_lost("MySqlError { ERROR 2006 (HY000): MySQL server has gone away }"));
+        assert!(connection_lost("IoError { Connection reset by peer (os error 104) }"));
+        assert!(!connection_lost("Duplicate entry '1' for key 'PRIMARY'"));
     }
 }

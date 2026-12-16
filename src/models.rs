@@ -110,6 +110,29 @@ pub struct ConnectionConfig {
     pub engine: DbEngine,
     /// PostgreSQL: database used for the first connection (lists the others).
     pub initial_db: String,
+    // "Avanzado" tab ----------------------------------------------------
+    /// Off: no connect timeout for the database (the SSH tunnel keeps `timeout_secs`).
+    pub connect_timeout_enabled: bool,
+    /// Ping the server every `keepalive_secs` so idle connections (and SSH
+    /// tunnels) are not dropped by the server or a firewall.
+    pub keepalive_enabled: bool,
+    pub keepalive_secs: u32,
+    /// Socket read timeout: a query answering later than this fails.
+    pub read_timeout_enabled: bool,
+    pub read_timeout_secs: u32,
+    /// Socket write timeout.
+    pub write_timeout_enabled: bool,
+    pub write_timeout_secs: u32,
+    /// MySQL/MariaDB compressed protocol.
+    pub use_compression: bool,
+    /// Opened when navicraft starts.
+    pub auto_connect: bool,
+    /// MySQL/MariaDB: connect through a Unix socket instead of TCP (local servers, no SSH).
+    pub use_socket: bool,
+    pub socket_path: String,
+    /// Maximum simultaneous sessions opened with the server.
+    pub limit_sessions: bool,
+    pub max_sessions: u32,
 }
 
 impl Default for ConnectionConfig {
@@ -131,6 +154,19 @@ impl Default for ConnectionConfig {
             server_kind: ServerKind::Unknown,
             engine: DbEngine::MySql,
             initial_db: String::new(),
+            connect_timeout_enabled: true,
+            keepalive_enabled: false,
+            keepalive_secs: 240,
+            read_timeout_enabled: false,
+            read_timeout_secs: 30,
+            write_timeout_enabled: false,
+            write_timeout_secs: 30,
+            use_compression: false,
+            auto_connect: false,
+            use_socket: false,
+            socket_path: String::new(),
+            limit_sessions: false,
+            max_sessions: 10,
         }
     }
 }
@@ -485,6 +521,38 @@ impl ConnectionConfig {
         self.engine == DbEngine::Postgres
             || self.server_kind == ServerKind::Postgres
             || (self.port == 5432 && self.server_kind == ServerKind::Unknown)
+    }
+
+    /// Connect timeout of the database connection (None = wait as long as the system does).
+    pub fn connect_timeout(&self) -> Option<std::time::Duration> {
+        self.connect_timeout_enabled
+            .then(|| std::time::Duration::from_secs(self.timeout_secs.max(3) as u64))
+    }
+
+    pub fn read_timeout(&self) -> Option<std::time::Duration> {
+        self.read_timeout_enabled
+            .then(|| std::time::Duration::from_secs(self.read_timeout_secs.max(1) as u64))
+    }
+
+    pub fn write_timeout(&self) -> Option<std::time::Duration> {
+        self.write_timeout_enabled
+            .then(|| std::time::Duration::from_secs(self.write_timeout_secs.max(1) as u64))
+    }
+
+    /// Seconds between keep-alive pings, when enabled.
+    pub fn keepalive(&self) -> Option<u64> {
+        self.keepalive_enabled.then(|| self.keepalive_secs.max(5) as u64)
+    }
+
+    /// Unix socket to use: only for MySQL/MariaDB without SSH tunnel.
+    pub fn socket(&self) -> Option<&str> {
+        let p = self.socket_path.trim();
+        (self.use_socket && !self.ssh.enabled && !self.is_postgres() && !p.is_empty()).then_some(p)
+    }
+
+    /// Maximum sessions with the server, when limited.
+    pub fn session_limit(&self) -> Option<usize> {
+        self.limit_sessions.then(|| self.max_sessions.max(1) as usize)
     }
 }
 

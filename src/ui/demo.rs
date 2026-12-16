@@ -58,6 +58,10 @@ impl NavicraftApp {
         let (step, scene, db) = (d.step, d.scene.clone(), d.db.clone());
         match step {
             0 => {
+                // `--demo-ro`: the connection opens in "Solo lectura" mode.
+                if std::env::args().any(|a| a == "--demo-ro") {
+                    self.read_only.insert(cid.clone());
+                }
                 self.start_connect(ctx, &cid);
                 self.demo.as_mut().unwrap().step = 1;
             }
@@ -106,6 +110,16 @@ impl NavicraftApp {
                 let id = self.tabs[self.active_tab_idx].key_id();
                 self.run_query_tab(ctx, id);
             }
+            "query-write" => {
+                self.open_new_query_tab(Some(format!("UPDATE {DEMO_TABLE_DATA} SET ciudad = 'x' WHERE id = 1;")));
+                let id = self.tabs[self.active_tab_idx].key_id();
+                self.run_query_tab(ctx, id);
+            }
+            "shortcuts" => self.show_shortcuts = true,
+            "dual" => {
+                self.toggle_dual_pane();
+                self.select_database(ctx, cid, db, false);
+            }
             "users" | "user-edit" | "role-edit" => {
                 self.active_kind = ObjectKind::User;
                 self.show_roles = scene == "role-edit";
@@ -126,7 +140,7 @@ impl NavicraftApp {
         match scene {
             "data" => matches!(tab, Some(WorkspaceTab::TableData { loading: false, grid: Some(_), .. })),
             "design" => matches!(tab, Some(WorkspaceTab::TableDesign { loading: false, edit: Some(_), .. })),
-            "query" => matches!(tab, Some(WorkspaceTab::SqlQuery { running: false, result: Some(_), .. })),
+            "query" | "query-write" => matches!(tab, Some(WorkspaceTab::SqlQuery { running: false, result: Some(_), .. })),
             "transfer" => self.transfer_dialog.as_ref().is_some_and(|t| !t.loading && !t.tables.is_empty()),
             "context" => {
                 let d = self.demo.as_mut().unwrap();

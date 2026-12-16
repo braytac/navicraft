@@ -64,6 +64,9 @@ pub struct DataGrid {
     /// Result of a query: read only, sorted here (not by the server),
     /// no table behind it.
     pub local: bool,
+    /// Connection in read-only mode: rows can be selected, copied, sorted
+    /// and filtered, but not changed.
+    pub locked: bool,
     /// Form view: columns shown as a text area (long or multi-line values).
     form_multiline: Option<Vec<bool>>,
 }
@@ -163,6 +166,7 @@ impl DataGrid {
             editing: None,
             pg: false,
             local: false,
+            locked: false,
             form_multiline: None,
         }
     }
@@ -216,7 +220,9 @@ impl DataGrid {
                 ui.add_space(6.0);
                 for c in 0..nc {
                     let value = self.rows[r].cur[c].clone();
-                    let editable = !self.readonly[c] && !removed;
+                    let editable = !self.locked && !self.readonly[c] && !removed;
+                    // Read-only connection: the value can still be selected and copied.
+                    let view_only = self.locked && !removed;
                     let modified = !self.rows[r].is_new && self.rows[r].cur[c] != self.rows[r].orig[c];
                     ui.horizontal_top(|ui| {
                         ui.add_space(6.0);
@@ -237,6 +243,15 @@ impl DataGrid {
                                 .max_height(130.0)
                                 .min_scrolled_height(90.0)
                                 .show(ui, |ui| {
+                                    if view_only {
+                                        return ui.add(
+                                            egui::TextEdit::multiline(&mut text.as_str())
+                                                .id(egui::Id::new(("form_field", id_salt, c)))
+                                                .desired_width(w - 16.0)
+                                                .desired_rows(5)
+                                                .hint_text(hint),
+                                        );
+                                    }
                                     ui.add_enabled(
                                         editable,
                                         egui::TextEdit::multiline(&mut text)
@@ -247,6 +262,13 @@ impl DataGrid {
                                     )
                                 })
                                 .inner
+                        } else if view_only {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut text.as_str())
+                                    .id(egui::Id::new(("form_field", id_salt, c)))
+                                    .desired_width(w)
+                                    .hint_text(hint),
+                            )
                         } else {
                             ui.add_enabled(
                                 editable,
@@ -359,6 +381,9 @@ impl DataGrid {
     }
 
     pub fn add_row(&mut self) {
+        if self.locked {
+            return;
+        }
         let n = self.columns.len();
         self.rows.push(GridRow {
             orig: vec![None; n],
@@ -378,6 +403,9 @@ impl DataGrid {
     }
 
     fn remove_rows(&mut self, rows: &[usize]) {
+        if self.locked {
+            return;
+        }
         let rows: Vec<usize> = rows.iter().copied().filter(|r| *r < self.rows.len()).collect();
         if rows.is_empty() {
             return;
@@ -581,7 +609,7 @@ impl DataGrid {
     }
 
     fn set_cell(&mut self, r: usize, c: usize, val: Option<String>) {
-        if self.readonly.get(c).copied().unwrap_or(false) {
+        if self.locked || self.readonly.get(c).copied().unwrap_or(false) {
             return;
         }
         if let Some(row) = self.rows.get_mut(r) {
@@ -822,6 +850,7 @@ impl DataGrid {
     ) -> Vec<GridAction> {
         let mut actions = Vec::new();
         let pg = self.pg;
+        let locked = self.locked;
         let row_h = 22.0;
         let hdr_h = 24.0;
         let num_w = 44.0;
@@ -1071,11 +1100,15 @@ impl DataGrid {
                                 ui.set_min_width(220.0);
                                 if !local {
                                     if ui
-                                        .button(if removed {
-                                            tr("Restaurar Registro")
-                                        } else {
-                                            tr("Eliminar Registro")
-                                        })
+                                        .add_enabled(
+                                            !locked,
+                                            egui::Button::new(if removed {
+                                                tr("Restaurar Registro")
+                                            } else {
+                                                tr("Eliminar Registro")
+                                            }),
+                                        )
+                                        .on_disabled_hover_text(tr("Deshabilitado en modo Solo lectura"))
                                         .clicked()
                                     {
                                         remove_req = Some(r);
@@ -1194,7 +1227,7 @@ impl DataGrid {
                                 if resp.double_clicked() {
                                     start_edit = Some((r, c));
                                 }
-                                let editable = !self.readonly[c] && !removed;
+                                let editable = !self.locked && !self.readonly[c] && !removed;
                                 let col_name = self.columns[c].clone();
                                 let col_key = self.order_key(c);
                                 if self.local {
@@ -1271,11 +1304,15 @@ impl DataGrid {
                                     }
                                     ui.separator();
                                     if ui
-                                        .button(if removed {
-                                            tr("Restaurar Registro")
-                                        } else {
-                                            tr("Eliminar Registro")
-                                        })
+                                        .add_enabled(
+                                            !locked,
+                                            egui::Button::new(if removed {
+                                                tr("Restaurar Registro")
+                                            } else {
+                                                tr("Eliminar Registro")
+                                            }),
+                                        )
+                                        .on_disabled_hover_text(tr("Deshabilitado en modo Solo lectura"))
                                         .clicked()
                                     {
                                         remove_req = Some(r);
@@ -1497,7 +1534,7 @@ impl DataGrid {
                 self.remove_rows(&[r]);
             }
         }
-        if let Some((r, c)) = start_edit.filter(|_| !self.local) {
+        if let Some((r, c)) = start_edit.filter(|_| !self.local && !self.locked) {
             if !self.readonly[c] && !self.rows[r].removed {
                 if !self.is_selected(r, c) {
                     self.set_cursor(r, c, false);

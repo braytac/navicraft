@@ -7,6 +7,7 @@ mod settings;
 mod fileio;
 mod i18n;
 mod pg;
+mod readonly;
 mod transfer;
 mod users;
 mod icons;

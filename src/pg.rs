@@ -133,8 +133,21 @@ pub fn connect(cfg: &ConnectionConfig, host: &str, port: u16) -> Result<(PgHub, 
     base.host(if host.is_empty() { "localhost" } else { host })
         .port(port)
         .user(cfg.username.trim())
-        .connect_timeout(Duration::from_secs(cfg.timeout_secs.max(3) as u64))
         .application_name("navicraft");
+    if let Some(t) = cfg.connect_timeout() {
+        base.connect_timeout(t);
+    }
+    if let Some(secs) = cfg.keepalive() {
+        base.keepalives(true).keepalives_idle(Duration::from_secs(secs));
+    }
+    if let Some(t) = cfg.read_timeout() {
+        // No socket read timeout in the client: the server cancels the statement.
+        base.options(&format!("-c statement_timeout={}", t.as_millis()));
+    }
+    #[cfg(target_os = "linux")]
+    if let Some(t) = cfg.write_timeout() {
+        base.tcp_user_timeout(t);
+    }
     if !cfg.password.is_empty() {
         base.password(cfg.password.as_str());
     }
@@ -486,7 +499,7 @@ fn qr_err(start: Instant, msg: String) -> QueryResult {
     }
 }
 
-pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
+pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str, read_only: bool) -> QueryResult {
     let start = Instant::now();
     if sql.trim().is_empty() {
         return qr_err(start, tr("No hay sentencias SQL para ejecutar.").into());
@@ -499,7 +512,20 @@ pub fn execute_sql(hub: &PgHub, db: Option<&str>, sql: &str) -> QueryResult {
         Ok(g) => g,
         Err(_) => return qr_err(start, tr("Conexión bloqueada").into()),
     };
-    let msgs = match c.simple_query(sql) {
+    // Read-only connection: every transaction of the session is read only
+    // while the script runs, so the server refuses any change.
+    if read_only {
+        if let Err(e) = c.simple_query("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY") {
+            return qr_err(start, tf!("Error SQL: {}", err_text(&e)));
+        }
+    }
+    let run = c.simple_query(sql);
+    if read_only {
+        // A transaction left open (or aborted) by the script is undone first.
+        let _ = c.simple_query("ROLLBACK");
+        let _ = c.simple_query("SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE");
+    }
+    let msgs = match run {
         Ok(m) => m,
         Err(e) => return qr_err(start, tf!("Error SQL: {}", err_text(&e))),
     };

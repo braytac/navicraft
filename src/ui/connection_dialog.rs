@@ -54,6 +54,10 @@ pub struct ConnectionDialog {
     pub port_text: String,
     pub ssh_port_text: String,
     pub timeout_text: String,
+    keepalive_text: String,
+    read_timeout_text: String,
+    write_timeout_text: String,
+    sessions_text: String,
     pub active_tab: DialogTab,
     ssh_config_hosts: Vec<SshHostEntry>,
     ssh_keys: Vec<PathBuf>,
@@ -77,6 +81,10 @@ impl ConnectionDialog {
         let port_text = initial.port.to_string();
         let ssh_port_text = initial.ssh.port.to_string();
         let timeout_text = initial.timeout_secs.to_string();
+        let keepalive_text = initial.keepalive_secs.to_string();
+        let read_timeout_text = initial.read_timeout_secs.to_string();
+        let write_timeout_text = initial.write_timeout_secs.to_string();
+        let sessions_text = initial.max_sessions.to_string();
         let key_picker_dir = ssh::ssh_dir();
         let mut dlg = Self {
             is_edit,
@@ -84,6 +92,10 @@ impl ConnectionDialog {
             port_text,
             ssh_port_text,
             timeout_text,
+            keepalive_text,
+            read_timeout_text,
+            write_timeout_text,
+            sessions_text,
             active_tab: DialogTab::General,
             ssh_config_hosts,
             ssh_keys,
@@ -143,6 +155,18 @@ impl ConnectionDialog {
         }
         if let Ok(t) = self.timeout_text.trim().parse::<u32>() {
             self.draft.timeout_secs = t.max(2);
+        }
+        if let Ok(t) = self.keepalive_text.trim().parse::<u32>() {
+            self.draft.keepalive_secs = t.max(5);
+        }
+        if let Ok(t) = self.read_timeout_text.trim().parse::<u32>() {
+            self.draft.read_timeout_secs = t.max(1);
+        }
+        if let Ok(t) = self.write_timeout_text.trim().parse::<u32>() {
+            self.draft.write_timeout_secs = t.max(1);
+        }
+        if let Ok(t) = self.sessions_text.trim().parse::<u32>() {
+            self.draft.max_sessions = t.max(1);
         }
     }
 
@@ -750,28 +774,68 @@ impl ConnectionDialog {
 
     fn ui_advanced_tab(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
+        let pg = self.draft.engine == DbEngine::Postgres;
+        // A check box and, beside it, the value it turns on.
+        fn check_value(ui: &mut egui::Ui, on: &mut bool, label: &str, text: &mut String, width: f32) {
+            ui.checkbox(on, label);
+            ui.add_enabled(*on, egui::TextEdit::singleline(text).desired_width(width));
+            ui.end_row();
+        }
         egui::Grid::new("advanced_form_grid")
             .num_columns(2)
-            .spacing([14.0, 10.0])
+            .spacing([14.0, 9.0])
             .show(ui, |ui| {
-                ui.label(tr("Tiempo de espera (seg):"));
-                ui.add(egui::TextEdit::singleline(&mut self.timeout_text).desired_width(80.0));
+                ui.label(tr("Conjunto de caracteres del lado del cliente:"));
+                ui.add_enabled_ui(!pg, |ui| {
+                    ComboBox::from_id_salt("charset_combo")
+                        .selected_text(&self.draft.charset)
+                        .width(160.0)
+                        .show_ui(ui, |ui| {
+                            for cs in ["utf8mb4", "utf8", "latin1", "ascii"] {
+                                if ui.selectable_label(self.draft.charset == cs, cs).clicked() {
+                                    self.draft.charset = cs.to_string();
+                                }
+                            }
+                        });
+                });
                 ui.end_row();
 
-                ui.label(tr("Juego de caracteres:"));
-                ComboBox::from_id_salt("charset_combo")
-                    .selected_text(&self.draft.charset)
-                    .width(160.0)
-                    .show_ui(ui, |ui| {
-                        for cs in ["utf8mb4", "utf8", "latin1", "ascii"] {
-                            if ui
-                                .selectable_label(self.draft.charset == cs, cs)
-                                .clicked()
-                            {
-                                self.draft.charset = cs.to_string();
-                            }
-                        }
-                    });
+                check_value(ui, &mut self.draft.keepalive_enabled, tr("Mantener el Intervalo (seg):"), &mut self.keepalive_text, 80.0);
+                check_value(ui, &mut self.draft.connect_timeout_enabled, tr("Tiempo de espera de conexión (seg):"), &mut self.timeout_text, 80.0);
+                check_value(ui, &mut self.draft.read_timeout_enabled, tr("Tiempo de espera de lectura (seg):"), &mut self.read_timeout_text, 80.0);
+                check_value(ui, &mut self.draft.write_timeout_enabled, tr("Tiempo de espera de escritura (seg):"), &mut self.write_timeout_text, 80.0);
+
+                ui.add_enabled_ui(!pg, |ui| {
+                    ui.checkbox(&mut self.draft.use_compression, tr("Usar Compresión"))
+                        .on_disabled_hover_text(tr("Solo para MySQL / MariaDB"));
+                });
+                ui.end_row();
+
+                ui.checkbox(&mut self.draft.auto_connect, tr("Conexión automática"))
+                    .on_hover_text(tr("Abre esta conexión al iniciar navicraft"));
+                ui.end_row();
+
+                let socket_ok = !pg && !self.draft.ssh.enabled;
+                ui.add_enabled_ui(socket_ok, |ui| {
+                    ui.checkbox(&mut self.draft.use_socket, tr("Usar canalizaciones con nombre, Socket:"))
+                        .on_disabled_hover_text(tr("Solo para MySQL / MariaDB sin túnel SSH"));
+                });
+                ui.add_enabled(
+                    socket_ok && self.draft.use_socket,
+                    egui::TextEdit::singleline(&mut self.draft.socket_path)
+                        .desired_width(220.0)
+                        .hint_text("/run/mysqld/mysqld.sock"),
+                );
+                ui.end_row();
+
+                ui.add_enabled_ui(!pg, |ui| {
+                    ui.checkbox(&mut self.draft.limit_sessions, tr("Limitar las sesiones de conexión:"))
+                        .on_disabled_hover_text(tr("Solo para MySQL / MariaDB"));
+                });
+                ui.add_enabled(
+                    !pg && self.draft.limit_sessions,
+                    egui::TextEdit::singleline(&mut self.sessions_text).desired_width(80.0),
+                );
                 ui.end_row();
 
                 ui.label(tr("Hosts SSH confiados:"));
@@ -781,6 +845,12 @@ impl ConnectionDialog {
                 );
                 ui.end_row();
             });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new(tr("Los cambios se aplican la próxima vez que se abra la conexión."))
+                .size(11.5)
+                .color(theme::TEXT_MUTED()),
+        );
     }
 
     fn ui_databases_tab(&mut self, ui: &mut egui::Ui) {

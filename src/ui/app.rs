@@ -125,6 +125,10 @@ enum TreeAction {
     SelectItem(String, String, ObjectKind, String, bool),
     Obj(String, String, ObjAction),
     Connect(String),
+    /// Opens the connection in read-only mode (Shift+double click).
+    ConnectReadOnly(String),
+    /// Switches an open connection to read-only (true) or read/write (false).
+    SetReadOnly(String, bool),
     Disconnect(String),
     Reconnect(String),
     EditConn(usize),
@@ -496,6 +500,14 @@ pub struct NavicraftApp {
     accounts_error: Option<String>,
     /// Users list shows roles instead of users.
     show_roles: bool,
+    /// Open connections in "Solo lectura" mode (for this session only).
+    read_only: HashSet<String>,
+    /// When each connection with keep-alive was last pinged (egui time).
+    last_ping: HashMap<String, f64>,
+    /// Ayuda → Atajos de teclado.
+    show_shortcuts: bool,
+    /// "Conexión automática" already done at start.
+    auto_connected: bool,
     /// `--demo <escena>` driver (README pictures).
     demo: Option<demo::Demo>,
 }
@@ -603,6 +615,10 @@ impl NavicraftApp {
             accounts_loading: HashSet::new(),
             accounts_error: None,
             show_roles: false,
+            read_only: HashSet::new(),
+            last_ping: HashMap::new(),
+            show_shortcuts: false,
+            auto_connected: false,
             demo: demo::Demo::from_args(),
         };
         // `--show-options` opens Herramientas → Opciones at start (used for previews).
@@ -618,6 +634,86 @@ impl NavicraftApp {
     fn set_status(&mut self, msg: impl Into<String>, is_error: bool) {
         self.status_message = msg.into();
         self.status_is_error = is_error;
+    }
+
+    /// Whether a connection is open in "Solo lectura" mode.
+    fn is_ro(&self, conn_id: &str) -> bool {
+        self.read_only.contains(conn_id)
+    }
+
+    /// Switches an open connection between read-only and read/write, in
+    /// place: tabs, queries and grids stay as they are (the check happens
+    /// each time something is about to be written).
+    fn set_read_only(&mut self, conn_id: &str, on: bool) {
+        let name = self.conn_name(conn_id);
+        if on {
+            self.read_only.insert(conn_id.to_string());
+            self.set_status(tf!("Conexión «{}» en modo Solo lectura.", name), false);
+        } else if self.read_only.remove(conn_id) {
+            self.set_status(tf!("Conexión «{}» cambiada a Lectura/Escritura.", name), false);
+        }
+    }
+
+    /// Last line of defence: refuses (with a message) any write on a
+    /// read-only connection. True when refused.
+    fn deny_ro(&mut self, conn_id: &str) -> bool {
+        if !self.is_ro(conn_id) {
+            return false;
+        }
+        let name = self.conn_name(conn_id);
+        self.set_status(tf!("Operación no permitida: la conexión «{}» está en modo Solo lectura.", name), true);
+        true
+    }
+
+    /// Connection of a workspace tab (None for "Objetos" and queries without one).
+    fn tab_conn(&self, tab_id: usize) -> Option<String> {
+        match self.tabs.iter().find(|t| t.key_id() == tab_id)? {
+            WorkspaceTab::TableData { conn_id, .. }
+            | WorkspaceTab::TableDesign { conn_id, .. }
+            | WorkspaceTab::ObjectEditor { conn_id, .. } => Some(conn_id.clone()),
+            WorkspaceTab::SqlQuery { conn_id, .. } => conn_id.clone(),
+            WorkspaceTab::Account { ed, .. } => Some(ed.conn_id.clone()),
+            WorkspaceTab::Objects => None,
+        }
+    }
+
+    /// Orange "Solo lectura" bar shown over the objects list and the tabs of
+    /// a read-only connection, with the button that switches it to read/write.
+    fn ui_ro_banner(&mut self, ui: &mut egui::Ui, conn_id: &str) {
+        let mut switch = false;
+        Frame::none()
+            .fill(theme::RO_BANNER_BG())
+            .stroke(Stroke::new(1.0, theme::RO_BORDER()))
+            .inner_margin(Margin::symmetric(8.0, 4.0))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(14.0, 16.0), Sense::hover());
+                    draw_lock(ui.painter(), r.center(), 1.0, theme::RO_ICON());
+                    ui.label(RichText::new(tr("(Solo lectura)")).size(12.0).strong().color(theme::RO_TEXT()));
+                    ui.label(
+                        RichText::new(tr("Modo Solo lectura activo · Las escrituras están bloqueadas (INSERT, UPDATE, DELETE, DDL)"))
+                            .size(11.5)
+                            .color(theme::RO_TEXT()),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(tr("Cambiar a Lectura/Escritura")).size(11.5).color(theme::RO_TEXT()))
+                                    .fill(theme::RO_TINT())
+                                    .stroke(Stroke::new(1.0, theme::RO_BORDER())),
+                            )
+                            .on_hover_text(tr("Permite escribir en esta conexión sin reconectar; lo que tienes abierto se conserva"))
+                            .clicked()
+                        {
+                            switch = true;
+                        }
+                    });
+                });
+            });
+        if switch {
+            self.set_read_only(conn_id, false);
+        }
     }
 
     fn open_new_connection_dialog(&mut self) {
@@ -658,6 +754,8 @@ impl NavicraftApp {
 
     fn disconnect_conn(&mut self, conn_id: &str) {
         self.active.remove(conn_id);
+        self.read_only.remove(conn_id);
+        self.last_ping.remove(conn_id);
         self.expanded_conns.remove(conn_id);
         if self.selected_conn_id.as_deref() == Some(conn_id) {
             self.selected_db = None;
@@ -948,12 +1046,16 @@ impl NavicraftApp {
                     connecting: self.connecting_conns.contains(&c.id),
                     version: st.map(|s| s.conn.server_version.clone()).unwrap_or_default(),
                     databases: st.map(|s| s.databases.clone()).unwrap_or_default(),
+                    read_only: self.read_only.contains(&c.id),
                 }
             })
             .collect()
     }
 
     fn open_import_wizard(&mut self, conn_id: &str, db: &str, table: Option<String>) {
+        if self.deny_ro(conn_id) {
+            return;
+        }
         let tables: Vec<String> = self
             .active
             .get(conn_id)
@@ -1086,6 +1188,9 @@ impl NavicraftApp {
             self.set_status(tr("No hay tablas copiadas."), true);
             return;
         };
+        if self.deny_ro(conn_id) {
+            return;
+        }
         if clip.conn_id != conn_id {
             // Between connections: open the data transfer dialog.
             let mut dlg = TransferDialog::new(&clip.conn_id, &clip.db, conn_id, db_name, clip.tables.clone(), with_data);
@@ -1125,6 +1230,8 @@ impl NavicraftApp {
                         tables: pairs,
                         opts: transfer::TransferOptions {
                             create_records: with_data,
+                            // Free names: nothing of the target is replaced.
+                            drop_target_first: false,
                             ..Default::default()
                         },
                         cancel: Default::default(),
@@ -1266,6 +1373,10 @@ impl NavicraftApp {
                         w.done = Some(Err(tr("La conexión no está abierta.").into()));
                         return;
                     };
+                    if self.read_only.contains(&w.conn_id) {
+                        w.done = Some(Err(tr("La conexión está en modo Solo lectura.").into()));
+                        return;
+                    }
                     let job = transfer::ImportJob {
                         table: w.target_table(),
                         new_table: w.new_table,
@@ -1485,6 +1596,11 @@ impl NavicraftApp {
                         t.done = Some(Err(tr("La conexión de destino no está abierta.").into()));
                         return;
                     };
+                    if self.read_only.contains(&t.dst_conn) {
+                        t.running = false;
+                        t.done = Some(Err(tr("La conexión de destino está en modo Solo lectura.").into()));
+                        return;
+                    }
                     let (sd, dd) = (src.dialect(), dst.dialect());
                     let case = t.opts.name_case;
                     let job = transfer::TransferJob {
@@ -1573,6 +1689,9 @@ impl NavicraftApp {
         ok_msg: String,
         after: AfterJob,
     ) {
+        if self.deny_ro(conn_id) {
+            return;
+        }
         let Some(pool) = self.pool_of(conn_id) else {
             self.set_status(tr("La conexión no está abierta."), true);
             return;
@@ -1592,6 +1711,9 @@ impl NavicraftApp {
     }
 
     fn drop_tables_job(&mut self, ctx: &egui::Context, conn_id: &str, db: String, tables: Vec<String>, ok_msg: String) {
+        if self.deny_ro(conn_id) {
+            return;
+        }
         let Some(pool) = self.pool_of(conn_id) else {
             self.set_status(tr("La conexión no está abierta."), true);
             return;
@@ -1670,6 +1792,9 @@ impl NavicraftApp {
     }
 
     fn save_data_tab(&mut self, ctx: &egui::Context, tab_id: usize) {
+        if self.tab_conn(tab_id).is_some_and(|c| self.deny_ro(&c)) {
+            return;
+        }
         let Some(WorkspaceTab::TableData {
             conn_id,
             db,
@@ -1711,6 +1836,9 @@ impl NavicraftApp {
     }
 
     fn save_design_tab(&mut self, ctx: &egui::Context, tab_id: usize) {
+        if self.tab_conn(tab_id).is_some_and(|c| self.deny_ro(&c)) {
+            return;
+        }
         let Some(WorkspaceTab::TableDesign {
             conn_id,
             db,
@@ -1760,6 +1888,18 @@ impl NavicraftApp {
     }
 
     fn handle_tree_action(&mut self, ctx: &egui::Context, action: TreeAction) {
+        let writes_on = match &action {
+            TreeAction::NewDb(id)
+            | TreeAction::EditDb(id, _)
+            | TreeAction::DropDb(id, _)
+            | TreeAction::RunSqlFile(id, _)
+            | TreeAction::Paste(id, _, _) => Some(id.clone()),
+            TreeAction::Obj(id, _, a) if obj_action_writes(a) => Some(id.clone()),
+            _ => None,
+        };
+        if writes_on.is_some_and(|id| self.deny_ro(&id)) {
+            return;
+        }
         match action {
             TreeAction::ToggleConn(id) => {
                 self.selected_conn_id = Some(id.clone());
@@ -1842,10 +1982,31 @@ impl NavicraftApp {
                 self.selected_db = Some(d);
                 self.handle_obj_action(ctx, a);
             }
-            TreeAction::Connect(id) => self.start_connect(ctx, &id),
+            TreeAction::Connect(id) => {
+                if !self.active.contains_key(&id) {
+                    self.read_only.remove(&id);
+                }
+                self.start_connect(ctx, &id);
+            }
+            TreeAction::ConnectReadOnly(id) => {
+                if self.active.contains_key(&id) {
+                    self.set_read_only(&id, true);
+                } else if !self.connecting_conns.contains(&id) {
+                    self.read_only.insert(id.clone());
+                    self.selected_conn_id = Some(id.clone());
+                    self.tree_level = 0;
+                    self.start_connect(ctx, &id);
+                }
+            }
+            TreeAction::SetReadOnly(id, on) => self.set_read_only(&id, on),
             TreeAction::Disconnect(id) => self.disconnect_conn(&id),
             TreeAction::Reconnect(id) => {
+                // Reconnecting keeps the mode.
+                let ro = self.is_ro(&id);
                 self.disconnect_conn(&id);
+                if ro {
+                    self.read_only.insert(id.clone());
+                }
                 self.start_connect(ctx, &id);
             }
             TreeAction::EditConn(idx) => self.open_edit_connection_dialog(idx),
@@ -2140,13 +2301,24 @@ impl NavicraftApp {
         };
         draw_db_icon(p, Pos2::new(rect.left() + 14.0, rect.center().y), self.selected_db.is_some());
         let color = if active { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
-        p.with_clip_rect(rect.shrink(1.0)).text(
+        let placed = p.with_clip_rect(rect.shrink(1.0)).text(
             Pos2::new(rect.left() + 28.0, rect.center().y),
             egui::Align2::LEFT_CENTER,
             &place,
             egui::FontId::proportional(12.5),
             color,
         );
+        if self.selected_conn_id.as_deref().is_some_and(|c| self.is_ro(c)) {
+            let x = placed.right() + 14.0;
+            draw_lock(p, Pos2::new(x, rect.center().y - 0.5), 0.85, theme::RO_ICON());
+            p.with_clip_rect(rect.shrink(1.0)).text(
+                Pos2::new(x + 8.0, rect.center().y),
+                egui::Align2::LEFT_CENTER,
+                tr("(Solo lectura)"),
+                egui::FontId::proportional(12.0),
+                theme::RO_TEXT(),
+            );
+        }
         let tag = if active { tf!("{} · activo", side) } else { side.to_string() };
         p.text(
             Pos2::new(rect.right() - 8.0, rect.center().y),
@@ -2246,6 +2418,16 @@ impl NavicraftApp {
     }
 
     fn handle_obj_action(&mut self, ctx: &egui::Context, action: ObjAction) {
+        if obj_action_writes(&action) {
+            let target = if matches!(action, ObjAction::NewAccount(_) | ObjAction::DropAccount(_)) {
+                self.accounts_conn()
+            } else {
+                self.selected_conn_id.clone()
+            };
+            if target.is_some_and(|c| self.deny_ro(&c)) {
+                return;
+            }
+        }
         let action = match action {
             ObjAction::NewAccount(_)
             | ObjAction::EditAccount(_)
@@ -2303,6 +2485,9 @@ impl NavicraftApp {
                 };
                 if ocid == cid && odb == dbn {
                     self.set_status(tr("Los dos paneles muestran la misma base de datos."), true);
+                    return;
+                }
+                if self.deny_ro(&ocid) {
                     return;
                 }
                 let sel = self.selected_tables();
@@ -2649,6 +2834,21 @@ impl NavicraftApp {
             });
             return;
         };
+        let read_only = self.read_only.contains(&cid);
+        if read_only {
+            if let Some(what) = crate::readonly::first_write(sql, pool.dialect()) {
+                *result = Some(QueryResult {
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    affected_rows: 0,
+                    elapsed_ms: 0,
+                    message: format!("{}\n{}", tr(RO_DENIED), tf!("Sentencia rechazada: {}", what)),
+                    is_error: true,
+                });
+                *conn_id = Some(cid);
+                return;
+            }
+        }
         *conn_id = Some(cid);
         *running = true;
         let sql_text = sql.clone();
@@ -2656,7 +2856,7 @@ impl NavicraftApp {
         let tx = self.bg_tx.clone();
         let ctx_clone = ctx.clone();
         std::thread::spawn(move || {
-            let res = db::execute_sql(&pool, db_opt.as_deref(), &sql_text);
+            let res = db::execute_sql_ro(&pool, db_opt.as_deref(), &sql_text, read_only);
             let _ = tx.send(BackgroundEvent::QueryExecuted {
                 tab_id,
                 result: res,
@@ -2696,7 +2896,11 @@ impl NavicraftApp {
                             self.selected_object = None;
                             self.tree_level = 0;
                             self.expanded_conns.insert(conn_id.clone());
-                            self.set_status(tf!("Conectado ({})", ver), false);
+                            if self.is_ro(&conn_id) {
+                                self.set_status(tf!("Conectado ({}) · Solo lectura", ver), false);
+                            } else {
+                                self.set_status(tf!("Conectado ({})", ver), false);
+                            }
                             let mut changed = false;
                             if let Some(c) = self.connections.iter_mut().find(|c| c.id == conn_id) {
                                 if kind != models::ServerKind::Unknown && c.server_kind != kind {
@@ -2713,6 +2917,7 @@ impl NavicraftApp {
                             }
                         }
                         Err(err) => {
+                            self.read_only.remove(&conn_id);
                             self.set_status(err, true);
                         }
                     }
@@ -3168,6 +3373,10 @@ impl NavicraftApp {
                         }
                     });
                     ui.menu_button(tr("Ayuda"), |ui| {
+                        if menu_item(ui, true, tr("Atajos de teclado y ratón"), "F1") {
+                            self.show_shortcuts = true;
+                        }
+                        ui.separator();
                         if ui.button(tr("Acerca de navicraft")).clicked() {
                             self.show_about = true;
                             ui.close_menu();
@@ -3437,28 +3646,45 @@ impl NavicraftApp {
                     };
                     let kind = if cfg.is_postgres() { models::ServerKind::Postgres } else { cfg.server_kind };
                     let logos = self.server_logos.as_ref();
-                    let (resp, arrow) = tree_row(ui, 0, true, is_expanded, selected, &label, |p, c| {
+                    let ro = self.read_only.contains(&id);
+                    let (resp, arrow) = tree_row_ro(ui, 0, true, is_expanded, selected, &label, ro, |p, c| {
                         icons::draw_server_icon(p, c, is_connected, kind, logos);
                     });
                     let resp = resp.on_hover_text(format!(
-                        "{} · {}:{}",
+                        "{} · {}:{}{}",
                         kind.label(),
                         cfg.host,
-                        cfg.port
+                        cfg.port,
+                        if ro { format!(" · {}", tr("Solo lectura")) } else { String::new() }
                     ));
-                    if arrow || resp.double_clicked() {
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    if resp.double_clicked() && shift && !is_connected {
+                        act = Some(TreeAction::ConnectReadOnly(id.clone()));
+                    } else if arrow || resp.double_clicked() {
                         act = Some(TreeAction::ToggleConn(id.clone()));
                     } else if resp.clicked() || resp.secondary_clicked() {
                         act = Some(TreeAction::SelectConn(id.clone()));
                     }
                     resp.context_menu(|ui| {
-                        ui.set_min_width(230.0);
+                        ui.set_min_width(260.0);
                         if is_connected {
                             if menu_item(ui, true, tr("Cerrar Conexión"), "Ctrl+Shift+T") {
                                 act = Some(TreeAction::Disconnect(id.clone()));
                             }
-                        } else if menu_item(ui, !is_connecting, tr("Abrir Conexión"), "") {
-                            act = Some(TreeAction::Connect(id.clone()));
+                            if ro {
+                                if menu_item(ui, true, tr("Cambiar a Lectura/Escritura"), "") {
+                                    act = Some(TreeAction::SetReadOnly(id.clone(), false));
+                                }
+                            } else if lock_menu_item(ui, true, tr("Cambiar a Solo lectura"), "") {
+                                act = Some(TreeAction::SetReadOnly(id.clone(), true));
+                            }
+                        } else {
+                            if menu_item(ui, !is_connecting, tr("Abrir Conexión"), "") {
+                                act = Some(TreeAction::Connect(id.clone()));
+                            }
+                            if lock_menu_item(ui, !is_connecting, tr("Abrir (Solo lectura)"), tr("Shift+doble clic")) {
+                                act = Some(TreeAction::ConnectReadOnly(id.clone()));
+                            }
                         }
                         ui.separator();
                         if menu_item(ui, true, tr("Editar Conexión"), "") {
@@ -3474,14 +3700,14 @@ impl NavicraftApp {
                             act = Some(TreeAction::DuplicateConn(idx));
                         }
                         ui.separator();
-                        if menu_item(ui, is_connected, tr("Nueva Base de datos"), "") {
+                        if menu_item_w(ui, is_connected, ro, tr("Nueva Base de datos"), "") {
                             act = Some(TreeAction::NewDb(id.clone()));
                         }
                         if menu_item(ui, is_connected, tr("Nueva Consulta"), "Ctrl+Q") {
                             act = Some(TreeAction::NewQuery(id.clone(), None));
                         }
                         ui.separator();
-                        if menu_item(ui, is_connected, tr("Ejecutar Archivo SQL..."), "") {
+                        if menu_item_w(ui, is_connected, ro, tr("Ejecutar Archivo SQL..."), "") {
                             act = Some(TreeAction::RunSqlFile(id.clone(), None));
                         }
                         if menu_item(ui, is_connected, tr("Recargar (reconectar)"), "") {
@@ -3526,34 +3752,34 @@ impl NavicraftApp {
                                 act = Some(TreeAction::OpenDbInPane(id.clone(), d.clone(), 1));
                             }
                             ui.separator();
-                            if menu_item(ui, true, tr("Editar Base de Datos"), "") {
+                            if menu_item_w(ui, true, ro, tr("Editar Base de Datos"), "") {
                                 act = Some(TreeAction::EditDb(id.clone(), d.clone()));
                             }
-                            if menu_item(ui, true, tr("Nueva Base de datos"), "") {
+                            if menu_item_w(ui, true, ro, tr("Nueva Base de datos"), "") {
                                 act = Some(TreeAction::NewDb(id.clone()));
                             }
-                            if menu_item(ui, true, tr("Eliminar Base de datos"), "Del") {
+                            if menu_item_w(ui, true, ro, tr("Eliminar Base de datos"), "Del") {
                                 act = Some(TreeAction::DropDb(id.clone(), d.clone()));
                             }
                             ui.separator();
-                            if menu_item(ui, true, tr("Nueva Tabla"), "") {
+                            if menu_item_w(ui, true, ro, tr("Nueva Tabla"), "") {
                                 act = Some(TreeAction::Obj(id.clone(), d.clone(), ObjAction::NewTable));
                             }
-                            if menu_item(ui, true, tr("Nueva Vista"), "") {
+                            if menu_item_w(ui, true, ro, tr("Nueva Vista"), "") {
                                 act = Some(TreeAction::Obj(id.clone(), d.clone(), ObjAction::NewObject("VIEW")));
                             }
                             if menu_item(ui, true, tr("Nueva Consulta"), "Ctrl+Q") {
                                 act = Some(TreeAction::NewQuery(id.clone(), Some(d.clone())));
                             }
                             ui.separator();
-                            if menu_item(ui, can_paste, tr("Pegar solo estructura"), "") {
+                            if menu_item_w(ui, can_paste, ro, tr("Pegar solo estructura"), "") {
                                 act = Some(TreeAction::Paste(id.clone(), d.clone(), false));
                             }
-                            if menu_item(ui, can_paste, tr("Pegar estructura y datos"), "") {
+                            if menu_item_w(ui, can_paste, ro, tr("Pegar estructura y datos"), "") {
                                 act = Some(TreeAction::Paste(id.clone(), d.clone(), true));
                             }
                             ui.separator();
-                            if menu_item(ui, true, tr("Ejecutar Archivo SQL..."), "") {
+                            if menu_item_w(ui, true, ro, tr("Ejecutar Archivo SQL..."), "") {
                                 act = Some(TreeAction::RunSqlFile(id.clone(), Some(d.clone())));
                             }
                             if menu_item(ui, true, tr("Archivo de volcado SQL..."), "") {
@@ -3588,7 +3814,7 @@ impl NavicraftApp {
                                 act = Some(TreeAction::SelectCat(id.clone(), d.clone(), cat));
                             }
                             resp.context_menu(|ui| {
-                                if let Some(a) = object_menu(ui, cat, None, "", can_paste, conn_pg) {
+                                if let Some(a) = object_menu(ui, cat, None, "", can_paste, conn_pg, ro) {
                                     act = Some(TreeAction::Obj(id.clone(), d.clone(), a));
                                 }
                             });
@@ -3620,7 +3846,7 @@ impl NavicraftApp {
                                     ));
                                 }
                                 resp.context_menu(|ui| {
-                                    if let Some(a) = object_menu(ui, cat, Some(&name), sub, can_paste, conn_pg) {
+                                    if let Some(a) = object_menu(ui, cat, Some(&name), sub, can_paste, conn_pg, ro) {
                                         act = Some(TreeAction::Obj(id.clone(), d.clone(), a));
                                     }
                                 });
@@ -3754,6 +3980,9 @@ impl NavicraftApp {
                     0 => self.ui_objects_area(ui, ctx),
                     _ => {
                         let tab_id = self.tabs[idx].key_id();
+                        if let Some(c) = self.tab_conn(tab_id).filter(|c| self.is_ro(c)) {
+                            self.ui_ro_banner(ui, &c);
+                        }
                         if matches!(self.tabs[idx], WorkspaceTab::TableData { .. }) {
                             self.ui_table_data_tab(ui, ctx, tab_id);
                         } else if matches!(self.tabs[idx], WorkspaceTab::TableDesign { .. }) {
@@ -3771,6 +4000,16 @@ impl NavicraftApp {
     }
 
     fn ui_objects_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let ro_conn = if self.active_kind == ObjectKind::User {
+            self.accounts_conn()
+        } else {
+            self.selected_conn_id.clone()
+        }
+        .filter(|c| self.active.contains_key(c) && self.is_ro(c));
+        if let Some(c) = &ro_conn {
+            self.ui_ro_banner(ui, c);
+        }
+        let ro = ro_conn.is_some();
         let has_db = self.current_db_objects().is_some();
         let kind = self.active_kind;
         let sel = self.selected_object.clone();
@@ -3804,13 +4043,13 @@ impl NavicraftApp {
                             if action_button(ui, has_sel, 1, tr("Diseñar Tabla")).clicked() {
                                 action = Some(ObjAction::Design(s()));
                             }
-                            if action_button(ui, has_db, 2, tr("Nueva Tabla")).clicked() {
+                            if action_button_w(ui, has_db, ro, 2, tr("Nueva Tabla")).clicked() {
                                 action = Some(ObjAction::NewTable);
                             }
-                            if action_button(ui, has_sel, 3, tr("Eliminar Tabla")).clicked() {
+                            if action_button_w(ui, has_sel, ro, 3, tr("Eliminar Tabla")).clicked() {
                                 action = Some(ObjAction::Drop(s()));
                             }
-                            if action_button(ui, has_db, 4, tr("Asistente de Importación")).clicked() {
+                            if action_button_w(ui, has_db, ro, 4, tr("Asistente de Importación")).clicked() {
                                 action = Some(ObjAction::Import);
                             }
                             if action_button(ui, has_sel, 5, tr("Asistente de Exportación")).clicked() {
@@ -3824,10 +4063,10 @@ impl NavicraftApp {
                             if action_button(ui, has_sel, 1, tr("Diseñar Vista")).clicked() {
                                 action = Some(ObjAction::EditObject("VIEW", s()));
                             }
-                            if action_button(ui, has_db, 2, tr("Nueva Vista")).clicked() {
+                            if action_button_w(ui, has_db, ro, 2, tr("Nueva Vista")).clicked() {
                                 action = Some(ObjAction::NewObject("VIEW"));
                             }
-                            if action_button(ui, has_sel, 3, tr("Eliminar Vista")).clicked() {
+                            if action_button_w(ui, has_sel, ro, 3, tr("Eliminar Vista")).clicked() {
                                 action = Some(ObjAction::DropObject("VIEW", s()));
                             }
                             if action_button(ui, has_sel, 5, tr("Asistente de Exportación")).clicked() {
@@ -3841,13 +4080,13 @@ impl NavicraftApp {
                             if action_button(ui, has_sel, 1, tr("Diseñar Función")).clicked() {
                                 action = Some(ObjAction::EditObject(sel_sub, s()));
                             }
-                            if action_button(ui, has_db, 2, tr("Nueva Función")).clicked() {
+                            if action_button_w(ui, has_db, ro, 2, tr("Nueva Función")).clicked() {
                                 action = Some(ObjAction::NewObject("FUNCTION"));
                             }
-                            if action_button(ui, has_db, 2, tr("Nuevo Procedimiento")).clicked() {
+                            if action_button_w(ui, has_db, ro, 2, tr("Nuevo Procedimiento")).clicked() {
                                 action = Some(ObjAction::NewObject("PROCEDURE"));
                             }
-                            if action_button(ui, has_sel, 3, tr("Eliminar Función")).clicked() {
+                            if action_button_w(ui, has_sel, ro, 3, tr("Eliminar Función")).clicked() {
                                 action = Some(ObjAction::DropObject(sel_sub, s()));
                             }
                             if action_button(ui, has_sel, 14, tr("Ejecutar Función")).clicked() {
@@ -3861,10 +4100,10 @@ impl NavicraftApp {
                             if action_button(ui, has_sel, 1, tr("Diseñar Evento")).clicked() {
                                 action = Some(ObjAction::EditObject("EVENT", s()));
                             }
-                            if action_button(ui, has_db, 2, tr("Nuevo Evento")).clicked() {
+                            if action_button_w(ui, has_db, ro, 2, tr("Nuevo Evento")).clicked() {
                                 action = Some(ObjAction::NewObject("EVENT"));
                             }
-                            if action_button(ui, has_sel, 3, tr("Eliminar Evento")).clicked() {
+                            if action_button_w(ui, has_sel, ro, 3, tr("Eliminar Evento")).clicked() {
                                 action = Some(ObjAction::DropObject("EVENT", s()));
                             }
                         }
@@ -3872,10 +4111,10 @@ impl NavicraftApp {
                             if action_button(ui, has_sel, 1, tr("Ver / Editar Trigger")).clicked() {
                                 action = Some(ObjAction::EditObject("TRIGGER", s()));
                             }
-                            if action_button(ui, has_db, 2, tr("Nuevo Trigger")).clicked() {
+                            if action_button_w(ui, has_db, ro, 2, tr("Nuevo Trigger")).clicked() {
                                 action = Some(ObjAction::NewObject("TRIGGER"));
                             }
-                            if action_button(ui, has_sel, 3, tr("Eliminar Trigger")).clicked() {
+                            if action_button_w(ui, has_sel, ro, 3, tr("Eliminar Trigger")).clicked() {
                                 action = Some(ObjAction::DropObject("TRIGGER", s()));
                             }
                             if action_button(ui, has_sel, 0, tr("Diseñar Tabla")).clicked() {
@@ -3914,20 +4153,20 @@ impl NavicraftApp {
                                 if action_button(ui, has, 1, tr("Editar Usuario")).clicked() {
                                     action = Some(ObjAction::EditAccount(s()));
                                 }
-                                if action_button(ui, ok, 2, tr("Nuevo Usuario")).clicked() {
+                                if action_button_w(ui, ok, ro, 2, tr("Nuevo Usuario")).clicked() {
                                     action = Some(ObjAction::NewAccount(false));
                                 }
-                                if action_button(ui, has, 3, tr("Eliminar Usuario")).clicked() {
+                                if action_button_w(ui, has, ro, 3, tr("Eliminar Usuario")).clicked() {
                                     action = Some(ObjAction::DropAccount(s()));
                                 }
                             } else {
                                 if action_button(ui, has, 1, tr("Editar Rol")).clicked() {
                                     action = Some(ObjAction::EditAccount(s()));
                                 }
-                                if action_button(ui, ok && roles_ok, 2, tr("Nuevo Rol")).clicked() {
+                                if action_button_w(ui, ok && roles_ok, ro, 2, tr("Nuevo Rol")).clicked() {
                                     action = Some(ObjAction::NewAccount(true));
                                 }
-                                if action_button(ui, has, 3, tr("Eliminar Rol")).clicked() {
+                                if action_button_w(ui, has, ro, 3, tr("Eliminar Rol")).clicked() {
                                     action = Some(ObjAction::DropAccount(s()));
                                 }
                             }
@@ -4151,6 +4390,7 @@ impl NavicraftApp {
         let mut widths = columns::widths(ui, cols_id, &auto);
         let total_w: f32 = widths.iter().sum();
         let can_paste = self.table_clip.is_some();
+        let ro = self.selected_conn_id.as_deref().is_some_and(|c| self.is_ro(c));
         let pg = self
             .selected_conn_id
             .as_deref()
@@ -4201,7 +4441,7 @@ impl NavicraftApp {
                         action = Some(default_action(kind, name, sub));
                     }
                     resp.context_menu(|ui| {
-                        if let Some(a) = object_menu(ui, kind, Some(name), sub, can_paste, pg) {
+                        if let Some(a) = object_menu(ui, kind, Some(name), sub, can_paste, pg, ro) {
                             action = Some(a);
                         }
                     });
@@ -4216,7 +4456,7 @@ impl NavicraftApp {
                     self.selected_object = None;
                 }
                 rest_resp.context_menu(|ui| {
-                    if let Some(a) = object_menu(ui, kind, None, "", can_paste, pg) {
+                    if let Some(a) = object_menu(ui, kind, None, "", can_paste, pg, ro) {
                         action = Some(a);
                     }
                 });
@@ -4264,6 +4504,7 @@ impl NavicraftApp {
             }
         });
         let can_paste = self.table_clip.is_some();
+        let ro = self.selected_conn_id.as_deref().is_some_and(|c| self.is_ro(c));
         let pg = self
             .selected_conn_id
             .as_deref()
@@ -4315,6 +4556,11 @@ impl NavicraftApp {
         } else {
             None
         };
+        let other_ro = self
+            .other_pane
+            .as_ref()
+            .and_then(|p| p.conn_id.as_deref())
+            .is_some_and(|c| self.is_ro(c));
         // The titles stay above the rows while they scroll (sorting and
         // resizing columns work wherever the list is).
         let hdr_slot = header_slot(ui);
@@ -4397,16 +4643,16 @@ impl NavicraftApp {
                     }
                     let t = item.name.clone();
                     row_resp.context_menu(|ui| {
-                        if let Some(a) = object_menu(ui, ObjectKind::Table, Some(&t), "", can_paste, pg) {
+                        if let Some(a) = object_menu(ui, ObjectKind::Table, Some(&t), "", can_paste, pg, ro) {
                             action = Some(a);
                         }
                         if let Some(other) = &other_db {
                             ui.separator();
                             ui.label(RichText::new(tf!("Al otro panel ({})", other)).size(11.0).color(theme::TEXT_MUTED()));
-                            if menu_item(ui, true, tr("Copiar estructura y datos"), "") {
+                            if menu_item_w(ui, true, other_ro, tr("Copiar estructura y datos"), "") {
                                 action = Some(ObjAction::CopyToOtherPane(t.clone(), true));
                             }
-                            if menu_item(ui, true, tr("Copiar solo estructura"), "") {
+                            if menu_item_w(ui, true, other_ro, tr("Copiar solo estructura"), "") {
                                 action = Some(ObjAction::CopyToOtherPane(t.clone(), false));
                             }
                         }
@@ -4424,7 +4670,7 @@ impl NavicraftApp {
                 }
                 rest_resp.context_menu(|ui| {
                     if has_db {
-                        if let Some(a) = object_menu(ui, ObjectKind::Table, None, "", can_paste, pg) {
+                        if let Some(a) = object_menu(ui, ObjectKind::Table, None, "", can_paste, pg, ro) {
                             action = Some(a);
                         }
                     }
@@ -4765,6 +5011,7 @@ impl NavicraftApp {
             add_table: String::new(),
             loading,
             saving: false,
+            locked: false,
             error: None,
         };
         self.tabs.push(WorkspaceTab::Account { id, ed: Box::new(ed) });
@@ -4817,6 +5064,9 @@ impl NavicraftApp {
     }
 
     fn save_account_tab(&mut self, ctx: &egui::Context, tab_id: usize) {
+        if self.tab_conn(tab_id).is_some_and(|c| self.deny_ro(&c)) {
+            return;
+        }
         let Some(ed) = self.account_editor(tab_id) else { return };
         if ed.saving || ed.loading {
             return;
@@ -4871,7 +5121,9 @@ impl NavicraftApp {
     }
 
     fn ui_account_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab_id: usize) {
+        let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
         let Some(ed) = self.account_editor(tab_id) else { return };
+        ed.locked = ro;
         match ed.ui(ui, tab_id) {
             Some(EditorAction::Save) => self.save_account_tab(ctx, tab_id),
             Some(EditorAction::Reload) => self.reload_account_tab(ctx, tab_id),
@@ -5038,6 +5290,7 @@ impl NavicraftApp {
         let mut clipboard = self.clipboard.take();
         let keyboard = !self.modal_open();
         let form_view = self.table_form_view;
+        let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
 
         if let Some(WorkspaceTab::TableData {
             conn_id,
@@ -5056,6 +5309,9 @@ impl NavicraftApp {
             ..
         }) = self.tabs.iter_mut().find(|t| t.key_id() == tab_id)
         {
+            if let Some(g) = grid.as_mut() {
+                g.locked = ro;
+            }
             let dirty = grid.as_ref().map(|g| g.is_dirty()).unwrap_or(false);
             let mut want_reload = false;
             let mut want_goto: Option<bool> = None;
@@ -5075,7 +5331,7 @@ impl NavicraftApp {
                             *show_filter = true;
                         }
                         ui.separator();
-                        if action_button(ui, true, 4, tr("Importar")).clicked() {
+                        if action_button_w(ui, true, ro, 4, tr("Importar")).clicked() {
                             import = Some((conn_id.clone(), db.clone(), table.clone()));
                         }
                         if action_button(ui, true, 5, tr("Exportar")).clicked() {
@@ -5183,17 +5439,18 @@ impl NavicraftApp {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         let has_grid = grid.is_some();
                         let has_sel = grid.as_ref().and_then(|g| g.sel_row).is_some();
-                        if small_icon_button(ui, 0, has_grid, tr("Añadir registro")).clicked() {
+                        let ro_tip = |t: &str| if ro { format!("{t} · {}", tr(RO_TIP)) } else { t.to_string() };
+                        if small_icon_button(ui, 0, has_grid && !ro, &ro_tip(tr("Añadir registro"))).clicked() {
                             if let Some(g) = grid.as_mut() {
                                 g.add_row();
                             }
                         }
-                        if small_icon_button(ui, 1, has_sel, tr("Eliminar registro")).clicked() {
+                        if small_icon_button(ui, 1, has_sel && !ro, &ro_tip(tr("Eliminar registro"))).clicked() {
                             if let Some(g) = grid.as_mut() {
                                 g.remove_selected();
                             }
                         }
-                        if small_icon_button(ui, 2, dirty && !*saving, tr("Aplicar cambios (Ctrl+S)")).clicked() {
+                        if small_icon_button(ui, 2, dirty && !*saving && !ro, &ro_tip(tr("Aplicar cambios (Ctrl+S)"))).clicked() {
                             save = true;
                         }
                         if small_icon_button(ui, 3, dirty, tr("Descartar cambios")).clicked() {
@@ -5352,6 +5609,7 @@ impl NavicraftApp {
     }
 
     fn ui_table_design_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab_id: usize) {
+        let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
         let mut save = false;
         let mut reload = false;
         let mut want_cols: Option<(String, String)> = None;
@@ -5397,8 +5655,9 @@ impl NavicraftApp {
             let Some(ed) = edit.as_mut() else {
                 return;
             };
+            ed.locked = ro;
             let sql = ed.sql(db);
-            let has_sel = ed.sel.is_some();
+            let has_sel = ed.sel.is_some() && !ro;
 
             Frame::none()
                 .fill(theme::BG_PANEL())
@@ -5406,15 +5665,15 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if action_button(ui, sql.is_some() && !*saving, 8, tr("Guardar")).clicked() {
+                        if action_button_w(ui, sql.is_some() && !*saving, ro, 8, tr("Guardar")).clicked() {
                             save = true;
                         }
                         ui.separator();
-                        if action_button(ui, true, 2, tr("Añadir Campo")).clicked() {
+                        if action_button_w(ui, true, ro, 2, tr("Añadir Campo")).clicked() {
                             ed.apply(ColAction::Add);
                             *sub_tab = DesignSubTab::Columns;
                         }
-                        if action_button(ui, true, 9, tr("Insertar Campo")).clicked() {
+                        if action_button_w(ui, true, ro, 9, tr("Insertar Campo")).clicked() {
                             ed.apply(ColAction::Insert);
                             *sub_tab = DesignSubTab::Columns;
                         }
@@ -5443,21 +5702,30 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(tr("Nombre de tabla:"));
-                        ui.add(
-                            egui::TextEdit::singleline(&mut ed.table_name)
-                                .desired_width(200.0)
-                                .hint_text("nombre_de_tabla"),
-                        );
+                        if ro {
+                            ui.add(egui::TextEdit::singleline(&mut ed.table_name.as_str()).desired_width(200.0));
+                        } else {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut ed.table_name)
+                                    .desired_width(200.0)
+                                    .hint_text("nombre_de_tabla"),
+                            );
+                        }
                         if !ed.pg {
                             ui.label(tr("Motor:"));
-                            ComboBox::from_id_salt(("design_engine", tab_id))
-                                .selected_text(ed.engine.clone())
-                                .width(110.0)
-                                .show_ui(ui, |ui| {
-                                    for e in ["InnoDB", "MyISAM", "Aria", "MEMORY", "CSV", "ARCHIVE"] {
-                                        ui.selectable_value(&mut ed.engine, e.to_string(), e);
-                                    }
-                                });
+                            ui.add_enabled_ui(!ro, |ui| {
+                                ComboBox::from_id_salt(("design_engine", tab_id))
+                                    .selected_text(ed.engine.clone())
+                                    .width(110.0)
+                                    .show_ui(ui, |ui| {
+                                        for e in ["InnoDB", "MyISAM", "Aria", "MEMORY", "CSV", "ARCHIVE"] {
+                                            ui.selectable_value(&mut ed.engine, e.to_string(), e);
+                                        }
+                                    });
+                            });
+                        }
+                        if ro {
+                            ui.label(RichText::new(tr("Inspección: la estructura no se puede modificar en modo Solo lectura")).size(11.5).color(theme::RO_TEXT()));
                         }
                         if *saving {
                             ui.spinner();
@@ -5555,6 +5823,7 @@ impl NavicraftApp {
         let mut save_query: Option<bool> = None;
         let mut need_load: Option<(String, sql_complete::Need)> = None;
         let mut export_req: Option<(String, String, Vec<String>, Vec<Vec<Option<String>>>)> = None;
+        let mut switch_rw: Option<String> = None;
         let mut clipboard = self.clipboard.take();
         let keyboard = !self.modal_open();
 
@@ -5578,10 +5847,14 @@ impl NavicraftApp {
             .active
             .keys()
             .filter_map(|id| {
-                self.connections
-                    .iter()
-                    .find(|c| &c.id == id)
-                    .map(|c| (id.clone(), c.display_name().to_string()))
+                self.connections.iter().find(|c| &c.id == id).map(|c| {
+                    let name = if self.is_ro(id) {
+                        format!("{} ({})", c.display_name(), tr("Solo lectura"))
+                    } else {
+                        c.display_name().to_string()
+                    };
+                    (id.clone(), name)
+                })
             })
             .collect();
 
@@ -5799,6 +6072,20 @@ impl NavicraftApp {
                                 ui.separator();
                             }
                             ui.label(RichText::new(&res.message).size(12.0).color(color));
+                            if res.is_error && res.message.starts_with(tr(RO_DENIED)) {
+                                if let Some(c) = conn_id.clone() {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new(tr("Cambiar a Lectura/Escritura")).size(11.5).color(theme::RO_TEXT()))
+                                                .fill(theme::RO_TINT())
+                                                .stroke(Stroke::new(1.0, theme::RO_BORDER())),
+                                        )
+                                        .clicked()
+                                    {
+                                        switch_rw = Some(c);
+                                    }
+                                }
+                            }
                             if let Some(g) = grid.as_ref() {
                                 let sel = g.selection_label();
                                 if !sel.is_empty() {
@@ -5848,6 +6135,9 @@ impl NavicraftApp {
         }
         if let Some((c, d, cols, rows)) = export_req {
             self.export_wizard = Some(ExportWizard::for_rows(&c, &d, cols, rows));
+        }
+        if let Some(c) = switch_rw {
+            self.set_read_only(&c, false);
         }
         self.settings.query_editor_h = editor_h;
         if save_editor_h {
@@ -5911,6 +6201,27 @@ impl NavicraftApp {
                         RichText::new(format!("{count} {}", self.active_kind.plural_label()))
                             .size(12.0),
                     );
+                    // Connection in use (tab or tree) in read-only mode.
+                    let idx = self.active_tab_idx.min(self.tabs.len().saturating_sub(1));
+                    let cur = match idx {
+                        0 => self.selected_conn_id.clone(),
+                        _ => self.tab_conn(self.tabs[idx].key_id()),
+                    };
+                    if cur.is_some_and(|c| self.is_ro(&c)) {
+                        ui.separator();
+                        Frame::none()
+                            .fill(theme::RO_BANNER_BG())
+                            .stroke(Stroke::new(1.0, theme::RO_BORDER()))
+                            .rounding(3.0)
+                            .inner_margin(Margin::symmetric(5.0, 0.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 14.0), Sense::hover());
+                                    draw_lock(ui.painter(), r.center(), 0.75, theme::RO_ICON());
+                                    ui.label(RichText::new(tr("Solo lectura")).size(11.5).color(theme::RO_TEXT()));
+                                });
+                            });
+                    }
                     if !self.status_message.is_empty() {
                         ui.separator();
                         let color = if self.status_is_error {
@@ -6273,6 +6584,9 @@ impl NavicraftApp {
         self.ui_wizards(ctx);
 
         // About Modal
+        if self.show_shortcuts {
+            self.ui_shortcuts_window(ctx);
+        }
         if self.show_about {
             let mut open = true;
             egui::Window::new(tr("Acerca de navicraft"))
@@ -6292,6 +6606,190 @@ impl NavicraftApp {
             if !open {
                 self.show_about = false;
             }
+        }
+    }
+
+    /// Ayuda → Atajos de teclado y ratón.
+    fn ui_shortcuts_window(&mut self, ctx: &egui::Context) {
+        let keyboard: &[(&str, &[(&str, &str)])] = &[
+            (
+                n_("General"),
+                &[
+                    ("Ctrl+Q", n_("Nueva consulta")),
+                    ("Ctrl+S", n_("Guardar (datos, diseño, consulta, objeto o usuario)")),
+                    ("Ctrl+W", n_("Cerrar la pestaña")),
+                    ("Ctrl+Shift+W", n_("Cerrar todas las pestañas")),
+                    ("Ctrl+Shift+T", n_("Cerrar la conexión activa")),
+                    ("F5", n_("Actualizar")),
+                    ("F3", n_("Abrir / cerrar el panel doble")),
+                    ("F6", n_("Cambiar de panel (panel doble)")),
+                    ("F1", n_("Esta lista de atajos")),
+                ],
+            ),
+            (
+                n_("Lista de objetos"),
+                &[
+                    ("Enter", n_("Abrir la tabla / el objeto")),
+                    ("Ctrl+N", n_("Nueva tabla")),
+                    ("Ctrl+D", n_("Diseñar la tabla / el objeto")),
+                    (n_("Supr"), n_("Eliminar")),
+                    ("F2", n_("Renombrar")),
+                    ("Ctrl+C", n_("Copiar las tablas seleccionadas")),
+                    ("Ctrl+V", n_("Pegar las tablas copiadas (estructura y datos)")),
+                    ("Ctrl+A", n_("Seleccionar todas las tablas")),
+                    ("Ctrl+F", n_("Filtrar objetos")),
+                    (n_("↑ ↓ RePág AvPág Inicio Fin"), n_("Moverse por la lista")),
+                    (n_("Letras"), n_("Saltar a la tabla que empieza así (Retroceso borra, Esc olvida)")),
+                ],
+            ),
+            (
+                n_("Editor SQL"),
+                &[
+                    ("Ctrl+R / Ctrl+Enter", n_("Ejecutar")),
+                    (n_("↑ ↓ RePág AvPág"), n_("Moverse por las sugerencias")),
+                    ("Enter / Tab", n_("Aceptar la sugerencia")),
+                    (n_("Esc"), n_("Cerrar las sugerencias")),
+                ],
+            ),
+            (
+                n_("Cuadrícula de datos"),
+                &[
+                    (n_("Flechas"), n_("Mover el cursor")),
+                    (n_("Shift+flechas"), n_("Extender la selección")),
+                    (n_("Ctrl+flechas"), n_("Ir al borde de los datos")),
+                    (n_("Inicio / Fin"), n_("Primera / última columna")),
+                    (n_("Ctrl+Inicio / Ctrl+Fin"), n_("Primera / última celda")),
+                    (n_("RePág / AvPág"), n_("Página arriba / abajo")),
+                    ("Tab / Shift+Tab", n_("Celda siguiente / anterior")),
+                    ("F2 / Enter", n_("Editar la celda")),
+                    (n_("Tab / ↑ / ↓ (editando)"), n_("Guardar el valor y moverse")),
+                    (n_("Esc"), n_("Cancelar la edición / quitar la selección")),
+                    ("Ctrl+A", n_("Seleccionar todo")),
+                    ("Ctrl+C / Ctrl+V", n_("Copiar / pegar valores")),
+                    ("Ctrl+S", n_("Aplicar los cambios")),
+                ],
+            ),
+        ];
+        let mouse: &[(&str, &str)] = &[
+            (n_("Doble clic en una conexión"), n_("Abrir la conexión / desplegarla")),
+            (n_("Shift+doble clic en una conexión"), n_("Abrir la conexión en modo Solo lectura")),
+            (n_("Doble clic en una base de datos"), n_("Abrir la base de datos")),
+            (n_("Doble clic en una tabla"), n_("Abrir la tabla")),
+            (n_("Ctrl+clic"), n_("Añadir o quitar de la selección")),
+            (n_("Shift+clic"), n_("Seleccionar el rango desde la última tabla")),
+            (n_("Ctrl+Shift+clic"), n_("Añadir el rango a la selección")),
+            (n_("Clic derecho"), n_("Menú contextual")),
+            (n_("Clic central en una pestaña"), n_("Cerrar la pestaña")),
+            (n_("Clic en un título de columna"), n_("Ordenar por esa columna")),
+            (n_("Arrastrar el borde de un título"), n_("Cambiar el ancho de la columna")),
+            (n_("Doble clic en el borde de un título"), n_("Ancho automático de la columna")),
+            (n_("Doble clic en una celda"), n_("Editar la celda")),
+            (n_("Doble clic en un separador"), n_("Volver a la altura por defecto")),
+        ];
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new(tr("Atajos de teclado y ratón"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(Vec2::new(620.0, 560.0))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let row = |ui: &mut egui::Ui, keys: &'static str, what: &'static str| {
+                    Frame::none()
+                        .fill(theme::BG_HEADER())
+                        .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
+                        .rounding(3.0)
+                        .inner_margin(Margin::symmetric(6.0, 1.0))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(tr(keys)).monospace().size(11.5));
+                        });
+                    ui.label(RichText::new(tr(what)).size(12.0));
+                    ui.end_row();
+                };
+                ScrollArea::vertical().max_height(ui.ctx().screen_rect().height() * 0.7).show(ui, |ui| {
+                    ui.label(RichText::new(tr("Teclado")).strong().size(14.0));
+                    for (title, items) in keyboard {
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(tr(title)).strong().color(theme::ACCENT_BLUE()));
+                        egui::Grid::new(("shortcuts", *title)).num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
+                            for (k, w) in *items {
+                                row(ui, k, w);
+                            }
+                        });
+                    }
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.label(RichText::new(tr("Teclado + ratón")).strong().size(14.0));
+                    ui.add_space(4.0);
+                    egui::Grid::new("shortcuts_mouse").num_columns(2).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for (k, w) in mouse {
+                            row(ui, k, w);
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button(tr("Cerrar")).clicked() {
+                        close = true;
+                    }
+                });
+                if ui.input(|i| i.key_pressed(Key::Escape)) {
+                    close = true;
+                }
+            });
+        if !open || close {
+            self.show_shortcuts = false;
+        }
+    }
+
+    /// Opens at start the connections marked "Conexión automática".
+    fn auto_connect(&mut self, ctx: &egui::Context) {
+        if self.auto_connected {
+            return;
+        }
+        self.auto_connected = true;
+        if self.demo.is_some() || self.screenshot_path.is_some() {
+            return;
+        }
+        let ids: Vec<String> = self.connections.iter().filter(|c| c.auto_connect).map(|c| c.id.clone()).collect();
+        for id in ids {
+            self.start_connect(ctx, &id);
+        }
+    }
+
+    /// "Mantener el Intervalo": pings the open connections that ask for it,
+    /// so the server, a firewall or the SSH tunnel don't drop them while idle.
+    fn keepalive_tick(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        let mut next: Option<f64> = None;
+        let due: Vec<(String, Pool)> = self
+            .active
+            .iter()
+            .filter_map(|(id, st)| {
+                let secs = self.connections.iter().find(|c| &c.id == id)?.keepalive()? as f64;
+                let last = *self.last_ping.get(id).unwrap_or(&now);
+                let left = secs - (now - last);
+                if left <= 0.0 {
+                    next = Some(next.map_or(secs, |n: f64| n.min(secs)));
+                    Some((id.clone(), st.conn.pool.clone()))
+                } else {
+                    next = Some(next.map_or(left, |n: f64| n.min(left)));
+                    None
+                }
+            })
+            .collect();
+        for id in self.active.keys() {
+            self.last_ping.entry(id.clone()).or_insert(now);
+        }
+        for (id, pool) in due {
+            self.last_ping.insert(id, now);
+            std::thread::spawn(move || {
+                let _ = db::ping(&pool);
+            });
+        }
+        if let Some(n) = next {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(n.max(1.0)));
         }
     }
 
@@ -6474,7 +6972,7 @@ impl NavicraftApp {
                 );
             }
             PromptKind::RunSqlFile { conn_id, db } => {
-                if value.is_empty() {
+                if value.is_empty() || self.deny_ro(&conn_id) {
                     return;
                 }
                 let Some(pool) = self.pool_of(&conn_id) else { return };
@@ -7377,6 +7875,9 @@ impl NavicraftApp {
         let tab_id = self.tabs[idx].key_id();
         let on_objects = idx == 0;
 
+        if ctx.input(|i| i.key_pressed(Key::F1)) {
+            self.show_shortcuts = true;
+        }
         if ctx.input(|i| i.key_pressed(Key::F3)) {
             self.toggle_dual_pane();
         }
@@ -7524,6 +8025,9 @@ impl NavicraftApp {
     }
 
     fn save_object_editor(&mut self, ctx: &egui::Context, tab_id: usize) {
+        if self.tab_conn(tab_id).is_some_and(|c| self.deny_ro(&c)) {
+            return;
+        }
         let Some(WorkspaceTab::ObjectEditor { conn_id, db, kind, orig_name, orig_ddl, text, saving, error, .. }) =
             self.tabs.iter_mut().find(|t| t.key_id() == tab_id)
         else {
@@ -7572,6 +8076,7 @@ impl NavicraftApp {
     }
 
     fn ui_object_editor_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab_id: usize) {
+        let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
         let mut save = false;
         let mut run: Option<(&'static str, String)> = None;
         if let Some(WorkspaceTab::ObjectEditor { kind, orig_name, orig_ddl, text, loading, saving, error, .. }) =
@@ -7584,7 +8089,7 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if action_button(ui, dirty && !*saving && !*loading, 8, tr("Guardar")).clicked() {
+                        if action_button_w(ui, dirty && !*saving && !*loading, ro, 8, tr("Guardar")).clicked() {
                             save = true;
                         }
                         if matches!(*kind, "FUNCTION" | "PROCEDURE")
@@ -7775,6 +8280,8 @@ impl eframe::App for NavicraftApp {
         self.track_text_focus(ctx);
 
         self.process_bg_events(ctx);
+        self.auto_connect(ctx);
+        self.keepalive_tick(ctx);
 
         egui::TopBottomPanel::top("menu_panel")
             .frame(Frame::none().fill(theme::BG_TOOLBAR()))
@@ -7873,6 +8380,17 @@ fn limit_frame_rate() {
 }
 
 /// Flat action-bar button with a small painted icon (0 open, 1 design, 2 new, 3 delete, 4 import, 5 export).
+/// `action_button` for an action that writes: greyed out, with the
+/// "Solo lectura" tooltip, on a read-only connection.
+pub(crate) fn action_button_w(ui: &mut egui::Ui, enabled: bool, ro: bool, kind: u8, label: &str) -> egui::Response {
+    let resp = action_button(ui, enabled && !ro, kind, label);
+    if ro {
+        resp.on_hover_text(tr(RO_TIP))
+    } else {
+        resp
+    }
+}
+
 pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &str) -> egui::Response {
     let font = egui::TextStyle::Body.resolve(ui.style());
     let text_color = if enabled { theme::TEXT_PRIMARY() } else { theme::rgb(160, 160, 160) };
@@ -8149,6 +8667,85 @@ fn menu_item(ui: &mut egui::Ui, enabled: bool, text: &str, shortcut: &str) -> bo
     clicked
 }
 
+/// Query refused on a read-only connection (first line of the result message).
+const RO_DENIED: &str = n_("Operación no permitida: esta conexión está en modo Solo lectura. No se pueden ejecutar consultas que modifiquen datos o estructura (INSERT, UPDATE, DELETE, DDL).");
+
+/// Tooltip of everything greyed out by a read-only connection.
+const RO_TIP: &str = n_("Deshabilitado en modo Solo lectura");
+
+/// Like `menu_item`, for an entry that writes: greyed out (with a tooltip)
+/// when the connection is read-only.
+fn menu_item_w(ui: &mut egui::Ui, enabled: bool, ro: bool, text: &str, shortcut: &str) -> bool {
+    let mut b = egui::Button::new(text);
+    if !shortcut.is_empty() {
+        b = b.shortcut_text(shortcut);
+    }
+    let mut resp = ui.add_enabled(enabled && !ro, b);
+    if ro {
+        resp = resp.on_disabled_hover_text(tr(RO_TIP));
+    }
+    let clicked = resp.clicked();
+    if clicked {
+        ui.close_menu();
+    }
+    clicked
+}
+
+/// Menu entry with the padlock of the read-only mode before its text.
+fn lock_menu_item(ui: &mut egui::Ui, enabled: bool, text: &str, shortcut: &str) -> bool {
+    let mut b = egui::Button::new(format!("     {text}"));
+    if !shortcut.is_empty() {
+        b = b.shortcut_text(RichText::new(shortcut).color(theme::TEXT_MUTED()));
+    }
+    let resp = ui.add_enabled(enabled, b);
+    let color = if enabled { theme::RO_ICON() } else { theme::TEXT_MUTED() };
+    let pad = ui.spacing().button_padding.x;
+    draw_lock(ui.painter(), Pos2::new(resp.rect.left() + pad + 6.0, resp.rect.center().y - 1.0), 0.85, color);
+    let clicked = resp.clicked();
+    if clicked {
+        ui.close_menu();
+    }
+    clicked
+}
+
+/// Actions on the objects that change the database (refused on a read-only connection).
+fn obj_action_writes(a: &ObjAction) -> bool {
+    match a {
+        ObjAction::NewObject(_)
+        | ObjAction::DropObject(..)
+        | ObjAction::NewTable
+        | ObjAction::Drop(_)
+        | ObjAction::Truncate(_)
+        | ObjAction::Empty(_)
+        | ObjAction::Duplicate(_)
+        | ObjAction::Import
+        | ObjAction::Rename(_)
+        | ObjAction::Paste(_)
+        | ObjAction::NewAccount(_)
+        | ObjAction::DropAccount(_) => true,
+        ObjAction::Maintain(_, op) => *op != "CHECK",
+        _ => false,
+    }
+}
+
+/// Padlock of the read-only mode, about 10×12 px at scale 1.
+fn draw_lock(p: &egui::Painter, c: Pos2, scale: f32, color: Color32) {
+    let s = scale;
+    let body = Rect::from_center_size(Pos2::new(c.x, c.y + 2.0 * s), Vec2::new(10.0 * s, 7.5 * s));
+    let pts: Vec<Pos2> = (0..=12)
+        .map(|i| {
+            let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
+            Pos2::new(c.x + 3.2 * s * a.cos(), body.top() - 0.5 * s + 3.6 * s * a.sin())
+        })
+        .collect();
+    let mut arch = vec![Pos2::new(c.x - 3.2 * s, body.top())];
+    arch.extend(pts);
+    arch.push(Pos2::new(c.x + 3.2 * s, body.top()));
+    p.add(egui::Shape::line(arch, Stroke::new(1.5 * s, color)));
+    p.rect_filled(body, 1.5 * s, color);
+    p.circle_filled(Pos2::new(c.x, body.center().y - 0.5 * s), 1.1 * s, theme::BG_PANEL());
+}
+
 /// Toolbar entries that already do something; the rest are shown muted.
 fn kind_available(kind: ObjectKind) -> bool {
     !matches!(
@@ -8250,7 +8847,31 @@ fn tree_row(
     label: &str,
     icon: impl FnOnce(&egui::Painter, Pos2),
 ) -> (egui::Response, bool) {
+    tree_row_ro(ui, depth, has_arrow, expanded, selected, label, false, icon)
+}
+
+/// `tree_row` that can mark a read-only connection: soft orange row and a
+/// "🔒 Solo lectura" badge after the name.
+#[allow(clippy::too_many_arguments)]
+fn tree_row_ro(
+    ui: &mut egui::Ui,
+    depth: usize,
+    has_arrow: bool,
+    expanded: bool,
+    selected: bool,
+    label: &str,
+    read_only: bool,
+    icon: impl FnOnce(&egui::Painter, Pos2),
+) -> (egui::Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::click());
+    if read_only {
+        ui.painter().rect_filled(rect, 0.0, theme::RO_TINT());
+        ui.painter().rect_filled(
+            Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())),
+            0.0,
+            theme::RO_ICON(),
+        );
+    }
     if selected {
         ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG());
     } else if resp.hovered() {
@@ -8277,13 +8898,25 @@ fn tree_row(
             .add(egui::Shape::convex_polygon(pts, theme::TEXT_MUTED(), Stroke::NONE));
     }
     icon(ui.painter(), Pos2::new(ax + 16.0, cy));
-    ui.painter().with_clip_rect(rect).text(
+    let text_rect = ui.painter().with_clip_rect(rect).text(
         Pos2::new(ax + 28.0, cy),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(12.5),
         theme::TEXT_PRIMARY(),
     );
+    if read_only {
+        let p = ui.painter().with_clip_rect(rect);
+        let font = egui::FontId::proportional(11.0);
+        let g = p.layout_no_wrap(tr("Solo lectura").to_string(), font, theme::RO_TEXT());
+        let pill = Rect::from_min_size(
+            Pos2::new(text_rect.right() + 8.0, cy - 8.5),
+            Vec2::new(g.size().x + 24.0, 17.0),
+        );
+        p.rect(pill, 3.0, theme::RO_BANNER_BG(), Stroke::new(1.0, theme::RO_BORDER()));
+        draw_lock(&p, Pos2::new(pill.left() + 9.0, cy - 0.5), 0.8, theme::RO_ICON());
+        p.galley(Pos2::new(pill.left() + 17.0, cy - g.size().y / 2.0), g, theme::RO_TEXT());
+    }
     let arrow_hit = has_arrow
         && resp.clicked()
         && resp
@@ -8357,6 +8990,7 @@ fn object_menu(
     sub: &'static str,
     can_paste: bool,
     pg: bool,
+    ro: bool,
 ) -> Option<ObjAction> {
     let mut a: Option<ObjAction> = None;
     ui.set_min_width(250.0);
@@ -8373,20 +9007,20 @@ fn object_menu(
                     a = Some(ObjAction::Design(nm()));
                 }
             }
-            if menu_item(ui, true, tr("Nueva Tabla"), "Ctrl+N") {
+            if menu_item_w(ui, true, ro, tr("Nueva Tabla"), "Ctrl+N") {
                 a = Some(ObjAction::NewTable);
             }
             if has {
-                if menu_item(ui, true, tr("Eliminar Tabla"), "Del") {
+                if menu_item_w(ui, true, ro, tr("Eliminar Tabla"), "Del") {
                     a = Some(ObjAction::Drop(nm()));
                 }
-                if menu_item(ui, true, tr("Vaciar Tabla"), "") {
+                if menu_item_w(ui, true, ro, tr("Vaciar Tabla"), "") {
                     a = Some(ObjAction::Truncate(nm()));
                 }
-                if menu_item(ui, true, tr("Borrar contenido de la tabla"), "") {
+                if menu_item_w(ui, true, ro, tr("Borrar contenido de la tabla"), "") {
                     a = Some(ObjAction::Empty(nm()));
                 }
-                if menu_item(ui, true, tr("Duplicar Tabla..."), "") {
+                if menu_item_w(ui, true, ro, tr("Duplicar Tabla..."), "") {
                     a = Some(ObjAction::Duplicate(nm()));
                 }
             }
@@ -8398,14 +9032,14 @@ fn object_menu(
             } else if menu_item(ui, true, tr("Copiar todas las tablas"), "") {
                 a = Some(ObjAction::CopyTables(Vec::new()));
             }
-            if menu_item(ui, can_paste, tr("Pegar solo estructura"), "") {
+            if menu_item_w(ui, can_paste, ro, tr("Pegar solo estructura"), "") {
                 a = Some(ObjAction::Paste(false));
             }
-            if menu_item(ui, can_paste, tr("Pegar estructura y datos"), "") {
+            if menu_item_w(ui, can_paste, ro, tr("Pegar estructura y datos"), "") {
                 a = Some(ObjAction::Paste(true));
             }
             ui.separator();
-            if menu_item(ui, true, tr("Asistente de Importación..."), "") {
+            if menu_item_w(ui, true, ro, tr("Asistente de Importación..."), "") {
                 a = Some(ObjAction::Import);
             }
             if has {
@@ -8432,7 +9066,7 @@ fn object_menu(
                         ]
                     };
                     for &(label, op) in ops {
-                        if menu_item(ui, true, label, "") {
+                        if menu_item_w(ui, true, ro && op != "CHECK", label, "") {
                             a = Some(ObjAction::Maintain(nm(), op));
                         }
                     }
@@ -8441,7 +9075,7 @@ fn object_menu(
                 if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
-                if menu_item(ui, true, tr("Renombrar"), "F2") {
+                if menu_item_w(ui, true, ro, tr("Renombrar"), "F2") {
                     a = Some(ObjAction::Rename(nm()));
                 }
             }
@@ -8455,11 +9089,11 @@ fn object_menu(
                     a = Some(ObjAction::EditObject("VIEW", nm()));
                 }
             }
-            if menu_item(ui, true, tr("Nueva Vista"), "") {
+            if menu_item_w(ui, true, ro, tr("Nueva Vista"), "") {
                 a = Some(ObjAction::NewObject("VIEW"));
             }
             if has {
-                if menu_item(ui, true, tr("Eliminar Vista"), "Del") {
+                if menu_item_w(ui, true, ro, tr("Eliminar Vista"), "Del") {
                     a = Some(ObjAction::DropObject("VIEW", nm()));
                 }
                 ui.separator();
@@ -8469,7 +9103,7 @@ fn object_menu(
                 if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
                 }
-                if menu_item(ui, true, tr("Renombrar"), "F2") {
+                if menu_item_w(ui, true, ro, tr("Renombrar"), "F2") {
                     a = Some(ObjAction::Rename(nm()));
                 }
             }
@@ -8485,14 +9119,14 @@ fn object_menu(
                     a = Some(ObjAction::RunRoutine(k, nm()));
                 }
             }
-            if menu_item(ui, true, tr("Nueva Función"), "") {
+            if menu_item_w(ui, true, ro, tr("Nueva Función"), "") {
                 a = Some(ObjAction::NewObject("FUNCTION"));
             }
-            if menu_item(ui, true, tr("Nuevo Procedimiento"), "") {
+            if menu_item_w(ui, true, ro, tr("Nuevo Procedimiento"), "") {
                 a = Some(ObjAction::NewObject("PROCEDURE"));
             }
             if has {
-                if menu_item(ui, true, &tf!("Eliminar {}", what), "Del") {
+                if menu_item_w(ui, true, ro, &tf!("Eliminar {}", what), "Del") {
                     a = Some(ObjAction::DropObject(k, nm()));
                 }
                 ui.separator();
@@ -8505,11 +9139,11 @@ fn object_menu(
             if has && menu_item(ui, true, tr("Diseñar Evento"), "Ctrl+D") {
                 a = Some(ObjAction::EditObject("EVENT", nm()));
             }
-            if menu_item(ui, true, tr("Nuevo Evento"), "") {
+            if menu_item_w(ui, true, ro, tr("Nuevo Evento"), "") {
                 a = Some(ObjAction::NewObject("EVENT"));
             }
             if has {
-                if menu_item(ui, true, tr("Eliminar Evento"), "Del") {
+                if menu_item_w(ui, true, ro, tr("Eliminar Evento"), "Del") {
                     a = Some(ObjAction::DropObject("EVENT", nm()));
                 }
                 ui.separator();
@@ -8527,11 +9161,11 @@ fn object_menu(
                     a = Some(ObjAction::DesignTriggerTable(nm()));
                 }
             }
-            if menu_item(ui, true, tr("Nuevo Trigger"), "") {
+            if menu_item_w(ui, true, ro, tr("Nuevo Trigger"), "") {
                 a = Some(ObjAction::NewObject("TRIGGER"));
             }
             if has {
-                if menu_item(ui, true, tr("Eliminar Trigger"), "Del") {
+                if menu_item_w(ui, true, ro, tr("Eliminar Trigger"), "Del") {
                     a = Some(ObjAction::DropObject("TRIGGER", nm()));
                 }
                 ui.separator();

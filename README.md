@@ -20,6 +20,8 @@ The app was built with [Craft Anything](https://github.com/) from a single promp
 - **Saved queries with descriptive names.** Names can have spaces and several words ("Students per degree 2024"), and each saved query can be exported to a `.sql` script.
 - **Every trigger of a database in one list.** The *Triggers* category shows all triggers of the database with their table, timing and event, so you see at a glance what is implemented in each database.
 - **SQL autocomplete and syntax colours.** Suggestions as you type: SQL keywords, databases, tables, columns and the query's own aliases (`alias.` lists the columns of its table, `db.` its tables).
+- **Read-only connections.** Open a connection with *Open (Read-only)* or Shift+double click and browse production without fear: grids, designs and the SQL editor keep reading, copying and exporting, while every write (INSERT, UPDATE, DELETE, DDL) is blocked, both in the interface and in a read-only server session. *Switch to Read/Write* changes the mode on the fly, keeping every open tab and query.
+- **Smart transfer of large tables.** Tables over 10,000 rows or 20 MB are detected automatically: they are created with only the primary key, the rows are loaded in pages sized to the data, and the secondary indexes are built at the end in a single `ALTER TABLE`. If the connection drops ("Lost connection…", "gone away"), navicraft reconnects and continues from the last copied row.
 - **Keyboard-driven data grid.** Arrows, Tab, Page Up/Down, Ctrl+Home/End and F2 to edit, like a spreadsheet. Select cells, rows or columns with Shift and Ctrl, even scattered non-contiguous cells, and Ctrl+C copies just the selection.
 
 ## Screenshots
@@ -99,13 +101,15 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - "Trust host" adds the server key to `known_hosts`, also on Windows and macOS (with `ssh-keyscan` or, if it fails, with `ssh` itself).
 - The connection test colours the diagram of the SSH tab (client, SSH server and database): green wires where communication worked and a red cross on the stage that failed.
 - SSL, character set, timeout and database filter per connection.
+- *Advanced* tab: keep-alive interval, connection, read and write timeouts, compression, automatic connection at startup, Unix socket and session limit (MySQL / MariaDB).
+- **Read-only mode** (*Open (Read-only)* in the context menu or Shift+double click): orange tint and lock in the tree, a notice bar and a status bar badge. Grids keep selecting, copying, sorting, filtering and exporting; adding, deleting, saving and importing are disabled. The table designer opens for inspection only. The SQL editor runs reads and refuses writes, telling which statement was refused; queries also run in a read-only server session. *Switch to Read/Write* changes the mode without reconnecting, keeping open tabs and queries.
 - **Import and export connections** as `.ncx` files (XML `<Connections Ver="1.5">`). When exporting you choose the connections and, with the "Export password" box, whether encrypted passwords are included; without it the file holds no password or passphrase.
 
 ### Browsing and data
 - Tree of connections and databases with tables, views, functions/procedures, events, triggers and saved queries, with search.
 - **Triggers** (MySQL / MariaDB): the tree category lists every trigger of the database with its table, timing, event, order, definer and date; double click or right click to view and edit them, or to open the design of their table.
 - Object list sorted by any column (also from *View → Sort*) with selectable visible columns (*View → Choose columns*). Column titles stay on top while scrolling.
-- **Double panel** (F3, *Double panel* button or *View → Double panel*): two object lists side by side, each with its own connection, database, scroll, selection, filter and sort. The active panel has a blue border; a click or F6 switches panels. The tree opens databases in the active panel, and its context menu has *Open in left panel* / *Open in right panel*. Right click on tables → *To the other panel* copies the structure (and data) to the other panel's database.
+- **Double panel** (F3, *Double panel* button or *View → Double panel*): two object lists side by side, each with its own connection, database, scroll, selection, filter and sort. The active panel has a blue border; a click or F6 switches panels. The tree opens databases in the active panel, and its context menu has *Open in left panel* / *Open in right panel*. Right click on the selected tables → *To the other panel* sends them (structure and data) to the other panel's database.
 - In the table list: Ctrl+F opens the filter; typing a table name jumps to it without filtering (Esc or a click forget what was typed); arrows, Home/End and Enter to move and open; drop several selected tables at once.
 - Data viewing and editing in a grid, with filters and ASC/DESC sorting.
 - *Form view* (button at the bottom right, next to *Grid view*): one record at a time, one field per line and long texts in a scrollable text area; the arrows move to the previous or next record, across pages too.
@@ -125,12 +129,13 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 ### Import, export and transfer
 - Import and export wizards for txt, csv and xlsx.
 - Copy and paste tables between databases (structure only, or structure and data), one or several at once (Ctrl/Shift+click).
-- "Data transfer" dialog between different connections, with advanced options and profiles: foreign keys, checks, triggers, engine, character set (when unchecked, tables take the target's), table locks, single transaction, `INSERT IGNORE` / `REPLACE` / `DELAYED`, maximum statement size, BLOBs as hex, definer and emptying target tables. Large tables are read by primary key and INSERTs are split so they never exceed the target's `max_allowed_packet`; *Cancel* stops the copy after the current batch.
+- "Data transfer" dialog between different connections, with advanced options and profiles: foreign keys, checks, triggers, engine, character set (when unchecked, tables take the target's), table locks, single transaction, `INSERT IGNORE` / `REPLACE` / `DELAYED`, maximum statement size, BLOBs as hex, definer and emptying target tables. Large tables are read by primary key and INSERTs are split so they never exceed the target's `max_allowed_packet`; *Cancel* stops the copy after the current batch. "Drop target objects before creating" comes checked.
+- **Large tables** (more than 10,000 rows or 20 MB, estimated from the server statistics): created with only the primary key, loaded with relaxed checks and secondary indexes (`UNIQUE`, `KEY`, `FULLTEXT`) built at the end in one `ALTER TABLE`; on PostgreSQL an `ANALYZE` follows. Pages are read by primary key and sized to bring about 8 MB each, with longer network timeouts. If the source or target connection drops, the copy waits, reconnects (up to 4 attempts) and continues from the last copied row, without duplicates.
 - When done, the dialog shows how many errors there were, lets you see only the errors (with the SQL that failed) and export them to a `.txt` file, or save the whole log.
 - SQL dump of databases or tables, and running SQL files.
 
 ### Interface
-- *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…).
+- *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…). *Help → Keyboard and mouse shortcuts* (F1) lists all of them.
 - *Tools → Options*: **language** (automatic, Spanish or English), **light or dark theme** and **high DPI** (method and scale factor from 100 % to 300 %). Changes apply instantly, without restarting.
 - System file picker for paths (SQL scripts, dumps, imports, SSH keys and certificates).
 - Lightweight `egui` / `eframe` interface with low resource usage.
@@ -181,7 +186,7 @@ The script builds the release version, downloads `appimagetool` into `tools/` if
 
 ## Publishing a version
 
-Pushing a `v*` tag (for example `v0.4.0`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
+Pushing a `v*` tag (for example `v0.4.1`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
 
 ## Layout
 
@@ -191,6 +196,7 @@ src/
   i18n.rs        interface language (system detection, tr())
   db.rs          database access (MySQL/MariaDB and dispatch to PostgreSQL)
   pg.rs          PostgreSQL support
+  readonly.rs    write detection for read-only connections
   users.rs       users, roles and privileges (MySQL/MariaDB)
   cnx.rs         import and export of connections (.ncx)
   settings.rs    preferences (language, theme, scale, columns, recent files) and settings folder

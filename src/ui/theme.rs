@@ -84,6 +84,23 @@ pub fn TEXT_MUTED() -> Color32 {
     pick((115, 115, 115), (150, 154, 160))
 }
 
+/// Read-only connections: soft orange tint, banner and badge.
+pub fn RO_TINT() -> Color32 {
+    pick((255, 240, 222), (66, 50, 30))
+}
+pub fn RO_BANNER_BG() -> Color32 {
+    pick((255, 244, 214), (70, 56, 28))
+}
+pub fn RO_BORDER() -> Color32 {
+    pick((236, 190, 110), (150, 112, 50))
+}
+pub fn RO_TEXT() -> Color32 {
+    pick((150, 88, 10), (240, 190, 110))
+}
+pub fn RO_ICON() -> Color32 {
+    pick((214, 140, 30), (236, 170, 70))
+}
+
 /// Applies colours, spacing and text sizes. `font_scale` shrinks/grows the text
 /// relative to the UI (used by the "Controles de UI" scaling method).
 pub fn apply_desktop_theme(ctx: &egui::Context, font_scale: f32) {

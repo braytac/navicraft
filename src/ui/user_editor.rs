@@ -60,6 +60,8 @@ pub struct AccountEditor {
     pub loading: bool,
     pub saving: bool,
     pub error: Option<String>,
+    /// Read-only connection: the account can be looked at, not saved.
+    pub locked: bool,
 }
 
 impl AccountEditor {
@@ -114,7 +116,7 @@ impl AccountEditor {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    if action_button(ui, dirty && !self.saving, 8, tr("Guardar")).clicked() {
+                    if action_button(ui, dirty && !self.saving && !self.locked, 8, tr("Guardar")).clicked() {
                         action = Some(EditorAction::Save);
                     }
                     if self.orig.is_some() {

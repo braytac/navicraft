@@ -69,6 +69,9 @@ pub struct DesignEdit {
     /// Columns the app should load into `ref_cols` (db, table).
     pub ref_cols_wanted: Option<(String, String)>,
     ref_cols_asked: HashSet<(String, String)>,
+    /// Read-only connection: shown for inspection, nothing can be changed
+    /// (names and texts can still be selected and copied).
+    pub locked: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -371,6 +374,7 @@ impl DesignEdit {
             ref_cols: HashMap::new(),
             ref_cols_wanted: None,
             ref_cols_asked: HashSet::new(),
+            locked: false,
         }
     }
 
@@ -521,6 +525,7 @@ impl DesignEdit {
             ref_cols: HashMap::new(),
             ref_cols_wanted: None,
             ref_cols_asked: HashSet::new(),
+            locked: false,
         }
     }
 
@@ -1005,6 +1010,9 @@ impl DesignEdit {
 
 
     pub fn apply(&mut self, action: ColAction) {
+        if self.locked {
+            return;
+        }
         match action {
             ColAction::Add => {
                 self.cols.push(ColDraft::blank(&format!("campo{}", self.cols.len() + 1)));
@@ -1059,6 +1067,7 @@ impl DesignEdit {
     pub fn show_columns(&mut self, ui: &mut egui::Ui) {
         let mut action: Option<ColAction> = None;
         let pg = self.pg;
+        let locked = self.locked;
         // Field list above, properties below: the bar between them is dragged
         // to share the height (remembered between sessions; double click resets it).
         let total_h = ui.available_height();
@@ -1131,7 +1140,7 @@ impl DesignEdit {
 
                 for (i, c) in self.cols.iter_mut().enumerate() {
                     let selected = self.sel == Some(i);
-                    let enabled = !c.generated;
+                    let enabled = !c.generated && !locked;
                     let mut marker: Option<egui::Response> = None;
                     let mut name_resp: Option<egui::Response> = None;
                     let row_rect = columns::row(ui, egui::Id::new(("design_col_row", i)), &widths, row_h, |ui, col| {
@@ -1148,6 +1157,12 @@ impl DesignEdit {
                                     RichText::new(format!("{:>2}", i + 1)).size(11.0).color(theme::TEXT_MUTED()),
                                 ));
                             }
+                            1 if locked => {
+                                // Selectable and copyable, not editable.
+                                name_resp = Some(ui.add(
+                                    egui::TextEdit::singleline(&mut c.name.as_str()).desired_width(fill_w),
+                                ));
+                            }
                             1 => {
                                 name_resp = Some(
                                     ui.add_enabled(
@@ -1158,10 +1173,14 @@ impl DesignEdit {
                             }
                             2 => {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                ui.add_enabled(
-                                    enabled,
-                                    egui::TextEdit::singleline(&mut c.col_type).desired_width(fill_w - menu_btn),
-                                );
+                                if locked {
+                                    ui.add(egui::TextEdit::singleline(&mut c.col_type.as_str()).desired_width(fill_w - menu_btn));
+                                } else {
+                                    ui.add_enabled(
+                                        enabled,
+                                        egui::TextEdit::singleline(&mut c.col_type).desired_width(fill_w - menu_btn),
+                                    );
+                                }
                                 ui.add_enabled_ui(enabled, |ui| {
                                     ui.menu_button("⏷", |ui| {
                                         ui.set_min_width(140.0);
@@ -1185,6 +1204,13 @@ impl DesignEdit {
                             5 => {
                                 ui.add_enabled(enabled, egui::Checkbox::without_text(&mut c.auto_inc));
                             }
+                            6 if locked => {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut c.default_val.as_str())
+                                        .hint_text(tr("(ninguno)"))
+                                        .desired_width(fill_w),
+                                );
+                            }
                             6 => {
                                 ui.add_enabled(
                                     enabled,
@@ -1192,6 +1218,9 @@ impl DesignEdit {
                                         .hint_text(tr("(ninguno)"))
                                         .desired_width(fill_w),
                                 );
+                            }
+                            _ if locked => {
+                                ui.add(egui::TextEdit::singleline(&mut c.comment.as_str()).desired_width(fill_w));
                             }
                             _ => {
                                 ui.add_enabled(
@@ -1218,7 +1247,7 @@ impl DesignEdit {
                     if name_resp.gained_focus() {
                         self.sel = Some(i);
                     }
-                    for resp in [&marker, &name_resp] {
+                    for resp in [&marker, &name_resp].into_iter().filter(|_| !locked) {
                         resp.context_menu(|ui| {
                             ui.set_min_width(180.0);
                             for (label, a) in [
@@ -1257,7 +1286,12 @@ impl DesignEdit {
         egui::ScrollArea::both()
             .id_salt("design_col_props_scroll")
             .auto_shrink([false, false])
-            .show(ui, |ui| self.show_column_props(ui));
+            .show(ui, |ui| {
+                if self.locked {
+                    ui.disable();
+                }
+                self.show_column_props(ui)
+            });
     }
 
     /// Bottom panel of "Campos": properties of the selected field.
@@ -1379,10 +1413,11 @@ impl DesignEdit {
     }
 
     pub fn show_indexes(&mut self, ui: &mut egui::Ui) {
+        let locked = self.locked;
         let col_names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
         let mut remove: Option<usize> = None;
         ui.horizontal(|ui| {
-            if ui.button(tr("Añadir Índice")).clicked() {
+            if ui.add_enabled(!locked, egui::Button::new(tr("Añadir Índice"))).clicked() {
                 self.idx.push(IdxDraft {
                     orig_name: None,
                     name: format!("idx_{}", self.idx.len() + 1),
@@ -1392,7 +1427,7 @@ impl DesignEdit {
                 self.sel_idx = Some(self.idx.len() - 1);
             }
             if ui
-                .add_enabled(self.sel_idx.is_some(), egui::Button::new(tr("Eliminar Índice")))
+                .add_enabled(!locked && self.sel_idx.is_some(), egui::Button::new(tr("Eliminar Índice")))
                 .clicked()
             {
                 remove = self.sel_idx;
@@ -1409,6 +1444,9 @@ impl DesignEdit {
             .id_salt("design_idx_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
                 let menu_btn = ui.spacing().interact_size.y + 6.0;
@@ -1575,11 +1613,12 @@ impl DesignEdit {
         dbs: &[String],
         tables_of: &HashMap<String, Vec<String>>,
     ) {
+        let locked = self.locked;
         let col_names: Vec<String> = self.cols.iter().map(|c| c.name.clone()).collect();
         let own_table = self.table_name.trim().to_string();
         let mut remove: Option<usize> = None;
         ui.horizontal(|ui| {
-            if ui.button(tr("Añadir Clave Foránea")).clicked() {
+            if ui.add_enabled(!locked, egui::Button::new(tr("Añadir Clave Foránea"))).clicked() {
                 let n = self.fks.len() + 1;
                 self.fks.push(FkDraft {
                     orig_name: None,
@@ -1593,7 +1632,7 @@ impl DesignEdit {
                 });
                 self.sel_fk = Some(self.fks.len() - 1);
             }
-            if ui.add_enabled(self.sel_fk.is_some(), egui::Button::new(tr("Eliminar Clave Foránea"))).clicked() {
+            if ui.add_enabled(!locked && self.sel_fk.is_some(), egui::Button::new(tr("Eliminar Clave Foránea"))).clicked() {
                 remove = self.sel_fk;
             }
             muted(ui, tr("Varios campos separados por comas; los referidos, en el mismo orden."));
@@ -1603,6 +1642,9 @@ impl DesignEdit {
             .id_salt("design_fk_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
                 let menu_btn = ui.spacing().interact_size.y + 6.0;
@@ -1718,10 +1760,11 @@ impl DesignEdit {
 
     /// "Comprobaciones" tab: CHECK constraints.
     pub fn show_checks(&mut self, ui: &mut egui::Ui) {
+        let locked = self.locked;
         let mut remove: Option<usize> = None;
         let table = self.table_name.trim().to_string();
         ui.horizontal(|ui| {
-            if ui.button(tr("Añadir Comprobación")).clicked() {
+            if ui.add_enabled(!locked, egui::Button::new(tr("Añadir Comprobación"))).clicked() {
                 let n = self.checks.len() + 1;
                 self.checks.push(CheckDraft {
                     orig_name: None,
@@ -1730,7 +1773,7 @@ impl DesignEdit {
                 });
                 self.sel_check = Some(self.checks.len() - 1);
             }
-            if ui.add_enabled(self.sel_check.is_some(), egui::Button::new(tr("Eliminar Comprobación"))).clicked() {
+            if ui.add_enabled(!locked && self.sel_check.is_some(), egui::Button::new(tr("Eliminar Comprobación"))).clicked() {
                 remove = self.sel_check;
             }
             muted(ui, tr("Expresión sin CHECK ni paréntesis exteriores, ej.: precio >= 0"));
@@ -1740,6 +1783,9 @@ impl DesignEdit {
             .id_salt("design_check_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
                 let mut name_w = columns::text_w(ui, tr("Nombre"), 12.0) + 12.0;
@@ -1803,10 +1849,11 @@ impl DesignEdit {
 
     /// "Triggers" tab: list on top, body of the selected trigger below.
     pub fn show_triggers(&mut self, ui: &mut egui::Ui) {
+        let locked = self.locked;
         let mut remove: Option<usize> = None;
         let table = self.table_name.trim().to_string();
         ui.horizontal(|ui| {
-            if ui.button(tr("Añadir Trigger")).clicked() {
+            if ui.add_enabled(!locked, egui::Button::new(tr("Añadir Trigger"))).clicked() {
                 let n = self.trigs.len() + 1;
                 self.trigs.push(TrigDraft {
                     orig_name: None,
@@ -1817,7 +1864,7 @@ impl DesignEdit {
                 });
                 self.sel_trig = Some(self.trigs.len() - 1);
             }
-            if ui.add_enabled(self.sel_trig.is_some(), egui::Button::new(tr("Eliminar Trigger"))).clicked() {
+            if ui.add_enabled(!locked && self.sel_trig.is_some(), egui::Button::new(tr("Eliminar Trigger"))).clicked() {
                 remove = self.sel_trig;
             }
             muted(ui, tr("Cada trigger responde a un solo evento. Al guardar un cambio se recrea (DROP + CREATE)."));
@@ -1830,6 +1877,9 @@ impl DesignEdit {
             .max_height(list_h)
             .min_scrolled_height(list_h)
             .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let edit_pad = 2.0 * ui.spacing().button_padding.x + 14.0;
                 let mut name_w = columns::text_w(ui, tr("Nombre"), 12.0) + 12.0;
@@ -1922,6 +1972,9 @@ impl DesignEdit {
                 .id_salt("design_trig_body")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                     ui.add_sized(
                         [ui.available_width(), ui.available_height().max(160.0)],
                         egui::TextEdit::multiline(&mut t.body)
@@ -1942,6 +1995,7 @@ impl DesignEdit {
 
     /// "Opciones" tab: engine, charset, row format and the other table options.
     pub fn show_options(&mut self, ui: &mut egui::Ui) {
+        let locked = self.locked;
         let charsets: Vec<String> = {
             let mut v: Vec<String> = self.collations.iter().map(|(c, _, _)| c.clone()).collect();
             v.dedup();
@@ -1954,6 +2008,9 @@ impl DesignEdit {
             .id_salt("design_options")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                 egui::Grid::new("design_options_grid")
                     .num_columns(2)
                     .spacing([12.0, 6.0])
@@ -2081,11 +2138,15 @@ impl DesignEdit {
 
     /// "Comentario" tab: the table comment.
     pub fn show_comment(&mut self, ui: &mut egui::Ui) {
+        let locked = self.locked;
         muted(ui, tr("Comentario de la tabla (COMMENT). Se guarda con el botón Guardar (Ctrl+S)."));
         egui::ScrollArea::vertical()
             .id_salt("design_comment")
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                if locked {
+                    ui.disable();
+                }
                 ui.add_sized(
                     [ui.available_width(), ui.available_height().max(120.0)],
                     egui::TextEdit::multiline(&mut self.opts.comment).hint_text(tr("Sin comentario")),
