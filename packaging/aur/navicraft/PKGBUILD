@@ -13,7 +13,7 @@ optdepends=('openssh: SSH tunnels'
             'wayland: native Wayland windows')
 options=('!lto')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('dfbc4de2c8fe85743fc6ca14b483a227105cd02273ba56a53f825b1f5fd21152')
+sha256sums=('3432cee9617267f0ca4516f60119c4c8a899ff72de518d6d9bde3107899a1359')
 
 prepare() {
   cd "${pkgname}-${pkgver}"
