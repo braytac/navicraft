@@ -21,6 +21,8 @@ pub struct AppSettings {
     pub recent_files: Vec<String>,
     /// Height of the SQL editor of the query tabs (dragged with the splitter).
     pub query_editor_h: f32,
+    /// Width of the WHERE box of the table data tabs (dragged with its handle).
+    pub filter_where_w: f32,
     /// Interface language: "auto" (the system's), "es" or "en".
     pub language: String,
 }
@@ -35,6 +37,7 @@ impl Default for AppSettings {
             visible_cols: [true; 7],
             recent_files: Vec::new(),
             query_editor_h: 210.0,
+            filter_where_w: 300.0,
             language: "auto".to_string(),
         }
     }

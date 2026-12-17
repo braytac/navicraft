@@ -197,6 +197,7 @@ Command line options:
 - `--theme light|dark` (or `claro|oscuro`): theme for that run only.
 - `--lang es|en`: interface language for that run only.
 - `--screenshot file.png`: draws the window, saves a screenshot and exits.
+- `--debug`: prints every start-up step to the console (window, OpenGL context and its driver). When navicraft cannot open, it always prints a report with the error and its likely cause, also kept in `startup.log` (in the settings folder: `%APPDATA%\navicraft` on Windows, `~/.config/navicraft` on Linux); on Windows it is shown in a message box too.
 - `--demo <scene>` (with `--screenshot`): connects to the first saved connection and opens a sample screen (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). This is how the screenshots were made.
 - `--record <story> --record-dir <folder>`: plays a scripted walk through the app (`dual`, `readonly`, `autocomplete`, `dba`, `transfer`) and saves every frame; [`record/record.sh`](record/record.sh) turns them into the animated pictures above, inside a headless Weston.
 

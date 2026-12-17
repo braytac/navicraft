@@ -458,7 +458,7 @@ impl ConnectionDialog {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.draft.name)
                         .desired_width(335.0)
-                        .hint_text(tr("Ej. MariaDB Producción")),
+                        .hint_text(theme::hint(tr("Ej. MariaDB Producción"))),
                 );
                 ui.end_row();
 
@@ -520,7 +520,7 @@ impl ConnectionDialog {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.initial_db)
                             .desired_width(190.0)
-                            .hint_text("postgres"),
+                            .hint_text(theme::hint("postgres")),
                     );
                     ui.end_row();
                 }
@@ -620,7 +620,7 @@ impl ConnectionDialog {
                         let resp = ui.add(
                             egui::TextEdit::singleline(&mut self.draft.ssh.host)
                                 .desired_width(225.0)
-                                .hint_text(tr("IP o alias de ~/.ssh/config")),
+                                .hint_text(theme::hint(tr("IP o alias de ~/.ssh/config"))),
                         );
                         if resp.changed() {
                             self.known_host_checked_for.clear();
@@ -663,7 +663,7 @@ impl ConnectionDialog {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.ssh.username)
                             .desired_width(190.0)
-                            .hint_text(tr("(opcional si está en ~/.ssh/config)")),
+                            .hint_text(theme::hint(tr("(opcional si está en ~/.ssh/config)"))),
                     );
                     ui.end_row();
 
@@ -692,7 +692,7 @@ impl ConnectionDialog {
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.draft.ssh.private_key_path)
                                     .desired_width(215.0)
-                                    .hint_text(tr("~/.ssh/id_ed25519")),
+                                    .hint_text(theme::hint(tr("~/.ssh/id_ed25519"))),
                             );
                             if ui.button(tr("Examinar...")).on_hover_text(tr("Buscar la clave privada")).clicked() {
                                 let start = ssh::ssh_dir();
@@ -824,7 +824,7 @@ impl ConnectionDialog {
                     socket_ok && self.draft.use_socket,
                     egui::TextEdit::singleline(&mut self.draft.socket_path)
                         .desired_width(220.0)
-                        .hint_text("/run/mysqld/mysqld.sock"),
+                        .hint_text(theme::hint("/run/mysqld/mysqld.sock")),
                 );
                 ui.end_row();
 
@@ -860,7 +860,7 @@ impl ConnectionDialog {
         ui.add(
             egui::TextEdit::singleline(&mut self.draft.filter_databases)
                 .desired_width(ui.available_width())
-                .hint_text(tr("Dejar vacío para mostrar todas las bases de datos del servidor")),
+                .hint_text(theme::hint(tr("Dejar vacío para mostrar todas las bases de datos del servidor"))),
         );
     }
 
@@ -895,7 +895,7 @@ impl ConnectionDialog {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.draft.ssl_ca_path)
                                 .desired_width(230.0)
-                                .hint_text("/etc/ssl/certs/ca-certificates.crt"),
+                                .hint_text(theme::hint("/etc/ssl/certs/ca-certificates.crt")),
                         );
                         if ui.button(tr("Examinar...")).clicked() {
                             let start = std::path::Path::new(self.draft.ssl_ca_path.trim())

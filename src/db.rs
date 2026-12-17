@@ -106,6 +106,48 @@ fn format_mysql_value(val: &Value) -> String {
     }
 }
 
+/// Text of one result cell, `None` for NULL. BIT columns arrive as raw bytes
+/// (`0x01`, invisible as text): they are shown as their number, 0 or 1 for BIT(1).
+fn cell_text(v: Value, col: Option<&mysql::Column>) -> Option<String> {
+    match v {
+        Value::NULL => None,
+        Value::Bytes(b) if col.is_some_and(|c| c.column_type() == mysql::consts::ColumnType::MYSQL_TYPE_BIT) => {
+            Some(bit_bytes_to_u64(&b).to_string())
+        }
+        other => Some(format_mysql_value(&other)),
+    }
+}
+
+fn bit_bytes_to_u64(b: &[u8]) -> u64 {
+    b.iter().fold(0u64, |acc, &x| (acc << 8) | x as u64)
+}
+
+/// Value to write into a BIT column: 1/0, true/false, b'101', 0x05 or a number.
+/// Anything else is sent as typed, so the server reports the error.
+fn bit_value(s: &str) -> Value {
+    let t = s.trim();
+    let lower = t.to_ascii_lowercase();
+    let parsed = match lower.as_str() {
+        "true" | "t" | "yes" | "on" => Some(1),
+        "false" | "f" | "no" | "off" | "" => Some(0),
+        _ => {
+            if let Some(bits) = lower.strip_prefix("b'").and_then(|r| r.strip_suffix('\'')) {
+                u64::from_str_radix(bits, 2).ok()
+            } else if let Some(hex) = lower.strip_prefix("0x") {
+                u64::from_str_radix(hex, 16).ok()
+            } else if let Some(bits) = lower.strip_prefix("0b") {
+                u64::from_str_radix(bits, 2).ok()
+            } else {
+                lower.parse::<u64>().ok()
+            }
+        }
+    };
+    match parsed {
+        Some(n) => Value::UInt(n),
+        None => Value::Bytes(s.as_bytes().to_vec()),
+    }
+}
+
 fn hex_preview(bytes: &[u8]) -> String {
     let take = bytes.len().min(32);
     let mut out = String::with_capacity(take * 2 + 3);
@@ -569,11 +611,8 @@ pub fn fetch_table_rows(
         let row = row_res.map_err(|e| tf!("Error leyendo fila: {}", e))?;
         let mut cells = Vec::with_capacity(columns.len());
         for i in 0..columns.len() {
-            let cell = match row.get::<Value, _>(i).unwrap_or(Value::NULL) {
-                Value::NULL => None,
-                other => Some(format_mysql_value(&other)),
-            };
-            cells.push(cell);
+            let v = row.get::<Value, _>(i).unwrap_or(Value::NULL);
+            cells.push(cell_text(v, row.columns_ref().get(i)));
         }
         rows.push(cells);
     }
@@ -968,8 +1007,7 @@ fn run_my_statements(conn: &mut mysql::PooledConn, statements: Vec<String>, star
                                 let mut cells = Vec::with_capacity(cols.len());
                                 for i in 0..cols.len() {
                                     let cell = match row.get::<Value, _>(i) {
-                                        Some(Value::NULL) => None,
-                                        Some(v) => Some(format_mysql_value(&v)),
+                                        Some(v) => cell_text(v, row.columns_ref().get(i)),
                                         None => Some(String::new()),
                                     };
                                     cells.push(cell);
@@ -1104,7 +1142,16 @@ pub fn dump_sql(
             for row_res in res {
                 let row = row_res.map_err(|e| tf!("Error leyendo fila: {}", e))?;
                 let vals: Vec<String> = (0..cols.len())
-                    .map(|i| sql_literal(&row.get::<Value, _>(i).unwrap_or(Value::NULL)))
+                    .map(|i| {
+                        let v = row.get::<Value, _>(i).unwrap_or(Value::NULL);
+                        let is_bit = row.columns_ref().get(i).is_some_and(|c| {
+                            c.column_type() == mysql::consts::ColumnType::MYSQL_TYPE_BIT
+                        });
+                        match v {
+                            Value::Bytes(b) if is_bit => format!("b'{:b}'", bit_bytes_to_u64(&b)),
+                            v => sql_literal(&v),
+                        }
+                    })
                     .collect();
                 writeln!(file, "{prefix}({});", vals.join(", ")).map_err(werr)?;
                 row_count += 1;
@@ -1298,6 +1345,21 @@ pub fn apply_row_changes(
         .get_conn()
         .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
     let fq = format!("{}.{}", backtick_ident(db), backtick_ident(table));
+    // BIT columns take numbers: the text '1' is one byte of 8 bits and does
+    // not fit in BIT(1) ("Data too long").
+    let bit_cols: Vec<String> = conn
+        .exec(
+            "SELECT COLUMN_NAME FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND DATA_TYPE = 'bit'",
+            (db, table),
+        )
+        .unwrap_or_default();
+    let to_value = |c: &str, v: &Option<String>| -> Value {
+        match v {
+            Some(s) if bit_cols.iter().any(|b| b == c) => bit_value(s),
+            _ => to_value(v),
+        }
+    };
     let mut tx = conn
         .start_transaction(mysql::TxOpts::default())
         .map_err(|e| tf!("No se pudo iniciar la transacción: {}", e))?;
@@ -1309,7 +1371,7 @@ pub fn apply_row_changes(
             .collect();
         (
             parts.join(" AND "),
-            key.iter().map(|(_, v)| to_value(v)).collect(),
+            key.iter().map(|(c, v)| to_value(c, v)).collect(),
         )
     };
     for op in ops {
@@ -1326,7 +1388,7 @@ pub fn apply_row_changes(
                         marks.join(", ")
                     )
                 };
-                let params: Vec<Value> = vals.iter().map(|(_, v)| to_value(v)).collect();
+                let params: Vec<Value> = vals.iter().map(|(c, v)| to_value(c, v)).collect();
                 tx.exec_drop(&sql, params)
                     .map_err(|e| tf!("Error insertando registro: {}", e))?;
                 n_ins += 1;
@@ -1341,7 +1403,7 @@ pub fn apply_row_changes(
                     .collect();
                 let (w, wparams) = where_of(&key);
                 let sql = format!("UPDATE {fq} SET {} WHERE {w} LIMIT 1", sets.join(", "));
-                let mut params: Vec<Value> = set.iter().map(|(_, v)| to_value(v)).collect();
+                let mut params: Vec<Value> = set.iter().map(|(c, v)| to_value(c, v)).collect();
                 params.extend(wparams);
                 tx.exec_drop(&sql, params)
                     .map_err(|e| tf!("Error actualizando registro: {}", e))?;
@@ -1663,11 +1725,8 @@ pub fn replace_object(
 
 pub type Rows = Vec<Vec<Option<String>>>;
 
-fn mysql_text(v: Value) -> Option<String> {
-    match v {
-        Value::NULL => None,
-        other => Some(format_mysql_value(&other)),
-    }
+fn mysql_text(r: &Row, i: usize) -> Option<String> {
+    cell_text(r.get::<Value, _>(i).unwrap_or(Value::NULL), r.columns_ref().get(i))
 }
 
 /// Runs one query and returns column names and text values (None = NULL).
@@ -1695,7 +1754,7 @@ pub fn query_rows(b: &Backend, db: Option<&str>, sql: &str) -> Result<(Vec<Strin
         let r = r.map_err(|e| tf!("Error leyendo fila: {}", e))?;
         rows.push(
             (0..cols.len())
-                .map(|i| mysql_text(r.get::<Value, _>(i).unwrap_or(Value::NULL)))
+                .map(|i| mysql_text(&r, i))
                 .collect(),
         );
     }
@@ -2243,10 +2302,29 @@ impl Session {
                 let mut rows = Vec::new();
                 for r in res {
                     let r = r.map_err(|e| tf!("Error leyendo fila: {}", e))?;
-                    rows.push((0..cols.len()).map(|i| mysql_text(r.get::<Value, _>(i).unwrap_or(Value::NULL))).collect());
+                    rows.push((0..cols.len()).map(|i| mysql_text(&r, i)).collect());
                 }
                 Ok((cols, rows))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bit_tests {
+    use super::{bit_bytes_to_u64, bit_value};
+    use mysql::Value;
+
+    #[test]
+    fn bit_aliases() {
+        assert_eq!(bit_value("1"), Value::UInt(1));
+        assert_eq!(bit_value("0"), Value::UInt(0));
+        assert_eq!(bit_value("TRUE"), Value::UInt(1));
+        assert_eq!(bit_value(" false "), Value::UInt(0));
+        assert_eq!(bit_value("b'101'"), Value::UInt(5));
+        assert_eq!(bit_value("0x0F"), Value::UInt(15));
+        assert_eq!(bit_value("abc"), Value::Bytes(b"abc".to_vec()));
+        assert_eq!(bit_bytes_to_u64(&[0x01]), 1);
+        assert_eq!(bit_bytes_to_u64(&[0x01, 0x00]), 256);
     }
 }

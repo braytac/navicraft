@@ -80,6 +80,18 @@ pub fn TOOLBAR_ACTIVE_BORDER() -> Color32 {
 pub fn TEXT_PRIMARY() -> Color32 {
     pick((30, 30, 30), (222, 224, 228))
 }
+/// Placeholder (hint) text of the input boxes: lighter than any real value.
+pub fn PLACEHOLDER() -> Color32 {
+    pick((168, 168, 168), (112, 116, 122))
+}
+
+/// Hint text for `TextEdit::hint_text`. The theme overrides the text colour,
+/// which egui also applies to hints, so without this a placeholder looked
+/// exactly like a typed value.
+pub fn hint(text: impl Into<String>) -> egui::RichText {
+    egui::RichText::new(text).color(PLACEHOLDER())
+}
+
 pub fn TEXT_MUTED() -> Color32 {
     pick((115, 115, 115), (150, 154, 160))
 }

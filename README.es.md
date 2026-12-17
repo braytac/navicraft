@@ -197,6 +197,7 @@ Opciones de línea de comandos:
 - `--theme claro|oscuro` (o `light|dark`): tema solo para esa ejecución.
 - `--lang es|en`: idioma de la interfaz solo para esa ejecución.
 - `--screenshot archivo.png`: dibuja la ventana, guarda una captura y se cierra.
+- `--debug`: muestra en la consola cada paso del arranque (ventana, contexto OpenGL y su controlador). Si navicraft no logra abrirse, siempre imprime un informe con el error y la causa probable, que también queda en `startup.log` (en la carpeta de configuración: `%APPDATA%\navicraft` en Windows, `~/.config/navicraft` en Linux); en Windows además lo muestra en un cuadro de diálogo.
 - `--record <historia> --record-dir <carpeta>`: reproduce un recorrido guionizado por la aplicación (`dual`, `readonly`, `autocomplete`, `dba`, `transfer`) y guarda cada fotograma; [`record/record.sh`](record/record.sh) los convierte en las animaciones de «En acción», dentro de un Weston sin pantalla.
 - `--demo <escena>` (con `--screenshot`): se conecta a la primera conexión guardada y abre una pantalla de ejemplo (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). Es lo que se usó para las capturas.
 

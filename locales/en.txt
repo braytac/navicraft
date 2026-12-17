@@ -823,6 +823,15 @@ Copiar nombre
 Filtro
 > Filter
 
+Filtrar y ordenar
+> Filter and sort
+
+Hay un filtro u orden aplicado
+> A filter or sort order is applied
+
+Arrastra para cambiar el ancho del filtro (doble clic: ancho por defecto)
+> Drag to change the width of the filter (double-click: default width)
+
 Importar
 > Import
 
@@ -3269,3 +3278,33 @@ Transferencia de datos inteligente para tablas grandes
 
 Tabla grande detectada: índices al final, páginas adaptativas y reconexión
 > Large table detected: indexes at the end, adaptive pages, reconnection
+
+navicraft no pudo iniciarse.
+> navicraft could not start.
+
+Pasos del arranque:
+> Start-up steps:
+
+navicraft necesita OpenGL 2.0 o superior. Windows sin el controlador de la tarjeta de video (el «Adaptador de pantalla básico de Microsoft»), algunas máquinas virtuales y el Escritorio remoto solo ofrecen OpenGL 1.1.
+> navicraft needs OpenGL 2.0 or later. Windows without the graphics card driver (the "Microsoft Basic Display Adapter"), some virtual machines and Remote Desktop only offer OpenGL 1.1.
+
+Instale o actualice el controlador de video del fabricante (Intel, AMD, NVIDIA) desde su sitio, no desde Windows Update.
+> Install or update the graphics driver from the manufacturer's site (Intel, AMD, NVIDIA), not from Windows Update.
+
+Sin controlador, se puede usar OpenGL por software: copie el opengl32.dll de Mesa (llvmpipe, p. ej. el paquete «mesa-dist-win») junto a navicraft.exe.
+> Without a driver, software OpenGL works: copy Mesa's opengl32.dll (llvmpipe, e.g. the "mesa-dist-win" package) next to navicraft.exe.
+
+No se encontró una sesión gráfica: revise las variables DISPLAY / WAYLAND_DISPLAY.
+> No graphical session was found: check the DISPLAY / WAYLAND_DISPLAY variables.
+
+Es un error interno del programa: envíe este informe y el registro a los desarrolladores.
+> This is an internal error of the program: send this report and the log to the developers.
+
+Ejecute «navicraft --debug» desde una consola para ver cada paso del arranque.
+> Run "navicraft --debug" from a console to see every start-up step.
+
+Error: {}
+> Error: {}
+
+Registro completo: {}
+> Full log: {}

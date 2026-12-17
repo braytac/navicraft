@@ -4,6 +4,7 @@
 mod cnx;
 mod db;
 mod settings;
+mod startup;
 mod fileio;
 mod i18n;
 mod pg;
@@ -30,7 +31,18 @@ fn parse_screenshot_arg() -> Option<PathBuf> {
     None
 }
 
-fn main() -> eframe::Result<()> {
+fn main() -> std::process::ExitCode {
+    startup::init();
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            startup::fail(&e.to_string());
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> eframe::Result<()> {
     let screenshot_path = parse_screenshot_arg();
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -56,9 +68,16 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
+    startup::step("creating the window (winit + OpenGL/glow)");
     eframe::run_native(
         "navicraft",
         options,
-        Box::new(move |_cc| Ok(Box::new(ui::app::NavicraftApp::new(screenshot_path)))),
+        Box::new(move |cc| {
+            startup::step("window and OpenGL context created");
+            startup::log_gl(cc.gl.as_deref());
+            let app = ui::app::NavicraftApp::new(screenshot_path);
+            startup::step("application state loaded");
+            Ok(Box::new(app))
+        }),
     )
 }

@@ -3955,7 +3955,7 @@ impl NavicraftApp {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.sidebar_search)
                             .desired_width(ui.available_width() - 22.0)
-                            .hint_text(tr("Búsqueda")),
+                            .hint_text(theme::hint(tr("Búsqueda"))),
                     );
                 });
             });
@@ -4288,7 +4288,7 @@ impl NavicraftApp {
                                 egui::TextEdit::singleline(&mut self.object_search)
                                     .id(egui::Id::new(("object_search_box", self.pane_side)))
                                     .desired_width(150.0)
-                                    .hint_text(tr("Filtrar objetos... (Ctrl+F)")),
+                                    .hint_text(theme::hint(tr("Filtrar objetos... (Ctrl+F)"))),
                             );
                             if std::mem::take(&mut self.focus_object_search) {
                                 resp.request_focus();
@@ -5371,6 +5371,8 @@ impl NavicraftApp {
         let keyboard = !self.modal_open();
         let form_view = self.table_form_view;
         let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
+        let mut where_w = self.settings.filter_where_w;
+        let mut save_where_w = false;
 
         if let Some(WorkspaceTab::TableData {
             conn_id,
@@ -5404,11 +5406,15 @@ impl NavicraftApp {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
-                        if action_button(ui, true, 6, tr("Filtro")).clicked() {
-                            *show_filter = !*show_filter;
+                        let active = !where_clause.trim().is_empty() || !order_by.trim().is_empty();
+                        let mut b = action_button(ui, true, 6, tr("Filtrar y ordenar"));
+                        if active && !*show_filter {
+                            // A filter or order is applied while the bar is hidden.
+                            ui.painter().rect_stroke(b.rect, 2.0, Stroke::new(1.0, theme::ACCENT_BLUE()));
+                            b = b.on_hover_text(tr("Hay un filtro u orden aplicado"));
                         }
-                        if action_button(ui, true, 7, tr("Clasificar")).clicked() {
-                            *show_filter = true;
+                        if b.clicked() {
+                            *show_filter = !*show_filter;
                         }
                         ui.separator();
                         if action_button_w(ui, true, ro, 4, tr("Importar")).clicked() {
@@ -5426,23 +5432,58 @@ impl NavicraftApp {
                     });
                 });
 
-            if *show_filter || !where_clause.is_empty() || !order_by.is_empty() {
+            if *show_filter {
                 Frame::none()
                     .fill(theme::BG_HEADER())
                     .inner_margin(Margin::symmetric(8.0, 4.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.label(RichText::new("WHERE").size(12.0).strong());
+                            // Room left for the handle, ORDER BY (shrunk to its
+                            // narrowest) and the buttons.
+                            let max_w = (ui.available_width() - 340.0).max(120.0);
+                            // The saved width is kept as chosen: a narrower window
+                            // only shows less of it, until it is wide again.
+                            let shown_w = where_w.clamp(120.0, max_w);
                             let r1 = ui.add(
                                 egui::TextEdit::singleline(where_clause)
-                                    .desired_width(300.0)
-                                    .hint_text(tr("ej. id > 10 AND nombre LIKE 'a%'")),
+                                    .desired_width(shown_w)
+                                    .hint_text(theme::hint(tr("ej. id > 10 AND nombre LIKE 'a%'"))),
                             );
+                            // Drag handle between WHERE and ORDER BY: widens or
+                            // narrows the WHERE box.
+                            let (hr, hresp) = ui.allocate_exact_size(Vec2::new(8.0, r1.rect.height()), Sense::click_and_drag());
+                            let hot = hresp.hovered() || hresp.dragged();
+                            if hot {
+                                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                            }
+                            let hc = if hot { theme::ACCENT_BLUE() } else { theme::rgb(150, 150, 150) };
+                            for dx in [-1.5_f32, 1.5] {
+                                ui.painter().line_segment(
+                                    [Pos2::new(hr.center().x + dx, hr.top() + 3.0), Pos2::new(hr.center().x + dx, hr.bottom() - 3.0)],
+                                    Stroke::new(1.0, hc),
+                                );
+                            }
+                            if hresp.dragged() || hresp.drag_stopped() {
+                                // The handle follows the pointer: the box ends where it is.
+                                if let Some(p) = hresp.interact_pointer_pos() {
+                                    where_w = (p.x - r1.rect.left() - hr.width() / 2.0 - ui.spacing().item_spacing.x).clamp(120.0, max_w);
+                                }
+                            }
+                            if hresp.drag_stopped() {
+                                save_where_w = true;
+                            }
+                            if hresp.double_clicked() {
+                                where_w = 300.0;
+                                save_where_w = true;
+                            }
+                            let _ = hresp.on_hover_text(tr("Arrastra para cambiar el ancho del filtro (doble clic: ancho por defecto)"));
                             ui.label(RichText::new("ORDER BY").size(12.0).strong());
                             let r2 = ui.add(
                                 egui::TextEdit::singleline(order_by)
-                                    .desired_width(180.0)
-                                    .hint_text(tr("ej. `id` DESC")),
+                                    // Gives way to a wide WHERE, down to 100.
+                                    .desired_width((ui.available_width() - 150.0).clamp(100.0, 180.0))
+                                    .hint_text(theme::hint(tr("ej. `id` DESC"))),
                             );
                             let enter = ui.input(|i| i.key_pressed(Key::Enter));
                             if (r1.lost_focus() || r2.lost_focus()) && enter {
@@ -5671,6 +5712,10 @@ impl NavicraftApp {
         }
 
         self.clipboard = clipboard;
+        self.settings.filter_where_w = where_w;
+        if save_where_w {
+            let _ = settings::save(&self.settings);
+        }
         if let Some((m, e)) = status {
             self.set_status(m, e);
         }
@@ -5788,7 +5833,7 @@ impl NavicraftApp {
                             ui.add(
                                 egui::TextEdit::singleline(&mut ed.table_name)
                                     .desired_width(200.0)
-                                    .hint_text("nombre_de_tabla"),
+                                    .hint_text(theme::hint("nombre_de_tabla")),
                             );
                         }
                         if !ed.pg {
@@ -6466,7 +6511,7 @@ impl NavicraftApp {
                             ui.label(tr("Nombre de la consulta:"));
                             let r = ui.add_sized(
                                 [field_w, 24.0],
-                                egui::TextEdit::singleline(&mut m.value).hint_text(tr("ej. Alumnos por carrera 2024")),
+                                egui::TextEdit::singleline(&mut m.value).hint_text(theme::hint(tr("ej. Alumnos por carrera 2024"))),
                             );
                             if !r.has_focus() && ui.memory(|mem| mem.focused().is_none()) {
                                 r.request_focus();
@@ -6570,7 +6615,7 @@ impl NavicraftApp {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut m.collation)
                                             .desired_width(200.0)
-                                            .hint_text(tr("(predeterminada)")),
+                                            .hint_text(theme::hint(tr("(predeterminada)"))),
                                     );
                                     let cs = m.charset.clone();
                                     ui.menu_button("⏷", |ui| {
@@ -6595,7 +6640,7 @@ impl NavicraftApp {
                                     ui.add(
                                         egui::TextEdit::singleline(&mut m.value)
                                             .desired_width(300.0)
-                                            .hint_text(tr("Pulse «Examinar...» para elegir el archivo")),
+                                            .hint_text(theme::hint(tr("Pulse «Examinar...» para elegir el archivo"))),
                                     );
                                     if ui.button(tr("Examinar...")).clicked() {
                                         prompt_pick = Some(PickRequest::open(
@@ -7414,7 +7459,7 @@ impl NavicraftApp {
                             });
                         ui.add(
                             egui::TextEdit::singleline(&mut dlg.search)
-                                .hint_text(tr("Búsqueda"))
+                                .hint_text(theme::hint(tr("Búsqueda")))
                                 .desired_width(f32::INFINITY),
                         );
                     });
@@ -7589,7 +7634,7 @@ impl NavicraftApp {
                             });
                         ui.add(
                             egui::TextEdit::singleline(&mut dlg.search)
-                                .hint_text(tr("Búsqueda"))
+                                .hint_text(theme::hint(tr("Búsqueda")))
                                 .desired_width(f32::INFINITY),
                         );
                     });
@@ -8367,6 +8412,7 @@ impl eframe::App for NavicraftApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::startup::first_frame();
         limit_frame_rate();
         self.clear_record_marks();
         self.apply_settings(ctx);
@@ -8490,7 +8536,9 @@ pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &
     let font = egui::TextStyle::Body.resolve(ui.style());
     let text_color = if enabled { theme::TEXT_PRIMARY() } else { theme::rgb(160, 160, 160) };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, text_color);
-    let size = Vec2::new(18.0 + galley.size().x + 4.0, 22.0_f32.max(galley.size().y + 4.0));
+    // The filter-and-sort icon is two icons side by side: a wider slot.
+    let icon_w = if kind == 6 { 26.0 } else { 18.0 };
+    let size = Vec2::new(icon_w + galley.size().x + 4.0, 22.0_f32.max(galley.size().y + 4.0));
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(size, sense);
     recorder::mark(|| format!("btn:{label}"), rect);
@@ -8498,7 +8546,7 @@ pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &
     if enabled && resp.hovered() {
         p.rect_filled(rect, 2.0, theme::SELECTION_BG());
     }
-    let ic = Pos2::new(rect.left() + 9.0, rect.center().y);
+    let ic = Pos2::new(rect.left() + icon_w / 2.0, rect.center().y);
     let grey = theme::rgb(170, 170, 170);
     let col = |c: Color32| if enabled { c } else { grey };
     let s = |c: Color32| Stroke::new(1.3, col(c));
@@ -8528,17 +8576,22 @@ pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &
             ));
         }
         6 => {
-            // Funnel
+            // Filter and sort: a funnel with a downward sort arrow beside it.
             let c = col(theme::rgb(70, 110, 160));
+            let f = Pos2::new(ic.x - 3.0, ic.y);
             let pts = vec![
-                Pos2::new(ic.x - 6.0, ic.y - 5.0),
-                Pos2::new(ic.x + 6.0, ic.y - 5.0),
-                Pos2::new(ic.x + 1.5, ic.y + 0.5),
-                Pos2::new(ic.x + 1.5, ic.y + 5.5),
-                Pos2::new(ic.x - 1.5, ic.y + 4.0),
-                Pos2::new(ic.x - 1.5, ic.y + 0.5),
+                Pos2::new(f.x - 6.0, f.y - 5.0),
+                Pos2::new(f.x + 6.0, f.y - 5.0),
+                Pos2::new(f.x + 1.5, f.y + 0.5),
+                Pos2::new(f.x + 1.5, f.y + 5.5),
+                Pos2::new(f.x - 1.5, f.y + 4.0),
+                Pos2::new(f.x - 1.5, f.y + 0.5),
             ];
             p.add(egui::Shape::closed_line(pts, Stroke::new(1.3, c)));
+            let ax = ic.x + 7.0;
+            p.line_segment([Pos2::new(ax, ic.y - 6.0), Pos2::new(ax, ic.y + 5.5)], Stroke::new(1.3, c));
+            p.line_segment([Pos2::new(ax, ic.y + 5.5), Pos2::new(ax - 2.5, ic.y + 3.0)], Stroke::new(1.3, c));
+            p.line_segment([Pos2::new(ax, ic.y + 5.5), Pos2::new(ax + 2.5, ic.y + 3.0)], Stroke::new(1.3, c));
         }
         7 => {
             // Sort: lines + arrow
@@ -8628,7 +8681,7 @@ pub(crate) fn action_button(ui: &mut egui::Ui, enabled: bool, kind: u8, label: &
             p.line_segment([to, Pos2::new(to.x + 2.5 * dir, to.y + 2.5)], Stroke::new(1.6, col(arrow)));
         }
     }
-    p.galley(Pos2::new(rect.left() + 18.0, rect.center().y - galley.size().y / 2.0), galley, text_color);
+    p.galley(Pos2::new(rect.left() + icon_w, rect.center().y - galley.size().y / 2.0), galley, text_color);
     resp
 }
 

@@ -1207,7 +1207,7 @@ impl DesignEdit {
                             6 if locked => {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut c.default_val.as_str())
-                                        .hint_text(tr("(ninguno)"))
+                                        .hint_text(theme::hint(tr("(ninguno)")))
                                         .desired_width(fill_w),
                                 );
                             }
@@ -1215,7 +1215,7 @@ impl DesignEdit {
                                 ui.add_enabled(
                                     enabled,
                                     egui::TextEdit::singleline(&mut c.default_val)
-                                        .hint_text(tr("(ninguno)"))
+                                        .hint_text(theme::hint(tr("(ninguno)")))
                                         .desired_width(fill_w),
                                 );
                             }
@@ -1308,7 +1308,7 @@ impl DesignEdit {
                             ui.add(
                                 egui::TextEdit::singleline(&mut c.charset)
                                     .desired_width(220.0)
-                                    .hint_text(if text_type { tr("(el de la tabla)") } else { tr("(no aplica)") }),
+                                    .hint_text(theme::hint(if text_type { tr("(el de la tabla)") } else { tr("(no aplica)") })),
                             );
                         } else {
                             let mut charsets: Vec<&str> = self.collations.iter().map(|(cs, _, _)| cs.as_str()).collect();
@@ -1349,7 +1349,7 @@ impl DesignEdit {
                             ui.add(
                                 egui::TextEdit::singleline(&mut c.collation)
                                     .desired_width(220.0)
-                                    .hint_text(if text_type { tr("(la del conjunto de caracteres)") } else { tr("(no aplica)") }),
+                                    .hint_text(theme::hint(if text_type { tr("(la del conjunto de caracteres)") } else { tr("(no aplica)") })),
                             );
                         } else {
                             let shown = if !text_type {
@@ -1388,7 +1388,7 @@ impl DesignEdit {
                 ui.add(
                     egui::TextEdit::singleline(&mut c.extra)
                         .desired_width(260.0)
-                        .hint_text(tr("ej. ON UPDATE CURRENT_TIMESTAMP")),
+                        .hint_text(theme::hint(tr("ej. ON UPDATE CURRENT_TIMESTAMP"))),
                 );
                 ui.end_row();
                 ui.label("");
@@ -1496,7 +1496,7 @@ impl DesignEdit {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut ix.columns)
                                         .desired_width(fill_w - menu_btn)
-                                        .hint_text(tr("campo1, campo2")),
+                                        .hint_text(theme::hint(tr("campo1, campo2"))),
                                 );
                                 ui.menu_button("⏷", |ui| {
                                     for n in &col_names {
@@ -1548,7 +1548,7 @@ fn edit_with_menu(ui: &mut egui::Ui, text: &mut String, options: &[String], appe
     let menu_btn = ui.spacing().interact_size.y + 6.0;
     let fill_w = ui.available_width();
     ui.spacing_mut().item_spacing.x = 2.0;
-    ui.add(egui::TextEdit::singleline(text).desired_width(fill_w - menu_btn).hint_text(hint));
+    ui.add(egui::TextEdit::singleline(text).desired_width(fill_w - menu_btn).hint_text(theme::hint(hint)));
     ui.add_enabled_ui(!options.is_empty(), |ui| {
         ui.menu_button("⏷", |ui| {
             ui.set_min_width(170.0);
@@ -1814,7 +1814,7 @@ impl DesignEdit {
                                     egui::TextEdit::singleline(&mut c.clause)
                                         .font(egui::TextStyle::Monospace)
                                         .desired_width(fill_w)
-                                        .hint_text(tr("campo > 0")),
+                                        .hint_text(theme::hint(tr("campo > 0"))),
                                 );
                             }
                         }
@@ -2028,7 +2028,7 @@ impl DesignEdit {
                                 });
                         };
                         let text = |ui: &mut egui::Ui, value: &mut String, hint: &str| {
-                            ui.add(egui::TextEdit::singleline(value).desired_width(w).hint_text(hint));
+                            ui.add(egui::TextEdit::singleline(value).desired_width(w).hint_text(theme::hint(hint)));
                         };
 
                         ui.label(tr("Motor:"));
@@ -2149,7 +2149,7 @@ impl DesignEdit {
                 }
                 ui.add_sized(
                     [ui.available_width(), ui.available_height().max(120.0)],
-                    egui::TextEdit::multiline(&mut self.opts.comment).hint_text(tr("Sin comentario")),
+                    egui::TextEdit::multiline(&mut self.opts.comment).hint_text(theme::hint(tr("Sin comentario"))),
                 );
             });
     }

@@ -249,7 +249,7 @@ impl DataGrid {
                                                 .id(egui::Id::new(("form_field", id_salt, c)))
                                                 .desired_width(w - 16.0)
                                                 .desired_rows(5)
-                                                .hint_text(hint),
+                                                .hint_text(theme::hint(hint)),
                                         );
                                     }
                                     ui.add_enabled(
@@ -258,7 +258,7 @@ impl DataGrid {
                                             .id(egui::Id::new(("form_field", id_salt, c)))
                                             .desired_width(w - 16.0)
                                             .desired_rows(5)
-                                            .hint_text(hint),
+                                            .hint_text(theme::hint(hint)),
                                     )
                                 })
                                 .inner
@@ -267,7 +267,7 @@ impl DataGrid {
                                 egui::TextEdit::singleline(&mut text.as_str())
                                     .id(egui::Id::new(("form_field", id_salt, c)))
                                     .desired_width(w)
-                                    .hint_text(hint),
+                                    .hint_text(theme::hint(hint)),
                             )
                         } else {
                             ui.add_enabled(
@@ -275,7 +275,7 @@ impl DataGrid {
                                 egui::TextEdit::singleline(&mut text)
                                     .id(egui::Id::new(("form_field", id_salt, c)))
                                     .desired_width(w)
-                                    .hint_text(hint),
+                                    .hint_text(theme::hint(hint)),
                             )
                         };
                         if modified {

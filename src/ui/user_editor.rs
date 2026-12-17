@@ -251,7 +251,7 @@ impl AccountEditor {
                 ui.add(egui::TextEdit::singleline(&mut self.edit.name).desired_width(320.0));
                 ui.end_row();
                 ui.label(tr("Host:"));
-                ui.add(egui::TextEdit::singleline(&mut self.edit.host).desired_width(320.0).hint_text("%"));
+                ui.add(egui::TextEdit::singleline(&mut self.edit.host).desired_width(320.0).hint_text(theme::hint("%")));
                 ui.end_row();
                 ui.label(tr("Plugin:"));
                 let plugins: &[&str] = match self.flavor {
@@ -272,10 +272,10 @@ impl AccountEditor {
                 ui.end_row();
                 let hint = if existing { tr("(sin cambios)") } else { "" };
                 ui.label(tr("Contraseña:"));
-                ui.add(egui::TextEdit::singleline(&mut self.password).password(true).desired_width(320.0).hint_text(hint));
+                ui.add(egui::TextEdit::singleline(&mut self.password).password(true).desired_width(320.0).hint_text(theme::hint(hint)));
                 ui.end_row();
                 ui.label(tr("Confirmar contraseña:"));
-                ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true).desired_width(320.0).hint_text(hint));
+                ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true).desired_width(320.0).hint_text(theme::hint(hint)));
                 ui.end_row();
             });
             if !self.is_role() && self.password != self.confirm && !self.confirm.is_empty() {
@@ -343,7 +343,7 @@ impl AccountEditor {
                 }
             });
             ui.label(tr("Tabla:"));
-            ui.add(egui::TextEdit::singleline(&mut self.add_table).desired_width(140.0).hint_text(tr("* (todas)")));
+            ui.add(egui::TextEdit::singleline(&mut self.add_table).desired_width(140.0).hint_text(theme::hint(tr("* (todas)"))));
             let can_add = !self.add_db.trim().is_empty();
             if action_button(ui, can_add, 2, tr("Añadir Privilegio")).clicked() {
                 let table = self.add_table.trim().trim_matches('*').to_string();

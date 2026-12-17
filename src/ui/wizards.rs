@@ -152,7 +152,7 @@ fn path_row(ui: &mut egui::Ui, label: &str, path: &mut String, hint: &str) -> bo
     let mut browse = false;
     ui.horizontal(|ui| {
         ui.label(label);
-        ui.add(egui::TextEdit::singleline(path).desired_width(ui.available_width() - 90.0).hint_text(hint));
+        ui.add(egui::TextEdit::singleline(path).desired_width(ui.available_width() - 90.0).hint_text(theme::hint(hint)));
         if ui.button(tr("Examinar...")).clicked() {
             browse = true;
         }
@@ -508,7 +508,7 @@ impl ImportWizard {
                     ui.radio_value(&mut self.new_table, true, tr("Nueva tabla:"));
                     ui.add_enabled(
                         self.new_table,
-                        egui::TextEdit::singleline(&mut self.new_name).desired_width(220.0).hint_text("nombre"),
+                        egui::TextEdit::singleline(&mut self.new_name).desired_width(220.0).hint_text(theme::hint("nombre")),
                     );
                 });
                 ui.add_space(6.0);
@@ -750,7 +750,7 @@ impl ExportWizard {
                         ui.end_row();
                     }
                     ui.label(tr("Valor de NULL:"));
-                    ui.add(egui::TextEdit::singleline(&mut self.null_text).desired_width(120.0).hint_text(tr("(vacío)")));
+                    ui.add(egui::TextEdit::singleline(&mut self.null_text).desired_width(120.0).hint_text(theme::hint(tr("(vacío)"))));
                     ui.end_row();
                     if self.rows.is_some() {
                         return;
