@@ -138,7 +138,8 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - Lista de objetos con orden por columna (también desde *Ver → Clasificar*) y columnas visibles a elección (*Ver → Elegir Columnas*). Los títulos de las columnas quedan fijos arriba al hacer scroll, así se puede ordenar desde cualquier punto de una lista larga.
 - **Panel doble** (F3, botón *Panel doble* o *Ver → Panel doble*): dos listas de objetos lado a lado, cada una con su conexión, base de datos, scroll, selección, filtro y orden. El panel activo lleva borde azul; un clic o F6 cambia de panel. El árbol abre las bases de datos en el panel activo, y su menú contextual tiene *Abrir en panel izquierdo* / *Abrir en panel derecho*. Clic derecho sobre las tablas seleccionadas → *Al otro panel* las envía (estructura y datos) a la base de datos del otro panel. Al cambiar el panel activo, el árbol se desplaza para dejar su conexión arriba y resalta su base de datos y su tabla.
 - En la lista de tablas: Ctrl+F abre el filtro; escribir el nombre de una tabla salta hasta ella sin filtrar (Esc o un clic olvidan lo escrito); flechas, Inicio/Fin y Enter para moverse y abrir; eliminar varias tablas seleccionadas a la vez.
-- Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC.
+- Visualización y edición de datos en rejilla, con filtros y orden ASC/DESC. El botón *Filtrar y ordenar* muestra u oculta la barra WHERE / ORDER BY (queda resaltado si hay un filtro aplicado con la barra oculta); el asa entre ambos campos ensancha el WHERE para condiciones largas, y el ancho elegido se recuerda.
+- Columnas `BIT` (MySQL / MariaDB): se ven como número (0 / 1 en `BIT(1)`) y se editan escribiendo `1` / `0` (o `true` / `false`, `b'101'`, `0x05`).
 - *Vista formulario* (botón abajo a la derecha, junto a *Vista cuadrícula*): un registro por vez, un campo por línea y los textos largos en un área de texto con scroll; las flechas pasan al registro anterior o siguiente, también entre páginas.
 - Teclado en la rejilla: flechas (Ctrl+flecha va al borde), Inicio/Fin, Ctrl+Inicio/Ctrl+Fin, Re Pág/Av Pág, Tab/Shift+Tab, F2 o Enter para editar y Esc para cancelar. Selección con Shift+flechas, Shift+clic y Ctrl+clic (celdas), clic en el número de fila (filas) y Ctrl/Shift+clic en el título (columnas); Ctrl+A selecciona todo. Ctrl+C o *Copiar* copian las celdas seleccionadas separadas por un espacio, una línea por fila.
 - Anchos de columna ajustados al contenido y redimensionables con el ratón en todas las tablas.
@@ -168,6 +169,8 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - *Herramientas → Opciones*: **idioma** (automático, español o inglés), **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
+- Los textos de ayuda (placeholders) de los campos se ven en un gris claro, distinto del de los datos cargados.
+- Si el programa no logra abrirse, informa el motivo en la consola (y en Windows en un cuadro de diálogo) y lo deja en `startup.log`; ver `--debug` más abajo.
 
 ## Dónde se guarda la configuración
 
@@ -215,7 +218,7 @@ El script compila la versión release, descarga `appimagetool` en `tools/` si no
 
 ## Publicar una versión
 
-Al subir una etiqueta `v*` (por ejemplo `v0.4.2`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
+Al subir una etiqueta `v*` (por ejemplo `v0.4.3`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
 
 ## Estructura
 

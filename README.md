@@ -140,7 +140,8 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - Object list sorted by any column (also from *View → Sort*) with selectable visible columns (*View → Choose columns*). Column titles stay on top while scrolling.
 - **Double panel** (F3, *Double panel* button or *View → Double panel*): two object lists side by side, each with its own connection, database, scroll, selection, filter and sort. The active panel has a blue border; a click or F6 switches panels. The tree opens databases in the active panel, and its context menu has *Open in left panel* / *Open in right panel*. Right click on the selected tables → *To the other panel* sends them (structure and data) to the other panel's database. When the active panel changes, the tree scrolls to put its connection at the top and highlights its database and table.
 - In the table list: Ctrl+F opens the filter; typing a table name jumps to it without filtering (Esc or a click forget what was typed); arrows, Home/End and Enter to move and open; drop several selected tables at once.
-- Data viewing and editing in a grid, with filters and ASC/DESC sorting.
+- Data viewing and editing in a grid, with filters and ASC/DESC sorting. The *Filter and sort* button shows or hides the WHERE / ORDER BY bar (outlined when a filter is applied while the bar is hidden); the handle between both boxes widens WHERE for long conditions, and the chosen width is remembered.
+- `BIT` columns (MySQL / MariaDB): shown as a number (0 / 1 for `BIT(1)`) and edited by typing `1` / `0` (or `true` / `false`, `b'101'`, `0x05`).
 - *Form view* (button at the bottom right, next to *Grid view*): one record at a time, one field per line and long texts in a scrollable text area; the arrows move to the previous or next record, across pages too.
 - Grid keyboard: arrows (Ctrl+arrow goes to the edge), Home/End, Ctrl+Home/Ctrl+End, Page Up/Down, Tab/Shift+Tab, F2 or Enter to edit and Esc to cancel. Selection with Shift+arrows, Shift+click and Ctrl+click (cells), click on the row number (rows) and Ctrl/Shift+click on the title (columns); Ctrl+A selects everything. Ctrl+C or *Copy* copy the selected cells separated by a space, one line per row.
 - Column widths fitted to the content and resizable with the mouse in every table.
@@ -168,6 +169,8 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - *Tools → Options*: **language** (automatic, Spanish or English), **light or dark theme** and **high DPI** (method and scale factor from 100 % to 300 %). Changes apply instantly, without restarting.
 - System file picker for paths (SQL scripts, dumps, imports, SSH keys and certificates).
 - Lightweight `egui` / `eframe` interface with low resource usage.
+- Placeholder hints in input boxes are a light grey, unlike the values typed in.
+- When the program cannot open, it reports why on the console (and on Windows in a message box) and keeps it in `startup.log`; see `--debug` below.
 
 ## Where settings are stored
 
@@ -217,7 +220,7 @@ The script builds the release version, downloads `appimagetool` into `tools/` if
 
 ## Publishing a version
 
-Pushing a `v*` tag (for example `v0.4.2`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
+Pushing a `v*` tag (for example `v0.4.3`) runs `.github/workflows/release.yml`, which builds on GitHub Actions and publishes the Release with the four packages of the downloads table.
 
 ## Layout
 
