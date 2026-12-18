@@ -11,15 +11,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  RELEASE_BODY: |
-    Paquetes de navicraft para esta versión:
-
-    - **Ubuntu 22.04 o posterior** (glibc 2.35+): `…-x86_64-ubuntu22.04.AppImage`
-    - **Arch Linux** (glibc reciente): `…-x86_64-archlinux.AppImage`
-    - **Windows 10/11 (64 bits)**, portable: `…-windows-x64-portable.zip`
-    - **macOS** (Apple Silicon): `….dmg` (sin firma de Apple: la primera vez, clic derecho → Abrir)
-
-    En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`
 
 jobs:
   linux-ubuntu:
@@ -65,7 +56,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ env.VERSION }}
-          body: ${{ env.RELEASE_BODY }}
+          body_path: .github/release-notes.md
           fail_on_unmatched_files: true
           files: navicraft-${{ env.VERSION }}-x86_64-ubuntu22.04.AppImage
 
@@ -98,7 +89,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ env.VERSION }}
-          body: ${{ env.RELEASE_BODY }}
+          body_path: .github/release-notes.md
           fail_on_unmatched_files: true
           files: navicraft-${{ env.VERSION }}-x86_64-archlinux.AppImage
 
@@ -136,7 +127,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ env.VERSION }}
-          body: ${{ env.RELEASE_BODY }}
+          body_path: .github/release-notes.md
           fail_on_unmatched_files: true
           files: navicraft-${{ env.VERSION }}-windows-x64-portable.zip
 
@@ -206,6 +197,6 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ env.VERSION }}
-          body: ${{ env.RELEASE_BODY }}
+          body_path: .github/release-notes.md
           fail_on_unmatched_files: true
           files: navicraft-${{ env.VERSION }}.dmg

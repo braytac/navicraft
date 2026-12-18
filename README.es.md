@@ -226,7 +226,7 @@ El script compila la versión release, descarga `appimagetool` en `tools/` si no
 
 ## Publicar una versión
 
-Al subir una etiqueta `v*` (por ejemplo `v0.4.3`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas.
+Al subir una etiqueta `v*` (por ejemplo `v0.4.3`), el flujo `.github/workflows/release.yml` compila en GitHub Actions y publica la Release con los cuatro paquetes de la tabla de descargas. La descripción de la Release sale de [.github/release-notes.md](.github/release-notes.md): actualícela antes de etiquetar.
 
 ## Estructura
 
