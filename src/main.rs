@@ -1,6 +1,7 @@
 // No console window on Windows.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod cli;
 mod cnx;
 mod db;
 mod settings;
@@ -32,6 +33,15 @@ fn parse_screenshot_arg() -> Option<PathBuf> {
 }
 
 fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if cli::wants_help(&args) {
+        cli::print_help(&args);
+        return std::process::ExitCode::SUCCESS;
+    }
+    if cli::wants_version(&args) {
+        cli::print_version();
+        return std::process::ExitCode::SUCCESS;
+    }
     startup::init();
     match run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
@@ -43,6 +53,16 @@ fn main() -> std::process::ExitCode {
 }
 
 fn run() -> eframe::Result<()> {
+    // Mesa OpenGL drivers (VirtualBox/VMware guests) report sRGB texture support
+    // but sample those textures wrongly, so the window looks dim and "ghosted".
+    // By default the sRGB extensions are hidden on Windows only; see `cli`.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let cli_opts = cli::Options::parse(&args);
+    for w in &cli_opts.warnings {
+        startup::step(w);
+    }
+    startup::step(&cli::Options::apply_environment(&cli_opts));
+    startup::step(&cli_opts.describe());
     let screenshot_path = parse_screenshot_arg();
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -64,7 +84,10 @@ fn run() -> eframe::Result<()> {
         // and the "application not responding" dialog appeared even though
         // nothing was wrong. The app limits its own frame rate instead
         // (see `NavicraftApp::limit_frame_rate`).
-        vsync: false,
+        // (`--vsync on` turns it on.)
+        vsync: cli_opts.vsync,
+        dithering: cli_opts.dithering,
+        hardware_acceleration: cli_opts.hw_accel,
         ..Default::default()
     };
 

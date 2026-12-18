@@ -460,8 +460,7 @@ fn accept_new_with_ssh(host: &str, port: u16, kh: &Path) -> Result<(), String> {
         .arg("StrictHostKeyChecking=accept-new")
         .arg("-o")
         .arg(format!("UserKnownHostsFile={}", ssh_opt_path(kh)))
-        .arg("-o")
-        .arg("ConnectTimeout=8")
+        .args(if cfg!(windows) { &[][..] } else { &["-o", "ConnectTimeout=8"][..] }) // see SshTunnel::open
         .arg("-o")
         .arg("PubkeyAuthentication=no")
         .arg("-o")
@@ -531,9 +530,15 @@ impl SshTunnel {
             .arg("-o")
             .arg("ExitOnForwardFailure=yes")
             .arg("-o")
-            .arg("ServerAliveInterval=30")
-            .arg("-o")
-            .arg(format!("ConnectTimeout={}", timeout_secs.max(3)));
+            .arg("ServerAliveInterval=30");
+        // The OpenSSH that ships with Windows 10 (8.1) waits the *whole*
+        // ConnectTimeout before it finishes connecting, even to a host that
+        // answers at once, so with the same value as our own deadline below
+        // the tunnel always "timed out". There our deadline (which kills ssh)
+        // is the timeout.
+        if !cfg!(windows) {
+            cmd.arg("-o").arg(format!("ConnectTimeout={}", timeout_secs.max(3)));
+        }
 
         if !ssh_cfg.use_linux_ssh_config {
             cmd.arg("-F").arg("/dev/null");
@@ -574,6 +579,7 @@ impl SshTunnel {
                 .arg("StrictHostKeyChecking=no");
         }
 
+        let mut key_in_use: Option<String> = None;
         match ssh_cfg.auth_method {
             SshAuthMethod::Password => {
                 cmd.arg("-o").arg("PubkeyAuthentication=no");
@@ -587,6 +593,7 @@ impl SshTunnel {
                 if !key_path.is_empty() {
                     cmd.arg("-i").arg(&key_path);
                     cmd.arg("-o").arg("IdentitiesOnly=yes");
+                    key_in_use = Some(key_path);
                 }
             }
             SshAuthMethod::PasswordAndPublicKey => {
@@ -595,6 +602,7 @@ impl SshTunnel {
                 let key_path = normalize_private_key_path(&ssh_cfg.private_key_path);
                 if !key_path.is_empty() {
                     cmd.arg("-i").arg(&key_path);
+                    key_in_use = Some(key_path);
                 }
             }
         }
@@ -604,6 +612,18 @@ impl SshTunnel {
         let has_system_askpass = std::env::var_os("SSH_ASKPASS")
             .map(|v| !v.is_empty())
             .unwrap_or(false);
+
+        // Check the private key before starting ssh: a missing file or a key
+        // protected by a passphrase that was not given would otherwise end in
+        // a silent wait or a generic ssh error.
+        if let Some(key) = &key_in_use {
+            if !Path::new(key).is_file() {
+                return Err(tf!("No se encontró la clave privada: {}", key));
+            }
+            if secret.is_empty() && !has_system_askpass && private_key_is_encrypted(Path::new(key)) {
+                return Err(tf!("La clave privada está protegida con passphrase y no se indicó ninguna. Escríbela en la pestaña SSH ({}).", key));
+            }
+        }
         if !secret.is_empty() {
             let script_path = create_askpass_script(secret)?;
             cmd.env("SSH_ASKPASS", &script_path);
@@ -622,14 +642,26 @@ impl SshTunnel {
             cmd.arg("-o").arg("BatchMode=yes");
         }
 
+        // On Windows, OpenSSH's `isatty()` is true for the NUL device, so with
+        // `Stdio::null()` ssh believes it has a terminal, skips SSH_ASKPASS and
+        // waits for the passphrase on a hidden console: the tunnel never opens
+        // ("Tiempo de espera agotado"). A pipe that is closed right after the
+        // start is not a terminal, and ssh then asks the askpass helper.
+        #[cfg(windows)]
+        let stdin_cfg = Stdio::piped();
+        #[cfg(not(windows))]
+        let stdin_cfg = Stdio::null();
+
         cmd.arg(ssh_host)
-            .stdin(Stdio::null())
+            .stdin(stdin_cfg)
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
 
         let mut child = cmd
             .spawn()
             .map_err(|e| spawn_error("ssh", &e))?;
+        #[cfg(windows)]
+        drop(child.stdin.take());
 
         let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(5) as u64);
         loop {
@@ -676,12 +708,80 @@ impl SshTunnel {
                 if let Some(script) = askpass_script.take() {
                     let _ = fs::remove_file(script);
                 }
-                return Err(tr("Tiempo de espera agotado al abrir el túnel SSH.").to_string());
+                // What ssh said before it was stopped, to see where it was stuck.
+                let mut err_text = String::new();
+                if let Some(mut stderr) = child.stderr.take() {
+                    use std::io::Read;
+                    let _ = stderr.read_to_string(&mut err_text);
+                }
+                let detail = err_text.trim();
+                let base = tr("Tiempo de espera agotado al abrir el túnel SSH.");
+                return Err(if detail.is_empty() { base.to_string() } else { format!("{base}\n{detail}") });
             }
 
             std::thread::sleep(Duration::from_millis(80));
         }
     }
+}
+
+/// Minimal base64 decoder (standard alphabet, ignores whitespace and padding).
+fn base64_decode(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for c in text.bytes() {
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => continue,
+        } as u32;
+        acc = (acc << 6) | v;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    out
+}
+
+/// True when the private key file is protected by a passphrase: PEM with
+/// `ENCRYPTED` (old RSA/DSA/EC format and PKCS#8) or the new OpenSSH format
+/// with a cipher other than "none". Unreadable or unknown files count as not
+/// encrypted, so ssh itself decides.
+fn private_key_is_encrypted(path: &Path) -> bool {
+    let Ok(bytes) = fs::read(path) else { return false };
+    if bytes.len() > 256 * 1024 {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    if text.contains("BEGIN ENCRYPTED PRIVATE KEY") {
+        return true;
+    }
+    if text.contains("BEGIN OPENSSH PRIVATE KEY") {
+        let body: String = text
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect::<Vec<_>>()
+            .join("");
+        let blob = base64_decode(&body);
+        let magic = b"openssh-key-v1\0";
+        if blob.len() > magic.len() + 4 && blob.starts_with(magic) {
+            let p = magic.len();
+            let n = u32::from_be_bytes([blob[p], blob[p + 1], blob[p + 2], blob[p + 3]]) as usize;
+            if let Some(cipher) = blob.get(p + 4..p + 4 + n) {
+                return cipher != b"none";
+            }
+        }
+        return false;
+    }
+    // Old PEM: "Proc-Type: 4,ENCRYPTED" in the headers before the base64 body.
+    text.lines()
+        .take(5)
+        .any(|l| l.trim_start().to_ascii_lowercase().starts_with("proc-type:") && l.contains("ENCRYPTED"))
 }
 
 #[cfg(unix)]
@@ -761,6 +861,55 @@ mod tests {
             "\"C:/Users/Ana María/.ssh/known_hosts\""
         );
         assert_eq!(ssh_opt_path(Path::new("/home/a/.ssh/known_hosts")), "/home/a/.ssh/known_hosts");
+    }
+
+    fn encode_b64(data: &[u8]) -> String {
+        const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut s = String::new();
+        for ch in data.chunks(3) {
+            let n = (ch[0] as u32) << 16 | (*ch.get(1).unwrap_or(&0) as u32) << 8 | *ch.get(2).unwrap_or(&0) as u32;
+            for i in 0..4 {
+                if i <= ch.len() {
+                    s.push(T[((n >> (18 - 6 * i)) & 63) as usize] as char);
+                } else {
+                    s.push('=');
+                }
+            }
+        }
+        s
+    }
+
+    #[test]
+    fn detects_encrypted_private_keys() {
+        let dir = std::env::temp_dir().join(format!("navicraft_key_test_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, text: &str| {
+            let p = dir.join(name);
+            fs::write(&p, text).unwrap();
+            p
+        };
+        // Old PEM, encrypted and not.
+        let enc = write(
+            "pem_enc",
+            "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00\n\nAAAA\n-----END RSA PRIVATE KEY-----\n",
+        );
+        let plain = write("pem_plain", "-----BEGIN RSA PRIVATE KEY-----\nMIIEow\n-----END RSA PRIVATE KEY-----\n");
+        let pk8 = write("pk8", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIIF\n-----END ENCRYPTED PRIVATE KEY-----\n");
+        assert!(private_key_is_encrypted(&enc));
+        assert!(!private_key_is_encrypted(&plain));
+        assert!(private_key_is_encrypted(&pk8));
+        // New OpenSSH format: the cipher name decides.
+        for (cipher, expected) in [("aes256-ctr", true), ("none", false)] {
+            let mut blob = b"openssh-key-v1\0".to_vec();
+            blob.extend((cipher.len() as u32).to_be_bytes());
+            blob.extend(cipher.as_bytes());
+            blob.extend([0u8; 16]);
+            let text = format!("-----BEGIN OPENSSH PRIVATE KEY-----\n{}\n-----END OPENSSH PRIVATE KEY-----\n", encode_b64(&blob));
+            let p = write(&format!("osh_{cipher}"), &text);
+            assert_eq!(private_key_is_encrypted(&p), expected, "{cipher}");
+        }
+        assert!(!private_key_is_encrypted(&dir.join("missing")));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

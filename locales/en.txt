@@ -2563,6 +2563,12 @@ Error en túnel SSH: {}
 Tiempo de espera agotado al abrir el túnel SSH.
 > Timed out opening the SSH tunnel.
 
+La clave privada está protegida con passphrase y no se indicó ninguna. Escríbela en la pestaña SSH ({}).
+> The private key is protected by a passphrase and none was given. Enter it in the SSH tab ({}).
+
+No se encontró la clave privada: {}
+> Private key not found: {}
+
 No se pudo crear script askpass: {}
 > Could not create the askpass script: {}
 

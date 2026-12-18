@@ -201,8 +201,16 @@ Command line options:
 - `--lang es|en`: interface language for that run only.
 - `--screenshot file.png`: draws the window, saves a screenshot and exits.
 - `--debug`: prints every start-up step to the console (window, OpenGL context and its driver). When navicraft cannot open, it always prints a report with the error and its likely cause, also kept in `startup.log` (in the settings folder: `%APPDATA%\navicraft` on Windows, `~/.config/navicraft` on Linux); on Windows it is shown in a message box too.
+- `--help` / `--version`: list every option with a short description of when it can help, or show the version.
+- Graphics workarounds (all optional; without them nothing changes): `--srgb auto|hide|keep` (sRGB extensions of the Mesa OpenGL driver; fixes a dim, "ghosted" window on virtual machines; `auto` hides them on Windows only), `--mesa-extensions LIST` (raw `MESA_EXTENSION_OVERRIDE`), `--dithering on|off`, `--vsync on|off`, `--hw-accel required|preferred|off`. See `navicraft --help`.
 - `--demo <scene>` (with `--screenshot`): connects to the first saved connection and opens a sample screen (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). This is how the screenshots were made.
 - `--record <story> --record-dir <folder>`: plays a scripted walk through the app (`dual`, `readonly`, `autocomplete`, `dba`, `transfer`) and saves every frame; [`record/record.sh`](record/record.sh) turns them into the animated pictures above, inside a headless Weston.
+
+## Windows notes
+
+- **Dim, "ghosted" window (virtual machines).** On Windows guests whose OpenGL driver is Mesa (VirtualBox, VMware, remote desktop) the whole window used to be drawn at about half brightness, as if it were locked. Mesa reports sRGB texture support but samples those textures wrongly. navicraft now hides the sRGB extensions on Windows by default. If it ever happens elsewhere, start it with `--srgb hide`; if hiding them makes colours wrong on a machine with a real graphics driver, use `--srgb keep`. `navicraft --help` lists all the graphics options and when each can help.
+- **SSH tunnel with a key and passphrase timed out.** The OpenSSH client of Windows 10 (8.1) treats the NUL device as a terminal, so it waited for the passphrase on a hidden console, and it also waits the whole `ConnectTimeout` before connecting. Both are worked around on Windows. Besides, navicraft now checks the private key first: if it is encrypted and no passphrase was entered, or the file does not exist, it says so at once instead of waiting.
+- `navicraft --help` and `--version` print to the console they were started from (or a message box when started from Explorer).
 
 ## Translations
 

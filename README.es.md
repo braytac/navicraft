@@ -202,7 +202,15 @@ Opciones de línea de comandos:
 - `--screenshot archivo.png`: dibuja la ventana, guarda una captura y se cierra.
 - `--debug`: muestra en la consola cada paso del arranque (ventana, contexto OpenGL y su controlador). Si navicraft no logra abrirse, siempre imprime un informe con el error y la causa probable, que también queda en `startup.log` (en la carpeta de configuración: `%APPDATA%\navicraft` en Windows, `~/.config/navicraft` en Linux); en Windows además lo muestra en un cuadro de diálogo.
 - `--record <historia> --record-dir <carpeta>`: reproduce un recorrido guionizado por la aplicación (`dual`, `readonly`, `autocomplete`, `dba`, `transfer`) y guarda cada fotograma; [`record/record.sh`](record/record.sh) los convierte en las animaciones de «En acción», dentro de un Weston sin pantalla.
+- `--help` / `--version`: lista todas las opciones con una breve descripción de cuándo pueden ayudar, o muestra la versión.
+- Soluciones gráficas (todas opcionales; sin ellas nada cambia): `--srgb auto|hide|keep` (extensiones sRGB del controlador OpenGL Mesa; corrige la ventana oscura y «fantasma» en máquinas virtuales; `auto` las oculta solo en Windows), `--mesa-extensions LISTA` (`MESA_EXTENSION_OVERRIDE` directo), `--dithering on|off`, `--vsync on|off`, `--hw-accel required|preferred|off`. Vea `navicraft --help`.
 - `--demo <escena>` (con `--screenshot`): se conecta a la primera conexión guardada y abre una pantalla de ejemplo (`objects`, `data`, `context`, `design`, `query`, `users`, `user-edit`, `role-edit`, `transfer`). Es lo que se usó para las capturas.
+
+## Notas para Windows
+
+- **Ventana oscura y «fantasma» (máquinas virtuales).** En invitados Windows cuyo controlador OpenGL es Mesa (VirtualBox, VMware, escritorio remoto) toda la ventana se dibujaba a media luminosidad, como si estuviera bloqueada. Mesa informa que soporta texturas sRGB pero las lee mal. Ahora navicraft oculta por defecto las extensiones sRGB en Windows. Si ocurriera en otra plataforma, inícielo con `--srgb hide`; si ocultarlas deja los colores mal en un equipo con controlador de video real, use `--srgb keep`. `navicraft --help` lista todas las opciones gráficas y cuándo puede ayudar cada una.
+- **El túnel SSH con clave y passphrase agotaba el tiempo.** El cliente OpenSSH de Windows 10 (8.1) trata el dispositivo NUL como una terminal, así que esperaba la passphrase en una consola oculta, y además espera el `ConnectTimeout` completo antes de conectar. Ambas cosas se evitan en Windows. Además, navicraft revisa antes la clave privada: si está cifrada y no se escribió la passphrase, o el archivo no existe, lo dice al instante en vez de esperar.
+- `navicraft --help` y `--version` escriben en la consola desde la que se inició (o en un cuadro de mensaje si se inició desde el Explorador).
 
 ## Traducciones
 
