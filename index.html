@@ -162,6 +162,12 @@
       <p data-lang="es">Cuando el programa no logra abrir su ventana (por ejemplo, un Windows sin controlador de video con OpenGL 2.0), muestra un informe con el error, los pasos del arranque y la causa probable, en la consola y en un cuadro de diálogo. <code>navicraft --debug</code> muestra cada paso.</p>
       <p data-lang="en">When the program cannot open its window (for example, Windows without a graphics driver offering OpenGL 2.0), it shows a report with the error, the start-up steps and the likely cause, on the console and in a message box. <code>navicraft --debug</code> prints every step.</p>
     </div>
+    <div class="feat">
+      <h3 data-lang="es">Corregido en Windows y opciones de arranque</h3>
+      <h3 data-lang="en">Windows fixes and start-up options</h3>
+      <p data-lang="es">En máquinas virtuales Windows con OpenGL de Mesa (VirtualBox, VMware) la ventana se veía oscura y «fantasma», como bloqueada: corregido. El túnel SSH con clave privada y passphrase ya no agota el tiempo en el cliente OpenSSH de Windows 10, y si la clave está cifrada y falta la passphrase lo avisa al instante. Nuevas opciones, todas opcionales: <code>--help</code>, <code>--version</code>, <code>--srgb auto|hide|keep</code>, <code>--mesa-extensions</code>, <code>--dithering</code>, <code>--vsync</code> y <code>--hw-accel</code>. <code>navicraft --help</code> explica cada una y cuándo puede ayudar.</p>
+      <p data-lang="en">On Windows virtual machines with Mesa OpenGL (VirtualBox, VMware) the window looked dim and "ghosted", as if locked: fixed. The SSH tunnel with a private key and passphrase no longer times out with the Windows 10 OpenSSH client, and an encrypted key with no passphrase is reported at once. New options, all optional: <code>--help</code>, <code>--version</code>, <code>--srgb auto|hide|keep</code>, <code>--mesa-extensions</code>, <code>--dithering</code>, <code>--vsync</code> and <code>--hw-accel</code>. <code>navicraft --help</code> explains each one and when it can help.</p>
+    </div>
   </div>
 
   <h2 data-lang="es">Lo que Navicat no tiene</h2>
