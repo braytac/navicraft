@@ -3,7 +3,43 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>navicraft — Gestor de bases de datos SQL / SQL database manager</title>
+<title>navicraft — Alternativa libre a Navicat para MySQL, MariaDB y PostgreSQL / Free Navicat alternative</title>
+<meta name="description" content="navicraft: gestor de bases de datos SQL de escritorio, libre y gratuito, alternativa a Navicat para MySQL, MariaDB y PostgreSQL. Nativo en Rust, túneles SSH, panel doble, transferencia de datos y autocompletado SQL. Linux, Windows y macOS. Free, open-source Navicat alternative.">
+<link rel="canonical" href="https://braytac.github.io/navicraft/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="navicraft">
+<meta property="og:url" content="https://braytac.github.io/navicraft/">
+<meta property="og:title" content="navicraft — Free, native Navicat alternative for MySQL, MariaDB and PostgreSQL">
+<meta property="og:description" content="Open-source desktop SQL client written in Rust: SSH tunnels, double panel, data transfer, SQL autocomplete, users and privileges. Linux, Windows and macOS.">
+<meta property="og:image" content="https://braytac.github.io/navicraft/shots/compare-dark.png">
+<meta property="og:image:width" content="1500">
+<meta property="og:image:height" content="850">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="navicraft — Free, native Navicat alternative">
+<meta name="twitter:description" content="Open-source desktop SQL client for MySQL, MariaDB and PostgreSQL, written in Rust.">
+<meta name="twitter:image" content="https://braytac.github.io/navicraft/shots/compare-dark.png">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "navicraft",
+  "alternateName": "navicraft SQL client",
+  "description": "Free and open-source native desktop SQL database manager for MySQL, MariaDB and PostgreSQL, written in Rust. An alternative to Navicat with SSH tunnels, double panel, data transfer, SQL autocomplete and user management.",
+  "applicationCategory": "DeveloperApplication",
+  "applicationSubCategory": "Database management tool",
+  "operatingSystem": "Linux, Windows 10, Windows 11, macOS",
+  "url": "https://braytac.github.io/navicraft/",
+  "downloadUrl": "https://github.com/braytac/navicraft/releases/latest",
+  "softwareVersion": "0.4.4",
+  "license": "https://github.com/braytac/navicraft/blob/main/LICENSE-MIT",
+  "isAccessibleForFree": true,
+  "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+  "screenshot": "https://braytac.github.io/navicraft/shots/compare-dark.png",
+  "codeRepository": "https://github.com/braytac/navicraft",
+  "programmingLanguage": "Rust",
+  "keywords": "Navicat alternative, MySQL client, MariaDB client, PostgreSQL client, SQL GUI, database manager, Rust"
+}
+</script>
 <style>
   :root { --bg:#f7f8fa; --fg:#1d2330; --muted:#5b6475; --accent:#2f6fdb; --card:#fff; --line:#e1e5ec; }
   @media (prefers-color-scheme: dark) {
@@ -54,8 +90,8 @@
 <header>
   <div>
     <h1>navicraft</h1>
-    <div class="lead" data-lang="es">Gestor de bases de datos SQL de escritorio, similar a Navicat.</div>
-    <div class="lead" data-lang="en">Desktop SQL database manager, similar to Navicat.</div>
+    <div class="lead" data-lang="es">Gestor de bases de datos SQL de escritorio, libre y gratuito: una alternativa a Navicat para MySQL, MariaDB y PostgreSQL.</div>
+    <div class="lead" data-lang="en">Free, open-source desktop SQL database manager: a Navicat alternative for MySQL, MariaDB and PostgreSQL.</div>
   </div>
   <div class="lang">
     <button id="btn-es" class="active" onclick="setLang('es')">Español</button>
@@ -73,10 +109,12 @@
 
   <div data-lang="es">
     <p>navicraft es un gestor de bases de datos SQL de escritorio. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH. Funciona en Linux (su plataforma principal), Windows y macOS.</p>
+    <p>Si buscas una <strong>alternativa a Navicat</strong> gratuita y de código abierto, navicraft ofrece una interfaz parecida (árbol de conexiones, lista de objetos, rejilla de datos editable, diseño de tablas, usuarios y privilegios, transferencia de datos), es mucho más liviano y no necesita licencia. Es un proyecto independiente, sin relación con Navicat ni con PremiumSoft.</p>
     <p class="note">Es una aplicación creada con Craft Anything a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.</p>
   </div>
   <div data-lang="en">
     <p>navicraft is a desktop SQL database manager. It is written in Rust and is native, with no Electron and no embedded browser. It supports MySQL, MariaDB and PostgreSQL, including access through SSH tunnels. It runs on Linux (its main platform), Windows and macOS.</p>
+    <p>If you are looking for a free, open-source <strong>Navicat alternative</strong>, navicraft has a similar layout (connection tree, object list, editable data grid, table design, users and privileges, data transfer), is much lighter and needs no license. It is an independent project, not affiliated with Navicat or PremiumSoft.</p>
     <p class="note">The app was built with Craft Anything from a single prompt. All development was done with the Claude Opus 5.5 model.</p>
   </div>
 
