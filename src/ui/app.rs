@@ -70,6 +70,8 @@ enum AfterJob {
     Nothing,
     Objects(String, String),
     Databases(String),
+    /// A database was dropped: its tabs close and the list reloads.
+    DroppedDb(String, String),
     DataTab(usize),
     Accounts(String),
 }
@@ -406,6 +408,8 @@ struct PaneState {
     show_roles: bool,
     tree_level: u8,
     side: u8,
+    /// Tab shown on this side (its `key_id`; 0 is "Objetos").
+    tab: usize,
 }
 
 pub struct NavicraftApp {
@@ -451,6 +455,10 @@ pub struct NavicraftApp {
     pane_side: u8,
     /// The list being drawn may take the keyboard (false for the idle panel).
     pane_keys: bool,
+    /// Double panel: side (0 left, 1 right) each workspace tab belongs to, by
+    /// `key_id`. "Objetos" (0) is on both sides; a tab opened while a side is
+    /// the active one is claimed by it.
+    tab_side: HashMap<usize, u8>,
     sort_desc: bool,
     show_sidebar: bool,
     show_inspector: bool,
@@ -556,6 +564,7 @@ impl NavicraftApp {
             other_pane: None,
             pane_side: 0,
             pane_keys: true,
+            tab_side: HashMap::new(),
             sort_desc: false,
             show_sidebar: true,
             show_inspector: false,
@@ -794,6 +803,38 @@ impl NavicraftApp {
             self.selected_object = None;
         }
         self.set_status(tr("Conexión cerrada."), false);
+    }
+
+    /// Closes the connection and every tab that works on it (queries, data,
+    /// designs, editors, accounts), in both panels of the double panel.
+    fn close_conn(&mut self, conn_id: &str) {
+        self.disconnect_conn(conn_id);
+        self.close_tabs_of(conn_id, None);
+        if let Some(p) = self.other_pane.as_mut().filter(|p| p.conn_id.as_deref() == Some(conn_id)) {
+            p.db = None;
+            p.object = None;
+            p.multi_sel.clear();
+        }
+    }
+
+    /// Closes the tabs of connection `conn_id` (only those of database `db`
+    /// when given). The panel in use goes back to a tab of its own.
+    fn close_tabs_of(&mut self, conn_id: &str, db: Option<&str>) {
+        let hit = |t: &WorkspaceTab| -> bool {
+            let (c, d): (Option<&str>, Option<&str>) = match t {
+                WorkspaceTab::TableData { conn_id, db, .. }
+                | WorkspaceTab::TableDesign { conn_id, db, .. }
+                | WorkspaceTab::ObjectEditor { conn_id, db, .. } => (Some(conn_id), Some(db)),
+                WorkspaceTab::SqlQuery { conn_id, db, .. } => (conn_id.as_deref(), db.as_deref()),
+                WorkspaceTab::Account { ed, .. } => (Some(ed.conn_id.as_str()), None),
+                WorkspaceTab::Objects => (None, None),
+            };
+            c == Some(conn_id) && db.map_or(true, |want| d == Some(want))
+        };
+        let idxs: Vec<usize> = (1..self.tabs.len()).filter(|&i| hit(&self.tabs[i])).collect();
+        for i in idxs.into_iter().rev() {
+            self.remove_tab(i);
+        }
     }
 
     fn start_load_objects(&mut self, ctx: &egui::Context, conn_id: &str, db_name: &str) {
@@ -1706,6 +1747,10 @@ impl NavicraftApp {
             AfterJob::Nothing => {}
             AfterJob::Objects(cid, db) => self.start_load_objects(ctx, &cid, &db),
             AfterJob::Databases(cid) => self.reload_databases(ctx, &cid),
+            AfterJob::DroppedDb(cid, db) => {
+                self.close_tabs_of(&cid, Some(&db));
+                self.reload_databases(ctx, &cid);
+            }
             AfterJob::DataTab(tab_id) => self.fetch_table_data_for_tab(ctx, tab_id),
             AfterJob::Accounts(cid) => self.load_accounts(ctx, &cid),
         }
@@ -2031,7 +2076,7 @@ impl NavicraftApp {
                 }
             }
             TreeAction::SetReadOnly(id, on) => self.set_read_only(&id, on),
-            TreeAction::Disconnect(id) => self.disconnect_conn(&id),
+            TreeAction::Disconnect(id) => self.close_conn(&id),
             TreeAction::Reconnect(id) => {
                 // Reconnecting keeps the mode.
                 let ro = self.is_ro(&id);
@@ -2123,6 +2168,14 @@ impl NavicraftApp {
                     self.selected_db = None;
                     self.selected_object = None;
                 }
+                if let Some(p) = self.other_pane.as_mut().filter(|p| {
+                    p.conn_id.as_deref() == Some(id.as_str()) && p.db.as_deref() == Some(d.as_str())
+                }) {
+                    p.db = None;
+                    p.object = None;
+                    p.multi_sel.clear();
+                }
+                self.close_tabs_of(&id, Some(&d));
                 self.set_status(tf!("Base de datos `{}` cerrada.", d), false);
             }
             TreeAction::EditDb(id, d) => {
@@ -2158,7 +2211,7 @@ impl NavicraftApp {
                         db: None,
                         stmts: vec![format!("DROP DATABASE {}", self.dialect_of(&id).q(&d))],
                         ok_msg: tf!("Base de datos `{}` eliminada.", d),
-                        after: AfterJob::Databases(id),
+                        after: AfterJob::DroppedDb(id, d.clone()),
                     },
                 });
             }
@@ -2198,12 +2251,78 @@ impl NavicraftApp {
             show_roles: self.show_roles,
             tree_level: self.tree_level,
             side: self.pane_side,
+            tab: 0,
         }
+    }
+
+    /// Side a workspace tab belongs to (the active side while it has none yet).
+    fn side_of_tab(&self, idx: usize) -> u8 {
+        let key = self.tabs.get(idx).map_or(0, |t| t.key_id());
+        self.tab_side.get(&key).copied().unwrap_or(self.pane_side)
+    }
+
+    /// Whether tab `idx` is shown in the panel in use: always outside the
+    /// double panel; "Objetos" belongs to both sides.
+    fn tab_on_this_side(&self, idx: usize) -> bool {
+        !self.dual_pane || idx == 0 || self.side_of_tab(idx) == self.pane_side
+    }
+
+    /// Double panel: tabs opened since the last frame go to the side that
+    /// was active when they opened, and a tab of the other side made the
+    /// active one (opened again from here) moves to this side.
+    fn claim_tabs(&mut self) {
+        if !self.dual_pane {
+            return;
+        }
+        let side = self.pane_side;
+        let live: HashSet<usize> = self.tabs.iter().map(|t| t.key_id()).collect();
+        self.tab_side.retain(|k, _| live.contains(k));
+        for t in &self.tabs {
+            let k = t.key_id();
+            if k != 0 {
+                self.tab_side.entry(k).or_insert(side);
+            }
+        }
+        self.active_tab_idx = self.active_tab_idx.min(self.tabs.len().saturating_sub(1));
+        let k = self.tabs[self.active_tab_idx].key_id();
+        if k != 0 {
+            self.tab_side.insert(k, side);
+        }
+    }
+
+    /// Removes tab `idx` (never "Objetos"); the panel in use then shows its
+    /// previous tab, or "Objetos" when it has none left.
+    fn remove_tab(&mut self, idx: usize) {
+        if idx == 0 || idx >= self.tabs.len() {
+            return;
+        }
+        let active_key = self.tabs[self.active_tab_idx.min(self.tabs.len() - 1)].key_id();
+        let removed = self.tabs.remove(idx);
+        self.tab_side.remove(&removed.key_id());
+        if active_key != removed.key_id() {
+            self.active_tab_idx = self.tabs.iter().position(|t| t.key_id() == active_key).unwrap_or(0);
+            return;
+        }
+        let mut j = idx.min(self.tabs.len() - 1);
+        while j > 0 && !self.tab_on_this_side(j) {
+            j -= 1;
+        }
+        if j == 0 && self.dual_pane {
+            // No earlier tab here: the next one of this side, if any.
+            j = (idx..self.tabs.len()).find(|&i| self.tab_on_this_side(i)).unwrap_or(0);
+        }
+        self.active_tab_idx = j;
     }
 
     /// Exchanges the side in the fields with the one waiting in `other_pane`.
     fn swap_pane(&mut self) {
+        if self.other_pane.is_none() {
+            return;
+        }
+        self.claim_tabs();
+        let cur_tab = self.tabs.get(self.active_tab_idx).map_or(0, |t| t.key_id());
         let Some(p) = self.other_pane.as_mut() else { return };
+        let next_tab = std::mem::replace(&mut p.tab, cur_tab);
         std::mem::swap(&mut self.selected_conn_id, &mut p.conn_id);
         std::mem::swap(&mut self.selected_db, &mut p.db);
         std::mem::swap(&mut self.selected_object, &mut p.object);
@@ -2218,6 +2337,12 @@ impl NavicraftApp {
         std::mem::swap(&mut self.show_roles, &mut p.show_roles);
         std::mem::swap(&mut self.tree_level, &mut p.tree_level);
         std::mem::swap(&mut self.pane_side, &mut p.side);
+        let side = self.pane_side;
+        self.active_tab_idx = self
+            .tabs
+            .iter()
+            .position(|t| t.key_id() == next_tab && (next_tab == 0 || self.tab_side.get(&next_tab) == Some(&side)))
+            .unwrap_or(0);
         self.type_ahead.clear();
     }
 
@@ -2235,8 +2360,14 @@ impl NavicraftApp {
                 p.sel_anchor = None;
                 self.other_pane = Some(p);
             }
-            self.active_tab_idx = 0;
-            self.set_status(tr("Panel doble: clic en un panel para usarlo; el árbol abre las bases de datos en el panel activo (F6 cambia de panel)."), false);
+            // Every open tab stays with the panel in use, on the tab it
+            // shows; the new panel starts on "Objetos".
+            self.tab_side.clear();
+            if let Some(p) = self.other_pane.as_mut() {
+                p.tab = 0;
+            }
+            self.claim_tabs();
+            self.set_status(tr("Panel doble: cada panel tiene sus pestañas y lo que abras va al panel activo (clic en un panel o F6 para cambiar; F3 cierra el otro)."), false);
         } else {
             self.set_status(tr("Panel doble desactivado."), false);
         }
@@ -2247,7 +2378,6 @@ impl NavicraftApp {
     fn switch_pane(&mut self) {
         if self.dual_pane && self.other_pane.is_some() {
             self.swap_pane();
-            self.active_tab_idx = 0;
         }
     }
 
@@ -2260,13 +2390,18 @@ impl NavicraftApp {
             .unwrap_or_default()
     }
 
-    /// The objects tab: one list, or two side by side in double panel mode.
-    fn ui_objects_area(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    /// The workspace: tab bar and the tab in use, or, in double panel mode,
+    /// two halves side by side, each with its own tabs ("Objetos" on both).
+    /// Whatever is opened goes to the panel in use; the other one keeps
+    /// showing what it had.
+    fn ui_workspace(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if !self.dual_pane || self.other_pane.is_none() {
             self.pane_keys = true;
-            self.ui_objects_tab(ui, ctx);
+            self.ui_tab_bar(ui);
+            self.ui_tab_body(ui, ctx);
             return;
         }
+        self.claim_tabs();
         let full = ui.available_rect_before_wrap();
         let gap = 5.0;
         let half = ((full.width() - gap) / 2.0).floor();
@@ -2294,11 +2429,11 @@ impl NavicraftApp {
                 egui::UiBuilder::new()
                     .max_rect(rect)
                     .layout(Layout::top_down(Align::Min))
-                    .id_salt(("objects_pane", side)),
+                    .id_salt(("workspace_pane", side)),
             );
             child.set_clip_rect(rect.intersect(ui.clip_rect()));
-            self.ui_pane_title(&mut child, is_active);
-            self.ui_objects_tab(&mut child, ctx);
+            self.ui_tab_bar(&mut child);
+            self.ui_tab_body(&mut child, ctx);
             if !is_active {
                 self.swap_pane();
             }
@@ -3399,8 +3534,7 @@ impl NavicraftApp {
                             ui.close_menu();
                         }
                         if ui.button(tr("Cerrar pestaña actual")).clicked() && self.active_tab_idx > 0 {
-                            self.tabs.remove(self.active_tab_idx);
-                            self.active_tab_idx = self.active_tab_idx.saturating_sub(1);
+                            self.remove_tab(self.active_tab_idx);
                             ui.close_menu();
                         }
                     });
@@ -3548,18 +3682,29 @@ impl NavicraftApp {
                         .toolbar_icon_button(ui, tr("Panel doble"), dual, true, |p, c| {
                             icons::draw_dual_pane_toolbar_icon(p, c);
                         })
-                        .on_hover_text(tr("Dos listas de objetos lado a lado (F3)"))
+                        .on_hover_text(tr("Dos paneles lado a lado, cada uno con sus pestañas (F3)"))
                         .clicked()
                     {
                         self.toggle_dual_pane();
                     }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Light / dark theme, applied at once and saved.
                         let (rect, resp) =
                             ui.allocate_exact_size(Vec2::new(34.0, 34.0), Sense::click());
-                        icons::draw_profile_avatar(ui.painter(), rect.center());
+                        let dark = self.settings.dark;
+                        icons::draw_theme_toggle_icon(ui.painter(), rect.center(), dark, resp.hovered(), theme::BG_TOOLBAR());
+                        let resp = resp
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(if dark { tr("Cambiar a tema claro") } else { tr("Cambiar a tema oscuro") });
                         if resp.clicked() {
-                            self.show_about = true;
+                            self.settings.dark = !dark;
+                            if let Some(d) = self.options_dialog.as_mut() {
+                                d.snapshot.dark = self.settings.dark;
+                            }
+                            if let Err(e) = settings::save(&self.settings) {
+                                self.set_status(e, true);
+                            }
                         }
                     });
                 });
@@ -3962,7 +4107,11 @@ impl NavicraftApp {
     }
 
     fn ui_central_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        // Tab bar
+        self.ui_workspace(ui, ctx);
+    }
+
+    /// Tab bar of the panel in use (in double panel mode, only its tabs).
+    fn ui_tab_bar(&mut self, ui: &mut egui::Ui) {
         let mut close_tab_idx: Option<usize> = None;
         let mut close_others: Option<usize> = None;
         Frame::none()
@@ -3972,6 +4121,9 @@ impl NavicraftApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     for idx in 0..self.tabs.len() {
+                        if !self.tab_on_this_side(idx) {
+                            continue;
+                        }
                         let active = idx == self.active_tab_idx;
                         let title = self.tabs[idx].label();
                         let hover = self.tab_hover_text(idx);
@@ -4039,23 +4191,35 @@ impl NavicraftApp {
 
         if let Some(keep) = close_others {
             let keep_id = self.tabs[keep].key_id();
-            self.tabs.retain(|t| matches!(t, WorkspaceTab::Objects) || t.key_id() == keep_id);
-            self.active_tab_idx = self.tabs.len() - 1;
+            // In double panel mode the other panel keeps its tabs.
+            let others: HashSet<usize> = (0..self.tabs.len())
+                .filter(|&i| !self.tab_on_this_side(i))
+                .map(|i| self.tabs[i].key_id())
+                .collect();
+            self.tabs.retain(|t| {
+                matches!(t, WorkspaceTab::Objects) || t.key_id() == keep_id || others.contains(&t.key_id())
+            });
+            self.active_tab_idx = self.tabs.iter().position(|t| t.key_id() == keep_id).unwrap_or(0);
         }
         if let Some(idx) = close_tab_idx {
-            self.tabs.remove(idx);
-            if self.active_tab_idx >= self.tabs.len() {
-                self.active_tab_idx = self.tabs.len().saturating_sub(1);
-            }
+            self.remove_tab(idx);
         }
+    }
 
+    /// The tab in use of the panel being drawn.
+    fn ui_tab_body(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         Frame::none()
             .fill(theme::BG_PANEL())
             .stroke(Stroke::new(1.0, theme::BORDER_LIGHT()))
             .show(ui, |ui| {
                 let idx = self.active_tab_idx.min(self.tabs.len().saturating_sub(1));
                 match idx {
-                    0 => self.ui_objects_area(ui, ctx),
+                    0 => {
+                        if self.dual_pane && self.other_pane.is_some() {
+                            self.ui_pane_title(ui, self.pane_keys);
+                        }
+                        self.ui_objects_tab(ui, ctx);
+                    }
                     _ => {
                         let tab_id = self.tabs[idx].key_id();
                         if let Some(c) = self.tab_conn(tab_id).filter(|c| self.is_ro(c)) {
@@ -5368,7 +5532,7 @@ impl NavicraftApp {
         let mut import: Option<(String, String, String)> = None;
         let mut status: Option<(String, bool)> = None;
         let mut clipboard = self.clipboard.take();
-        let keyboard = !self.modal_open();
+        let keyboard = !self.modal_open() && self.pane_keys;
         let form_view = self.table_form_view;
         let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
         let mut where_w = self.settings.filter_where_w;
@@ -5950,7 +6114,8 @@ impl NavicraftApp {
         let mut export_req: Option<(String, String, Vec<String>, Vec<Vec<Option<String>>>)> = None;
         let mut switch_rw: Option<String> = None;
         let mut clipboard = self.clipboard.take();
-        let keyboard = !self.modal_open();
+        let keyboard = !self.modal_open() && self.pane_keys;
+        let pane_keys = self.pane_keys;
 
         // Autocompletion: scan the tables as soon as the editor shows a
         // database, and again each time its connection or database changes.
@@ -6081,10 +6246,12 @@ impl NavicraftApp {
                     });
                 });
 
-            if ui.input(|i| {
-                i.modifiers.matches_logically(Modifiers::CTRL)
-                    && (i.key_pressed(Key::Enter) || i.key_pressed(Key::R))
-            }) && !*running
+            if pane_keys
+                && ui.input(|i| {
+                    i.modifiers.matches_logically(Modifiers::CTRL)
+                        && (i.key_pressed(Key::Enter) || i.key_pressed(Key::R))
+                })
+                && !*running
             {
                 should_run = true;
             }
@@ -6388,9 +6555,52 @@ impl NavicraftApp {
                         {
                             self.table_form_view = false;
                         }
+                        ui.add_space(8.0);
+                        self.ui_status_scale(ui);
                     });
                 });
             });
+    }
+
+    /// Small "Factor de escala" slider of the status bar (same setting as
+    /// Herramientas → Opciones). Applied when released, so the controls don't
+    /// move under the pointer while dragging, and saved at once. Drawn in a
+    /// right-to-left layout: the value first, then the slider.
+    fn ui_status_scale(&mut self, ui: &mut egui::Ui) {
+        let id = egui::Id::new("status_scale_drag");
+        let mut pct: u32 = ui
+            .data(|d| d.get_temp::<u32>(id))
+            .unwrap_or(self.settings.scale_pct.clamp(100, 300));
+        ui.label(RichText::new(format!("{pct}%")).size(11.0).color(theme::TEXT_MUTED()));
+        let r = ui
+            .scope(|ui| {
+                ui.spacing_mut().slider_width = 90.0;
+                ui.spacing_mut().interact_size.y = 14.0;
+                ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_LIGHT();
+                ui.add(egui::Slider::new(&mut pct, 100..=300).step_by(25.0).show_value(false))
+            })
+            .inner
+            .on_hover_text(tr("Factor de escala"));
+        if r.dragged() {
+            ui.data_mut(|d| d.insert_temp(id, pct));
+        }
+        let commit = !r.dragged() && pct != self.settings.scale_pct;
+        if commit {
+            ui.data_mut(|d| d.remove::<u32>(id));
+            self.settings.scale_pct = pct;
+            // "Como es" ignores the factor: moving the slider asks for scaling.
+            if self.settings.scale_method == 0 {
+                self.settings.scale_method = 2;
+            }
+            if let Some(d) = self.options_dialog.as_mut() {
+                d.snapshot.scale_pct = self.settings.scale_pct;
+                d.snapshot.scale_method = self.settings.scale_method;
+                d.pct_edit = pct;
+            }
+            if let Err(e) = settings::save(&self.settings) {
+                self.set_status(e, true);
+            }
+        }
     }
 
     fn ui_modals(&mut self, ctx: &egui::Context) {
@@ -6470,7 +6680,7 @@ impl NavicraftApp {
                             }
                         }
                         ConfirmAction::RemoveConnection(id) => {
-                            self.disconnect_conn(&id);
+                            self.close_conn(&id);
                             self.connections.retain(|c| c.id != id);
                             if self.selected_conn_id.as_deref() == Some(id.as_str()) {
                                 self.selected_conn_id = None;
@@ -7208,15 +7418,17 @@ impl NavicraftApp {
     }
 
     fn close_active_tab(&mut self) {
-        let idx = self.active_tab_idx;
-        if idx > 0 && idx < self.tabs.len() {
-            self.tabs.remove(idx);
-            self.active_tab_idx = idx.min(self.tabs.len() - 1);
-        }
+        self.remove_tab(self.active_tab_idx);
     }
 
+    /// Closes every tab of the panel in use (in double panel mode the other
+    /// panel keeps its tabs).
     fn close_all_tabs(&mut self) {
-        self.tabs.truncate(1);
+        let others: HashSet<usize> = (0..self.tabs.len())
+            .filter(|&i| !self.tab_on_this_side(i))
+            .map(|i| self.tabs[i].key_id())
+            .collect();
+        self.tabs.retain(|t| matches!(t, WorkspaceTab::Objects) || others.contains(&t.key_id()));
         self.active_tab_idx = 0;
     }
 
@@ -7968,7 +8180,7 @@ impl NavicraftApp {
                     .find(|c| c.id == cid)
                     .map(|c| c.display_name().to_string())
                     .unwrap_or_default();
-                self.disconnect_conn(&cid);
+                self.close_conn(&cid);
                 self.set_status(tf!("Conexión «{}» cerrada.", name), false);
             }
             None => self.set_status(tr("No hay una conexión abierta para cerrar."), true),
@@ -8260,9 +8472,14 @@ impl NavicraftApp {
                     .id_salt(("object_editor", tab_id))
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                        let ed_id = egui::Id::new(("object_editor_text", tab_id));
+                        if ui.ctx().memory(|m| m.has_focus(ed_id)) {
+                            sql_complete::indent_keys(ui, ed_id, text);
+                        }
                         ui.add_sized(
                             [ui.available_width(), ui.available_height().max(300.0)],
                             egui::TextEdit::multiline(text)
+                                .id(ed_id)
                                 .font(egui::TextStyle::Monospace)
                                 .code_editor(),
                         );

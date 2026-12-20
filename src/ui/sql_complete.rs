@@ -758,6 +758,11 @@ pub fn sql_editor(
         }
     }
 
+    // Tab / Shift+Tab indent or outdent instead of replacing the selection.
+    if focused && !ac.open {
+        indent_keys(ui, id, text);
+    }
+
     let font = egui::TextStyle::Monospace.resolve(ui.style());
     let dark = theme::is_dark();
     let mut layouter = |ui: &egui::Ui, text: &str, wrap_width: f32| {
@@ -1253,5 +1258,124 @@ mod tests {
             pos = r.end;
         }
         assert_eq!(pos, t.len());
+    }
+}
+
+/// Tab / Shift+Tab in the code editor `id` (call it before showing the
+/// editor, while it has the keyboard): indent or outdent the lines of the
+/// selection instead of replacing it with a tab.
+pub fn indent_keys(ui: &mut egui::Ui, id: Id, text: &mut String) {
+    let ctx = ui.ctx().clone();
+    let (tab, back) = ui.input_mut(|i| {
+        (i.consume_key(Modifiers::NONE, Key::Tab), i.consume_key(Modifiers::SHIFT, Key::Tab))
+    });
+    if !(tab || back) {
+        return;
+    }
+    let mut state = egui::TextEdit::load_state(&ctx, id).unwrap_or_default();
+    let n = text.chars().count();
+    let (a, b) = state
+        .cursor
+        .char_range()
+        .map(|r| (r.primary.index, r.secondary.index))
+        .unwrap_or((n, n));
+    let ((s, e), flip) = (if a <= b { (a, b) } else { (b, a) }, a > b);
+    let (ns, ne) = indent_lines(text, s.min(n), e.min(n), back);
+    let (p, q) = if flip { (ne, ns) } else { (ns, ne) };
+    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(p), CCursor::new(q))));
+    state.store(&ctx, id);
+}
+
+/// Indent unit of the SQL editor.
+const INDENT: &str = "    ";
+
+/// Tab / Shift+Tab over the char range `s..e` of `text`. Without a selection
+/// Tab inserts an indent at the cursor; with one, every line it touches gets
+/// one more indent. Shift+Tab takes one indent (or a tab) off the start of
+/// each line touched. Returns the new range, in chars.
+fn indent_lines(text: &mut String, s: usize, e: usize, back: bool) -> (usize, usize) {
+    let byte = |t: &str, c: usize| t.char_indices().nth(c).map_or(t.len(), |(b, _)| b);
+    if !back && s == e {
+        let at = byte(text, s);
+        text.insert_str(at, INDENT);
+        let w = INDENT.len();
+        return (s + w, s + w);
+    }
+    let (bs, be) = (byte(text, s), byte(text, e));
+    // A selection that ends right at the start of a line leaves that line alone.
+    let be_eff = if be > bs && text[..be].ends_with('\n') { be - 1 } else { be };
+    let first = text[..bs].rfind('\n').map_or(0, |i| i + 1);
+    let mut starts = vec![first];
+    for (i, ch) in text[first..be_eff].char_indices() {
+        if ch == '\n' {
+            starts.push(first + i + 1);
+        }
+    }
+    // Chars added (+) or removed (-) on each line, applied from the end.
+    let mut deltas: Vec<(usize, isize)> = Vec::new();
+    for &ls in starts.iter().rev() {
+        if back {
+            let rest = &text[ls..];
+            let k = if rest.starts_with('\t') {
+                1
+            } else {
+                rest.chars().take(INDENT.len()).take_while(|c| *c == ' ').count()
+            };
+            if k > 0 {
+                text.replace_range(ls..ls + k, "");
+                deltas.push((ls, -(k as isize)));
+            }
+        } else {
+            text.insert_str(ls, INDENT);
+            deltas.push((ls, INDENT.len() as isize));
+        }
+    }
+    // Move both ends of the range by what changed before them (indents are ASCII,
+    // so byte offsets of line starts map one to one onto char counts here).
+    let shift = |b: usize| -> isize {
+        deltas
+            .iter()
+            .filter(|(ls, _)| *ls < b || (*ls == b && !back))
+            .map(|&(ls, d)| if d < 0 { -(d.unsigned_abs().min(b - ls) as isize) } else { d })
+            .sum()
+    };
+    let ns = (s as isize + shift(bs)).max(0) as usize;
+    let ne = (e as isize + shift(be)).max(0) as usize;
+    // A cursor with no selection stays on its line after Shift+Tab.
+    (ns.min(ne), ne.max(ns))
+}
+
+#[cfg(test)]
+mod indent_tests {
+    use super::indent_lines;
+
+    #[test]
+    fn tab_inserts_at_cursor() {
+        let mut t = "SELECT 1".to_string();
+        assert_eq!(indent_lines(&mut t, 0, 0, false), (4, 4));
+        assert_eq!(t, "    SELECT 1");
+    }
+
+    #[test]
+    fn tab_indents_selected_lines() {
+        let mut t = "a\nb\nc".to_string();
+        let r = indent_lines(&mut t, 0, 5, false);
+        assert_eq!(t, "    a\n    b\n    c");
+        assert_eq!(r, (4, 17));
+    }
+
+    #[test]
+    fn shift_tab_outdents() {
+        let mut t = "    a\n  b\nc".to_string();
+        let r = indent_lines(&mut t, 0, 12, true);
+        assert_eq!(t, "a\nb\nc");
+        assert_eq!(r, (0, 6));
+    }
+
+    #[test]
+    fn shift_tab_without_selection() {
+        let mut t = "x\n    abc".to_string();
+        assert_eq!(indent_lines(&mut t, 8, 8, true), (4, 4));
+        assert_eq!(t, "x\nabc");
     }
 }

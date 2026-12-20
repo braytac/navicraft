@@ -226,16 +226,6 @@ pub fn draw_object_toolbar_icon(painter: &Painter, kind: ObjectKind, center: Pos
     }
 }
 
-pub fn draw_profile_avatar(painter: &Painter, center: Pos2) {
-    painter.circle_filled(center, 15.0, Color32::from_rgb(212, 218, 224));
-    painter.circle_filled(Pos2::new(center.x, center.y - 3.5), 4.5, Color32::WHITE);
-    painter.rect_filled(
-        Rect::from_center_size(Pos2::new(center.x, center.y + 6.5), Vec2::new(14.0, 8.0)),
-        4.0,
-        Color32::WHITE,
-    );
-}
-
 pub fn draw_tree_connection_icon(painter: &Painter, center: Pos2, connected: bool) {
     let color = if connected {
         Color32::from_rgb(196, 140, 72)
@@ -629,4 +619,29 @@ pub fn draw_dual_pane_toolbar_icon(painter: &Painter, center: Pos2) {
         }
     }
     painter.rect_stroke(frame, 2.0, Stroke::new(1.0_f32, border));
+}
+
+/// Light / dark theme button: a moon on the light theme (click for dark) and
+/// a sun on the dark one (click for light).
+/// `bg` is the colour behind the button (the crescent is cut out with it).
+pub fn draw_theme_toggle_icon(painter: &Painter, center: Pos2, dark: bool, hovered: bool, bg: Color32) {
+    let hover_bg = if dark { Color32::from_rgb(60, 66, 76) } else { Color32::from_rgb(226, 232, 240) };
+    if hovered {
+        painter.circle_filled(center, 15.0, hover_bg);
+    }
+    if dark {
+        let sun = Color32::from_rgb(244, 190, 60);
+        painter.circle_filled(center, 5.5, sun);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            let d = Vec2::new(a.cos(), a.sin());
+            painter.line_segment([center + d * 8.0, center + d * 11.0], Stroke::new(1.8, sun));
+        }
+    } else {
+        // Crescent: a full disc with the background disc taken out of it.
+        let moon = Color32::from_rgb(92, 104, 128);
+        let bg = if hovered { hover_bg } else { bg };
+        painter.circle_filled(center, 9.0, moon);
+        painter.circle_filled(Pos2::new(center.x + 4.5, center.y - 3.5), 7.5, bg);
+    }
 }

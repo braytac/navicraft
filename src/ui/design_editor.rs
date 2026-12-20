@@ -1975,9 +1975,14 @@ impl DesignEdit {
                 if locked {
                     ui.disable();
                 }
+                    let ed_id = ui.make_persistent_id("design_trig_body_text");
+                    if !locked && ui.ctx().memory(|m| m.has_focus(ed_id)) {
+                        crate::ui::sql_complete::indent_keys(ui, ed_id, &mut t.body);
+                    }
                     ui.add_sized(
                         [ui.available_width(), ui.available_height().max(160.0)],
                         egui::TextEdit::multiline(&mut t.body)
+                            .id(ed_id)
                             .font(egui::TextStyle::Monospace)
                             .code_editor(),
                     );
