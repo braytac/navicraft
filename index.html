@@ -11,13 +11,13 @@
 <meta property="og:url" content="https://braytac.github.io/navicraft/">
 <meta property="og:title" content="navicraft — Free, native Navicat alternative for MySQL, MariaDB, PostgreSQL and SQL Server">
 <meta property="og:description" content="Open-source desktop SQL client written in Rust: SSH tunnels, double panel, data transfer, SQL autocomplete, users and privileges. Linux, Windows and macOS.">
-<meta property="og:image" content="https://braytac.github.io/navicraft/shots/compare-dark.png">
-<meta property="og:image:width" content="1500">
-<meta property="og:image:height" content="850">
+<meta property="og:image" content="https://braytac.github.io/navicraft/shots/overview-dark.png">
+<meta property="og:image:width" content="1360">
+<meta property="og:image:height" content="720">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="navicraft — Free, native Navicat alternative">
 <meta name="twitter:description" content="Open-source desktop SQL client for MySQL, MariaDB, PostgreSQL and SQL Server, written in Rust.">
-<meta name="twitter:image" content="https://braytac.github.io/navicraft/shots/compare-dark.png">
+<meta name="twitter:image" content="https://braytac.github.io/navicraft/shots/overview-dark.png">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -30,11 +30,11 @@
   "operatingSystem": "Linux, Windows 10, Windows 11, macOS",
   "url": "https://braytac.github.io/navicraft/",
   "downloadUrl": "https://github.com/braytac/navicraft/releases/latest",
-  "softwareVersion": "0.4.4",
+  "softwareVersion": "0.4.5",
   "license": "https://github.com/braytac/navicraft/blob/main/LICENSE-MIT",
   "isAccessibleForFree": true,
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-  "screenshot": "https://braytac.github.io/navicraft/shots/compare-dark.png",
+  "screenshot": "https://braytac.github.io/navicraft/shots/overview-dark.png",
   "codeRepository": "https://github.com/braytac/navicraft",
   "programmingLanguage": "Rust",
   "keywords": "Navicat alternative, MySQL client, MariaDB client, PostgreSQL client, SQL Server client, SQL GUI, database manager, Rust"
@@ -262,84 +262,80 @@
   <p class="note" data-lang="en">Recorded from the app itself with invented sample databases. Click an animation to see it larger.</p>
   <div class="anims">
     <figure>
-      <img data-lang="es" src="shots/anim/dual-es.gif" loading="lazy" alt="Panel doble (animación)">
-      <img data-lang="en" src="shots/anim/dual-en.gif" loading="lazy" alt="Double panel (animation)">
-      <figcaption data-lang="es"><strong>Panel doble</strong>Dos bases de datos lado a lado: las tablas pasan al otro panel con un clic derecho (entre conexiones, mediante la transferencia de datos), y el árbol sigue al panel activo y resalta su tabla.</figcaption>
-      <figcaption data-lang="en"><strong>Double panel</strong>Two databases side by side: tables go to the other panel with a right click (between connections, through the data transfer), and the tree follows the active panel and highlights its table.</figcaption>
+      <img data-lang="es" src="shots/anim/dual-es.gif" loading="lazy" alt="Panel doble: comparar dos servidores (animación)">
+      <img data-lang="en" src="shots/anim/dual-en.gif" loading="lazy" alt="Double panel: compare two servers (animation)">
+      <figcaption data-lang="es"><strong>Panel doble: compara dos servidores</strong>Abre la misma tabla en localhost y en Producción y mira las diferencias de un vistazo: un campo de más, otro tipo de dato. Después lanza la misma consulta en los dos paneles (F6 cambia de panel) y compara los resultados.</figcaption>
+      <figcaption data-lang="en"><strong>Double panel: compare two servers</strong>Open the same table on localhost and on Production and spot the differences at a glance: an extra field, a different data type. Then run the same query in both panels (F6 switches panel) and compare the results.</figcaption>
     </figure>
     <figure>
-      <img data-lang="es" src="shots/anim/readonly-es.gif" loading="lazy" alt="Conexiones de solo lectura (animación)">
-      <img data-lang="en" src="shots/anim/readonly-en.gif" loading="lazy" alt="Read-only connections (animation)">
-      <figcaption data-lang="es"><strong>Conexiones de solo lectura</strong>Abrir (Solo lectura), recorrer y consultar: las escrituras se rechazan, y «Cambiar a Lectura/Escritura» las habilita en caliente sin perder la consulta.</figcaption>
-      <figcaption data-lang="en"><strong>Read-only connections</strong>Open (Read-only), browse and query: writes are refused, and “Switch to Read/Write” enables them on the fly, keeping the query.</figcaption>
+      <img data-lang="es" src="shots/anim/sqlserver-es.gif" loading="lazy" alt="SQL Server con detección automática (animación)">
+      <img data-lang="en" src="shots/anim/sqlserver-en.gif" loading="lazy" alt="SQL Server with automatic detection (animation)">
+      <figcaption data-lang="es"><strong>SQL Server con detección automática</strong>Una conexión nueva en modo «Automático» identifica el servidor antes de iniciar sesión (sin usar la contraseña). Después: diseño de tabla con su DDL de T-SQL, mantenimiento (reconstruir índices, estadísticas, CHECKTABLE) y consultas.</figcaption>
+      <figcaption data-lang="en"><strong>SQL Server with automatic detection</strong>A new connection in “Automatic” mode identifies the server before logging in (no password used). Then: table design with its T-SQL DDL, maintenance (rebuild indexes, statistics, CHECKTABLE) and queries.</figcaption>
     </figure>
     <figure>
-      <img data-lang="es" src="shots/anim/autocomplete-es.gif" loading="lazy" alt="Autocompletado SQL (animación)">
-      <img data-lang="en" src="shots/anim/autocomplete-en.gif" loading="lazy" alt="SQL autocomplete (animation)">
-      <figcaption data-lang="es"><strong>Autocompletado SQL</strong>Tablas, campos, alias y palabras SQL mientras escribes; Ctrl+R ejecuta.</figcaption>
-      <figcaption data-lang="en"><strong>SQL autocomplete</strong>Tables, columns, aliases and SQL words as you type; Ctrl+R runs the query.</figcaption>
+      <img data-lang="es" src="shots/anim/ssh-es.gif" loading="lazy" alt="Túnel SSH con el cliente integrado (animación)">
+      <img data-lang="en" src="shots/anim/ssh-en.gif" loading="lazy" alt="SSH tunnel with the built-in client (animation)">
+      <figcaption data-lang="es"><strong>Túnel SSH con cliente integrado</strong>El cliente SSH de navicraft es igual en Linux, macOS y Windows y no necesita programas externos: lee y actualiza known_hosts sin ssh-keyscan y no escribe la contraseña ni la passphrase en disco. También admite proxy HTTP (CONNECT) y SOCKS5.</figcaption>
+      <figcaption data-lang="en"><strong>SSH tunnel with the built-in client</strong>navicraft's SSH client is the same on Linux, macOS and Windows and needs no external program: it reads and updates known_hosts without ssh-keyscan and never writes the password or passphrase to disk. HTTP (CONNECT) and SOCKS5 proxies are supported too.</figcaption>
     </figure>
     <figure>
-      <img data-lang="es" src="shots/anim/dba-es.gif" loading="lazy" alt="Tareas típicas de DBA (animación)">
-      <img data-lang="en" src="shots/anim/dba-en.gif" loading="lazy" alt="Everyday DBA work (animation)">
-      <figcaption data-lang="es"><strong>Tareas típicas de DBA</strong>Diseño de tablas (índices, claves foráneas, DDL), usuarios con sus privilegios y la lista de atajos (F1).</figcaption>
-      <figcaption data-lang="en"><strong>Everyday DBA work</strong>Table design (indexes, foreign keys, DDL), users with their privileges and the shortcuts list (F1).</figcaption>
-    </figure>
-    <figure>
-      <img data-lang="es" src="shots/anim/transfer-es.gif" loading="lazy" alt="Transferencia inteligente (animación)">
-      <img data-lang="en" src="shots/anim/transfer-en.gif" loading="lazy" alt="Smart transfer (animation)">
-      <figcaption data-lang="es"><strong>Transferencia inteligente</strong>Una tabla de 180 000 filas se detecta como grande: los índices secundarios se construyen al final, en bloque.</figcaption>
-      <figcaption data-lang="en"><strong>Smart transfer</strong>A table of 180,000 rows is detected as large: secondary indexes are built at the end, in bulk.</figcaption>
+      <img data-lang="es" src="shots/anim/dump-es.gif" loading="lazy" alt="Volcado SQL de PostgreSQL y restauración (animación)">
+      <img data-lang="en" src="shots/anim/dump-en.gif" loading="lazy" alt="PostgreSQL SQL dump and restore (animation)">
+      <figcaption data-lang="es"><strong>Volcado SQL propio de PostgreSQL</strong>Genera <code>CREATE SCHEMA</code>, columnas de identidad reales, secuencias avanzadas con <code>setval</code> y claves foráneas después de los datos. El archivo se restaura en otra base sin errores.</figcaption>
+      <figcaption data-lang="en"><strong>PostgreSQL's own SQL dump</strong>It writes <code>CREATE SCHEMA</code>, real identity columns, sequences advanced with <code>setval</code> and foreign keys after the data. The file restores into another database with no errors.</figcaption>
     </figure>
   </div>
 
   <h2 data-lang="es">Capturas</h2>
   <h2 data-lang="en">Screenshots</h2>
-  <p class="note" data-lang="es">Las capturas usan una base de datos de ejemplo («tienda») con datos inventados.</p>
-  <p class="note" data-lang="en">The screenshots use a sample database ("tienda") with invented data.</p>
+  <p class="note" data-lang="es">Las capturas usan bases de datos de ejemplo («portal» en PostgreSQL y «almacen» en SQL Server) con datos inventados.</p>
+  <p class="note" data-lang="en">The screenshots use sample databases (“portal” on PostgreSQL and “almacen” on SQL Server) with invented data.</p>
 
   <div class="shots">
-    <figure><img src="shots/compare-light.png" alt="Lista de tablas, tema claro / Table list, light theme"><figcaption data-lang="es">Tema claro</figcaption><figcaption data-lang="en">Light theme</figcaption></figure>
-    <figure><img src="shots/compare-dark.png" alt="Lista de tablas, tema oscuro / Table list, dark theme"><figcaption data-lang="es">Tema oscuro</figcaption><figcaption data-lang="en">Dark theme</figcaption></figure>
-    <figure><img src="shots/demo-data.png" alt="Contenido de la tabla clientes / Table data"><figcaption data-lang="es">Contenido de una tabla: rejilla editable con filtro, orden y paginación</figcaption><figcaption data-lang="en">Table data: editable grid with filter, sorting and pagination</figcaption></figure>
-    <figure><img src="shots/demo-context.png" alt="Menú contextual / Context menu"><figcaption data-lang="es">Menú contextual de una tabla</figcaption><figcaption data-lang="en">Table context menu</figcaption></figure>
-    <figure><img src="shots/demo-design.png" alt="Diseño de tabla / Table design"><figcaption data-lang="es">Diseño de una tabla existente</figcaption><figcaption data-lang="en">Existing table design</figcaption></figure>
-    <figure><img src="shots/demo-query.png" alt="Editor SQL / SQL editor"><figcaption data-lang="es">Editor SQL con resultados</figcaption><figcaption data-lang="en">SQL editor with results</figcaption></figure>
-    <figure><img src="shots/demo-users.png" alt="Lista de usuarios / User list"><figcaption data-lang="es">Usuarios del servidor</figcaption><figcaption data-lang="en">Server users</figcaption></figure>
-    <figure><img src="shots/demo-user-edit.png" alt="Privilegios de usuario / User privileges"><figcaption data-lang="es">Privilegios por objeto</figcaption><figcaption data-lang="en">Privileges per object</figcaption></figure>
-    <figure><img src="shots/demo-role-edit.png" alt="Miembros de un rol / Role members"><figcaption data-lang="es">Miembros de un rol</figcaption><figcaption data-lang="en">Role members</figcaption></figure>
-    <figure><img src="shots/demo-transfer.png" alt="Transferencia de datos / Data transfer"><figcaption data-lang="es">Transferencia de datos entre bases o servidores</figcaption><figcaption data-lang="en">Data transfer between databases or servers</figcaption></figure>
+    <figure><img src="shots/overview-light.png" alt="Lista de tablas, tema claro / Table list, light theme" loading="lazy"><figcaption data-lang="es">Tablas de una base PostgreSQL, tema claro</figcaption><figcaption data-lang="en">Tables of a PostgreSQL database, light theme</figcaption></figure>
+    <figure><img src="shots/overview-dark.png" alt="Lista de tablas, tema oscuro / Table list, dark theme" loading="lazy"><figcaption data-lang="es">Tema oscuro</figcaption><figcaption data-lang="en">Dark theme</figcaption></figure>
+    <figure><img src="shots/dual-compare.png" alt="Panel doble: comparar la estructura de una tabla / Double panel: comparing a table structure" loading="lazy"><figcaption data-lang="es">Panel doble: un campo de más y tipos distintos entre localhost y Producción</figcaption><figcaption data-lang="en">Double panel: an extra field and different types between localhost and Production</figcaption></figure>
+    <figure><img src="shots/dual-queries.png" alt="Panel doble: la misma consulta en los dos paneles / Double panel: the same query in both panels" loading="lazy"><figcaption data-lang="es">La misma consulta en los dos paneles</figcaption><figcaption data-lang="en">The same query in both panels</figcaption></figure>
+    <figure><img src="shots/autodetect.png" alt="Conexión en modo Automático / Connection in Automatic mode" loading="lazy"><figcaption data-lang="es">Conexión en modo Automático: se detecta SQL Server antes de iniciar sesión</figcaption><figcaption data-lang="en">Connection in Automatic mode: SQL Server is detected before logging in</figcaption></figure>
+    <figure><img src="shots/sqlserver-ddl.png" alt="SQL Server: estructura y DDL / SQL Server: structure and DDL" loading="lazy"><figcaption data-lang="es">SQL Server: estructura de una tabla y su DDL de T-SQL</figcaption><figcaption data-lang="en">SQL Server: table structure and its T-SQL DDL</figcaption></figure>
+    <figure><img src="shots/ssh-tunnel.png" alt="Túnel SSH con el cliente integrado / SSH tunnel with the built-in client" loading="lazy"><figcaption data-lang="es">Túnel SSH con el cliente integrado, a través de un bastión</figcaption><figcaption data-lang="en">SSH tunnel with the built-in client, through a bastion host</figcaption></figure>
+    <figure><img src="shots/dump-dialog.png" alt="Archivo de volcado SQL / SQL dump file" loading="lazy"><figcaption data-lang="es">Archivo de volcado SQL de una base de datos</figcaption><figcaption data-lang="en">SQL dump file of a database</figcaption></figure>
+    <figure><img src="shots/context-menu.png" alt="Menú contextual / Context menu" loading="lazy"><figcaption data-lang="es">Menú contextual de una tabla, con el submenú Mantener</figcaption><figcaption data-lang="en">Table context menu, with the Maintain submenu</figcaption></figure>
+    <figure><img src="shots/data.png" alt="Contenido de una tabla / Table data" loading="lazy"><figcaption data-lang="es">Contenido de una tabla: rejilla editable con filtro, orden y paginación</figcaption><figcaption data-lang="en">Table data: editable grid with filter, sorting and pagination</figcaption></figure>
+    <figure><img src="shots/design.png" alt="Diseño de tabla / Table design" loading="lazy"><figcaption data-lang="es">Diseño de una tabla existente</figcaption><figcaption data-lang="en">Existing table design</figcaption></figure>
+    <figure><img src="shots/query.png" alt="Editor SQL / SQL editor" loading="lazy"><figcaption data-lang="es">Editor SQL con resultados</figcaption><figcaption data-lang="en">SQL editor with results</figcaption></figure>
   </div>
 
   <h2 data-lang="es">Descargar</h2>
   <h2 data-lang="en">Download</h2>
-  <p class="note" data-lang="es">Versión <strong>v0.4.4</strong> (última publicada en Releases).</p>
-  <p class="note" data-lang="en">Version <strong>v0.4.4</strong> (latest published release).</p>
+  <p class="note" data-lang="es">Versión <strong>v0.4.5</strong> (última publicada en Releases).</p>
+  <p class="note" data-lang="en">Version <strong>v0.4.5</strong> (latest published release).</p>
 
   <div class="downloads">
     <div class="dl">
       <h3>Linux · Ubuntu 22.04+</h3>
       <p data-lang="es">AppImage para Ubuntu 22.04 o posterior (glibc 2.35+).</p>
       <p data-lang="en">AppImage for Ubuntu 22.04 or later (glibc 2.35+).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.4/navicraft-0.4.4-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.5/navicraft-0.4.5-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
     </div>
     <div class="dl">
       <h3>Linux · Arch Linux</h3>
       <p data-lang="es">AppImage compilado para Arch Linux (glibc reciente).</p>
       <p data-lang="en">AppImage built for Arch Linux (recent glibc).</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.4/navicraft-0.4.4-x86_64-archlinux.AppImage">AppImage · Arch</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.5/navicraft-0.4.5-x86_64-archlinux.AppImage">AppImage · Arch</a>
     </div>
     <div class="dl">
       <h3>Windows 10/11 (64 bits)</h3>
       <p data-lang="es">Versión portable en ZIP.</p>
       <p data-lang="en">Portable ZIP version.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.4/navicraft-0.4.4-windows-x64-portable.zip">ZIP · Windows</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.5/navicraft-0.4.5-windows-x64-portable.zip">ZIP · Windows</a>
     </div>
     <div class="dl">
       <h3>macOS (Apple Silicon)</h3>
       <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
       <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.4/navicraft-0.4.4.dmg">DMG · macOS</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.5/navicraft-0.4.5.dmg">DMG · macOS</a>
     </div>
   </div>
   <p class="note" data-lang="es">En Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. Todas las versiones están en <a href="https://github.com/braytac/navicraft/releases">Releases</a>. En Arch Linux está en el <a href="https://aur.archlinux.org/packages/navicraft-bin">AUR</a>: <code>yay -S navicraft-bin</code>.</p>
