@@ -26,32 +26,27 @@ The app was built with [Craft Anything](https://github.com/) from a single promp
 
 ## In action
 
-Recorded from the app itself with invented sample databases (`comercial`, `rrhh` and `sandbox`, see [`record/`](record)).
+Recorded from the app itself with invented sample servers and databases (see [`record/`](record)).
 
-### Double panel
-Two databases side by side; tables go to the other panel with a right click (between connections, through the data transfer), and the tree follows the active panel.
+### Double panel: compare two table structures
+Localhost and Production side by side: the `usuarios` table shows an extra column and a different data type at a glance, and queries run in both panels at once.
 
-![Double panel: send tables to the other panel](shots/anim/dual-en.gif)
+![Double panel: comparing a table between two servers](shots/anim/dual-en.gif)
 
-### Read-only connections
-Open a connection read-only, browse and query it; writes are refused, and *Switch to Read/Write* enables them without losing the query.
+### SQL Server and DDL
+Connect to SQL Server, browse its schemas and tables, and see the generated T-SQL DDL.
 
-![Read-only connection](shots/anim/readonly-en.gif)
+![SQL Server: tables and DDL](shots/anim/sqlserver-en.gif)
 
-### SQL autocomplete
-Tables, columns, aliases and SQL words while you type.
+### Built-in SSH tunnel
+Reach a database through a bastion host with the built-in SSH client: trust the host key (*Trust host*), test the connection and open it, with no external `ssh`.
 
-![SQL autocomplete](shots/anim/autocomplete-en.gif)
+![Connection through an SSH tunnel](shots/anim/ssh-en.gif)
 
-### Everyday DBA work
-Table design (indexes, foreign keys, DDL), users and privileges, and the shortcuts list (F1).
+### PostgreSQL dump
+The dump dialog: choose the objects, format and options, and export a backup.
 
-![Table design, users and shortcuts](shots/anim/dba-en.gif)
-
-### Smart transfer of large tables
-A table of 180,000 rows is detected as large: secondary indexes are built at the end, in bulk.
-
-![Smart data transfer](shots/anim/transfer-en.gif)
+![PostgreSQL dump dialog](shots/anim/dump-en.gif)
 
 ## Screenshots
 

@@ -24,32 +24,27 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 
 ## En acción
 
-Grabado desde la propia aplicación con bases de datos de ejemplo inventadas (`comercial`, `rrhh` y `sandbox`, ver [`record/`](record)).
+Grabado desde la propia aplicación con servidores y bases de datos de ejemplo inventados (ver [`record/`](record)).
 
-### Panel doble
-Dos bases de datos lado a lado; las tablas pasan al otro panel con un clic derecho (entre conexiones, mediante la transferencia de datos), y el árbol sigue al panel activo.
+### Panel doble: comparar la estructura de dos tablas
+Localhost y Producción lado a lado: la tabla `usuarios` muestra a simple vista una columna de más y un tipo de dato distinto, y las consultas se ejecutan en ambos paneles a la vez.
 
-![Panel doble: enviar tablas al otro panel](shots/anim/dual-es.gif)
+![Panel doble: comparar una tabla entre dos servidores](shots/anim/dual-es.gif)
 
-### Conexiones de solo lectura
-Abre una conexión en solo lectura, recórrela y consúltala; las escrituras se rechazan, y *Cambiar a Lectura/Escritura* las habilita sin perder la consulta.
+### SQL Server y DDL
+Conexión a SQL Server, recorrido de sus esquemas y tablas, y el DDL T-SQL generado.
 
-![Conexión de solo lectura](shots/anim/readonly-es.gif)
+![SQL Server: tablas y DDL](shots/anim/sqlserver-es.gif)
 
-### Autocompletado SQL
-Tablas, campos, alias y palabras SQL mientras escribes.
+### Túnel SSH integrado
+Acceso a una base de datos a través de un bastión con el cliente SSH integrado: confiar en el host (*Confiar host*), probar la conexión y abrirla, sin `ssh` externo.
 
-![Autocompletado SQL](shots/anim/autocomplete-es.gif)
+![Conexión mediante túnel SSH](shots/anim/ssh-es.gif)
 
-### Tareas típicas de DBA
-Diseño de tablas (índices, claves foráneas, DDL), usuarios y privilegios, y la lista de atajos (F1).
+### Volcado de PostgreSQL
+El diálogo de volcado: elegir objetos, formato y opciones, y exportar una copia de seguridad.
 
-![Diseño de tablas, usuarios y atajos](shots/anim/dba-es.gif)
-
-### Transferencia inteligente de tablas grandes
-Una tabla de 180 000 filas se detecta como grande: los índices secundarios se construyen al final, en bloque.
-
-![Transferencia de datos inteligente](shots/anim/transfer-es.gif)
+![Diálogo de volcado de PostgreSQL](shots/anim/dump-es.gif)
 
 ## Capturas
 
