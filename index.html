@@ -3,20 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>navicraft — Alternativa libre a Navicat para MySQL, MariaDB y PostgreSQL / Free Navicat alternative</title>
-<meta name="description" content="navicraft: gestor de bases de datos SQL de escritorio, libre y gratuito, alternativa a Navicat para MySQL, MariaDB y PostgreSQL. Nativo en Rust, túneles SSH, panel doble, transferencia de datos y autocompletado SQL. Linux, Windows y macOS. Free, open-source Navicat alternative.">
+<title>navicraft — Alternativa libre a Navicat para MySQL, MariaDB, PostgreSQL y SQL Server / Free Navicat alternative</title>
+<meta name="description" content="navicraft: gestor de bases de datos SQL de escritorio, libre y gratuito, alternativa a Navicat para MySQL, MariaDB, PostgreSQL y SQL Server. Nativo en Rust, túneles SSH, panel doble, transferencia de datos y autocompletado SQL. Linux, Windows y macOS. Free, open-source Navicat alternative.">
 <link rel="canonical" href="https://braytac.github.io/navicraft/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="navicraft">
 <meta property="og:url" content="https://braytac.github.io/navicraft/">
-<meta property="og:title" content="navicraft — Free, native Navicat alternative for MySQL, MariaDB and PostgreSQL">
+<meta property="og:title" content="navicraft — Free, native Navicat alternative for MySQL, MariaDB, PostgreSQL and SQL Server">
 <meta property="og:description" content="Open-source desktop SQL client written in Rust: SSH tunnels, double panel, data transfer, SQL autocomplete, users and privileges. Linux, Windows and macOS.">
 <meta property="og:image" content="https://braytac.github.io/navicraft/shots/compare-dark.png">
 <meta property="og:image:width" content="1500">
 <meta property="og:image:height" content="850">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="navicraft — Free, native Navicat alternative">
-<meta name="twitter:description" content="Open-source desktop SQL client for MySQL, MariaDB and PostgreSQL, written in Rust.">
+<meta name="twitter:description" content="Open-source desktop SQL client for MySQL, MariaDB, PostgreSQL and SQL Server, written in Rust.">
 <meta name="twitter:image" content="https://braytac.github.io/navicraft/shots/compare-dark.png">
 <script type="application/ld+json">
 {
@@ -24,7 +24,7 @@
   "@type": "SoftwareApplication",
   "name": "navicraft",
   "alternateName": "navicraft SQL client",
-  "description": "Free and open-source native desktop SQL database manager for MySQL, MariaDB and PostgreSQL, written in Rust. An alternative to Navicat with SSH tunnels, double panel, data transfer, SQL autocomplete and user management.",
+  "description": "Free and open-source native desktop SQL database manager for MySQL, MariaDB, PostgreSQL and SQL Server, written in Rust. An alternative to Navicat with SSH tunnels, double panel, data transfer, SQL autocomplete and user management.",
   "applicationCategory": "DeveloperApplication",
   "applicationSubCategory": "Database management tool",
   "operatingSystem": "Linux, Windows 10, Windows 11, macOS",
@@ -37,7 +37,7 @@
   "screenshot": "https://braytac.github.io/navicraft/shots/compare-dark.png",
   "codeRepository": "https://github.com/braytac/navicraft",
   "programmingLanguage": "Rust",
-  "keywords": "Navicat alternative, MySQL client, MariaDB client, PostgreSQL client, SQL GUI, database manager, Rust"
+  "keywords": "Navicat alternative, MySQL client, MariaDB client, PostgreSQL client, SQL Server client, SQL GUI, database manager, Rust"
 }
 </script>
 <style>
@@ -90,8 +90,8 @@
 <header>
   <div>
     <h1>navicraft</h1>
-    <div class="lead" data-lang="es">Gestor de bases de datos SQL de escritorio, libre y gratuito: una alternativa a Navicat para MySQL, MariaDB y PostgreSQL.</div>
-    <div class="lead" data-lang="en">Free, open-source desktop SQL database manager: a Navicat alternative for MySQL, MariaDB and PostgreSQL.</div>
+    <div class="lead" data-lang="es">Gestor de bases de datos SQL de escritorio, libre y gratuito: una alternativa a Navicat para MySQL, MariaDB, PostgreSQL y SQL Server.</div>
+    <div class="lead" data-lang="en">Free, open-source desktop SQL database manager: a Navicat alternative for MySQL, MariaDB, PostgreSQL and SQL Server.</div>
   </div>
   <div class="lang">
     <button id="btn-es" class="active" onclick="setLang('es')">Español</button>
@@ -101,19 +101,19 @@
 
 <main>
   <p>
-    <span class="badge">Rust</span><span class="badge">MySQL</span><span class="badge">MariaDB</span><span class="badge">PostgreSQL</span><span class="badge">SSH</span><span class="badge">Linux · Windows · macOS</span>
+    <span class="badge">Rust</span><span class="badge">MySQL</span><span class="badge">MariaDB</span><span class="badge">PostgreSQL</span><span class="badge">SQL Server</span><span class="badge">SSH</span><span class="badge">Linux · Windows · macOS</span>
   </p>
 
   <h2 data-lang="es">Qué es</h2>
   <h2 data-lang="en">What it is</h2>
 
   <div data-lang="es">
-    <p>navicraft es un gestor de bases de datos SQL de escritorio. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH. Funciona en Linux (su plataforma principal), Windows y macOS.</p>
+    <p>navicraft es un gestor de bases de datos SQL de escritorio. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB, PostgreSQL y SQL Server, incluido el acceso a través de túnel SSH y de proxy HTTP / SOCKS5. Funciona en Linux (su plataforma principal), Windows y macOS.</p>
     <p>Si buscas una <strong>alternativa a Navicat</strong> gratuita y de código abierto, navicraft ofrece una interfaz parecida (árbol de conexiones, lista de objetos, rejilla de datos editable, diseño de tablas, usuarios y privilegios, transferencia de datos), es mucho más liviano y no necesita licencia. Es un proyecto independiente, sin relación con Navicat ni con PremiumSoft.</p>
     <p class="note">Es una aplicación creada con Craft Anything a partir de un prompt. Todo el desarrollo está hecho con el modelo Claude Opus 5.5.</p>
   </div>
   <div data-lang="en">
-    <p>navicraft is a desktop SQL database manager. It is written in Rust and is native, with no Electron and no embedded browser. It supports MySQL, MariaDB and PostgreSQL, including access through SSH tunnels. It runs on Linux (its main platform), Windows and macOS.</p>
+    <p>navicraft is a desktop SQL database manager. It is written in Rust and is native, with no Electron and no embedded browser. It supports MySQL, MariaDB, PostgreSQL and SQL Server, including access through SSH tunnels and HTTP / SOCKS5 proxies. It runs on Linux (its main platform), Windows and macOS.</p>
     <p>If you are looking for a free, open-source <strong>Navicat alternative</strong>, navicraft has a similar layout (connection tree, object list, editable data grid, table design, users and privileges, data transfer), is much lighter and needs no license. It is an independent project, not affiliated with Navicat or PremiumSoft.</p>
     <p class="note">The app was built with Craft Anything from a single prompt. All development was done with the Claude Opus 5.5 model.</p>
   </div>
@@ -125,8 +125,8 @@
     <div class="feat">
       <h3 data-lang="es">Detecta el tipo de servidor</h3>
       <h3 data-lang="en">Detects the server type</h3>
-      <p data-lang="es">Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.</p>
-      <p data-lang="en">On the first connection navicraft works out whether the server is MySQL, MariaDB or PostgreSQL and shows its icon in the connection tree. No need to pick it by hand.</p>
+      <p data-lang="es">Las conexiones nuevas empiezan en modo <em>Automático</em>: navicraft le pregunta al servidor qué es antes de iniciar sesión, sin usar la contraseña, y reconoce MySQL, MariaDB, PostgreSQL y SQL Server. Con el puerto vacío prueba los estándar (3306, 5432 y 1433). Lo recuerda y le pone su icono en el árbol de conexiones.</p>
+      <p data-lang="en">New connections start in <em>Automatic</em> mode: navicraft asks the server what it is before logging in, without using the password, and recognises MySQL, MariaDB, PostgreSQL and SQL Server. With an empty port it tries the standard ones (3306, 5432 and 1433). It remembers the result and shows its icon in the connection tree.</p>
     </div>
     <div class="feat">
       <h3 data-lang="es">En español y en inglés</h3>
@@ -137,14 +137,20 @@
     <div class="feat">
       <h3 data-lang="es">Tema y DPI en vivo</h3>
       <h3 data-lang="en">Live theme and DPI</h3>
-      <p data-lang="es">Tema claro u oscuro y escala de DPI alto (100 % a 300 %) se cambian en <em>Herramientas → Opciones</em> y se aplican al instante, sin reiniciar la aplicación.</p>
-      <p data-lang="en">Light or dark theme and high-DPI scale (100 % to 300 %) are changed in <em>Tools → Options</em> and apply instantly, without restarting the app.</p>
+      <p data-lang="es">El botón de sol / luna de la barra cambia entre tema claro y oscuro, y el control deslizante de la barra de estado ajusta la escala de DPI alto (100 % a 300 %). Se aplican al instante, sin reiniciar, y se guardan; también están en <em>Herramientas → Opciones</em>.</p>
+      <p data-lang="en">The sun / moon button in the toolbar switches between light and dark theme, and the slider in the status bar sets the high-DPI scale (100 % to 300 %). They apply instantly, without restarting, and are saved; they are also in <em>Tools → Options</em>.</p>
     </div>
     <div class="feat">
-      <h3 data-lang="es">Túnel SSH con tu configuración</h3>
-      <h3 data-lang="en">SSH tunnels with your own config</h3>
-      <p data-lang="es">navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (<code>~/.ssh/config</code>, claves y <code>known_hosts</code>), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.</p>
-      <p data-lang="en">navicraft uses the system's SSH configuration, just like the terminal client (<code>~/.ssh/config</code>, keys and <code>known_hosts</code>), instead of its own implementation. You can force algorithms and use any other option you already know.</p>
+      <h3 data-lang="es">Túnel SSH: el del sistema o el integrado</h3>
+      <h3 data-lang="en">SSH tunnels: system or built-in</h3>
+      <p data-lang="es">Si el sistema tiene OpenSSH, navicraft lo usa por defecto con tu configuración (<code>~/.ssh/config</code>, claves y <code>known_hosts</code>), así que puedes forzar algoritmos y el resto de opciones de siempre. También trae un cliente SSH integrado, para equipos sin <code>ssh</code>, y proxy HTTP o SOCKS5 por conexión.</p>
+      <p data-lang="en">When the system has OpenSSH, navicraft uses it by default with your own configuration (<code>~/.ssh/config</code>, keys and <code>known_hosts</code>), so you can force algorithms and use any other option you already know. A built-in SSH client covers machines without <code>ssh</code>, and each connection can go through an HTTP or SOCKS5 proxy.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">SQL Server y volcados SQL propios</h3>
+      <h3 data-lang="en">SQL Server and dedicated SQL dumps</h3>
+      <p data-lang="es">SQL Server con esquemas, vistas, procedimientos, funciones y triggers, consultas y edición de datos. Los volcados SQL de SQL Server (lotes <code>GO</code>, <code>IDENTITY_INSERT</code>) y de PostgreSQL (identidades, secuencias al día, claves foráneas después de los datos) se vuelven a cargar sin errores.</p>
+      <p data-lang="en">SQL Server with schemas, views, procedures, functions and triggers, queries and data editing. SQL dumps of SQL Server (<code>GO</code> batches, <code>IDENTITY_INSERT</code>) and PostgreSQL (identity columns, sequences kept up to date, foreign keys after the data) reload without errors.</p>
     </div>
     <div class="feat">
       <h3 data-lang="es">Rejilla manejable con el teclado</h3>
@@ -155,8 +161,8 @@
     <div class="feat">
       <h3 data-lang="es">Panel doble (F3)</h3>
       <h3 data-lang="en">Double panel (F3)</h3>
-      <p data-lang="es">Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra. F6 cambia de panel, el árbol abre bases en el panel que elijas y las tablas se copian al otro panel con un clic derecho.</p>
-      <p data-lang="en">Two object lists side by side, each with its own database, from the same connection or another one. F6 switches panels, the tree opens databases in the panel you choose and tables are copied to the other panel with a right click.</p>
+      <p data-lang="es">Dos paneles lado a lado, cada uno con su base de datos y sus propias pestañas (tablas, diseños, consultas), de la misma conexión o de otra. Lo que abres va al panel activo; F6 cambia de panel, el árbol abre bases en el panel que elijas y las tablas se copian al otro panel con un clic derecho.</p>
+      <p data-lang="en">Two panels side by side, each with its own database and its own tabs (tables, designs, queries), from the same connection or another one. Whatever you open goes to the active panel; F6 switches panels, the tree opens databases in the panel you choose and tables are copied to the other panel with a right click.</p>
     </div>
     <div class="feat">
       <h3 data-lang="es">Transferencias robustas</h3>
@@ -179,8 +185,8 @@
     <div class="feat">
       <h3 data-lang="es">Autocompletado y colores en el editor SQL</h3>
       <h3 data-lang="en">SQL completion and syntax colours</h3>
-      <p data-lang="es">Resaltado de sintaxis y sugerencias mientras escribes: instrucciones SQL, bases de datos, tablas, campos y alias de la propia consulta (<code>alias.</code> lista los campos de su tabla). Ctrl+R ejecuta, y los resultados se ordenan con un clic en el título y se exportan a txt, csv o xlsx.</p>
-      <p data-lang="en">Syntax colours and suggestions as you type: SQL words, databases, tables, columns and the query's own aliases (<code>alias.</code> lists the columns of its table). Ctrl+R runs the query, and results are sorted with a click on a title and exported to txt, csv or xlsx.</p>
+      <p data-lang="es">Resaltado de sintaxis y sugerencias mientras escribes: instrucciones SQL, bases de datos, tablas, campos y alias de la propia consulta (<code>alias.</code> lista los campos de su tabla). Tab y Shift+Tab sangran o quitan la sangría de las líneas seleccionadas. Ctrl+R ejecuta, y los resultados se ordenan con un clic en el título y se exportan a txt, csv o xlsx.</p>
+      <p data-lang="en">Syntax colours and suggestions as you type: SQL words, databases, tables, columns and the query's own aliases (<code>alias.</code> lists the columns of its table). Tab and Shift+Tab indent or outdent the selected lines. Ctrl+R runs the query, and results are sorted with a click on a title and exported to txt, csv or xlsx.</p>
     </div>
     <div class="feat">
       <h3 data-lang="es">Vista formulario</h3>
