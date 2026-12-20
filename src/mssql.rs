@@ -1360,7 +1360,7 @@ mod tests {
             password: pass.into(),
             ..ConnectionConfig::default()
         };
-        println!("test: {:?}", db::test_connection(&cfg).map_err(|f| f.msg));
+        println!("test: {:?}", db::test_connection(&cfg).map(|o| o.msg).map_err(|f| f.msg));
         let (conn, dbs) = db::connect_and_list_databases(&cfg).expect("connect");
         println!("version: {} · dbs: {dbs:?}", conn.server_version);
         let b = &conn.pool;

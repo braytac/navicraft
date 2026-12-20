@@ -757,9 +757,16 @@ impl NavicraftApp {
         }
     }
 
+    /// New connection in "Automático" mode: the server is identified when connecting.
     fn open_new_connection_dialog(&mut self) {
         self.editing_conn_index = None;
-        self.connection_dialog = Some(ConnectionDialog::new(ConnectionConfig::default(), false));
+        let cfg = ConnectionConfig {
+            engine: DbEngine::Auto,
+            port: 0,
+            username: String::new(),
+            ..ConnectionConfig::default()
+        };
+        self.connection_dialog = Some(ConnectionDialog::new(cfg, false));
     }
 
     fn open_edit_connection_dialog(&mut self, idx: usize) {
@@ -3053,7 +3060,11 @@ impl NavicraftApp {
                     match result {
                         Ok((conn, databases)) => {
                             let ver = conn.server_version.clone();
-                            let kind = models::ServerKind::from_version(&ver);
+                            let detected = conn.detected;
+                            let kind = match models::ServerKind::from_version(&ver) {
+                                models::ServerKind::Unknown => detected.map_or(models::ServerKind::Unknown, |d| d.0),
+                                k => k,
+                            };
                             self.sql_keywords.remove(&conn_id);
                             self.sql_schema.retain(|(c, _), _| c != &conn_id);
                             for t in self.tabs.iter_mut() {
@@ -3087,13 +3098,23 @@ impl NavicraftApp {
                                     c.server_kind = kind;
                                     changed = true;
                                 }
-                                if kind == models::ServerKind::Postgres && c.engine != models::DbEngine::Postgres {
-                                    c.engine = models::DbEngine::Postgres;
-                                    changed = true;
-                                }
-                                if kind == models::ServerKind::SqlServer && c.engine != models::DbEngine::SqlServer {
-                                    c.engine = models::DbEngine::SqlServer;
-                                    changed = true;
+                                // "Automático" keeps its mode and remembers the server (and the port found).
+                                if c.engine == models::DbEngine::Auto {
+                                    if let Some((_, port)) = detected {
+                                        if c.port != port {
+                                            c.port = port;
+                                            changed = true;
+                                        }
+                                    }
+                                } else {
+                                    if kind == models::ServerKind::Postgres && c.engine != models::DbEngine::Postgres {
+                                        c.engine = models::DbEngine::Postgres;
+                                        changed = true;
+                                    }
+                                    if kind == models::ServerKind::SqlServer && c.engine != models::DbEngine::SqlServer {
+                                        c.engine = models::DbEngine::SqlServer;
+                                        changed = true;
+                                    }
                                 }
                             }
                             if changed {
@@ -3252,6 +3273,10 @@ impl NavicraftApp {
                         ui.set_min_width(250.0);
                         ui.menu_button(tr("Nueva conexión"), |ui| {
                             self.menu_was_open = true;
+                            if menu_item(ui, true, tr("Automático (detectar)..."), "") {
+                                self.open_new_connection_dialog();
+                            }
+                            ui.separator();
                             for (label, engine, kind, port) in [
                                 (tr("MySQL..."), DbEngine::MySql, ServerKind::MySql, 3306u16),
                                 (tr("MariaDB..."), DbEngine::MySql, ServerKind::MariaDb, 3306),
@@ -3267,6 +3292,7 @@ impl NavicraftApp {
                                             DbEngine::Postgres => "postgres".into(),
                                             DbEngine::SqlServer => "sa".into(),
                                             DbEngine::MySql => "root".into(),
+                                            DbEngine::Auto => String::new(),
                                         },
                                         ..ConnectionConfig::default()
                                     };
@@ -3278,7 +3304,7 @@ impl NavicraftApp {
                         let has_db = self.selected_conn_id.is_some() && self.selected_db.is_some();
                         ui.menu_button(tr("Nuevo"), |ui| {
                             self.menu_was_open = true;
-                            if menu_item(ui, true, tr("Consulta"), "Ctrl+Q") {
+                            if menu_item(ui, !self.active.is_empty(), tr("Consulta"), "Ctrl+Q") {
                                 self.open_new_query_tab(None);
                             }
                             ui.separator();
@@ -3442,8 +3468,9 @@ impl NavicraftApp {
                             ui.checkbox(&mut self.show_inspector, tr("Mostrar panel de información"));
                         });
                         let mut dual = self.dual_pane;
+                        let dual_on = !self.active.is_empty() || dual;
                         if ui
-                            .checkbox(&mut dual, tr("Panel doble          F3"))
+                            .add_enabled(dual_on, egui::Checkbox::new(&mut dual, tr("Panel doble          F3")))
                             .on_hover_text(tr("Dos listas de objetos lado a lado, cada una con su base de datos"))
                             .changed()
                         {
@@ -3593,13 +3620,16 @@ impl NavicraftApp {
                         self.open_new_connection_dialog();
                     }
 
+                    // Until a connection is open only "Conexión" (and the theme) can do anything.
+                    let any_open = !self.active.is_empty();
+                    let need_conn = tr("Abre una conexión para usar esta función.");
+
                     // Nueva Consulta button
-                    if self
-                        .toolbar_icon_button(ui, tr("Nueva Consulta"), false, true, |p, c| {
-                            icons::draw_new_query_toolbar_icon(p, c);
-                        })
-                        .clicked()
-                    {
+                    let resp = self.toolbar_icon_button(ui, tr("Nueva Consulta"), false, any_open, |p, c| {
+                        icons::draw_new_query_toolbar_icon(p, c);
+                    });
+                    let resp = if any_open { resp } else { resp.on_hover_text(need_conn) };
+                    if any_open && resp.clicked() {
                         self.open_new_query_tab(None);
                     }
 
@@ -3616,7 +3646,7 @@ impl NavicraftApp {
                     let sel_d = self.selected_conn_id.as_deref().map(|c| self.dialect_of(c));
                     let no_events = sel_d.is_some_and(|d| d.has_schemas());
                     for kind in ObjectKind::TOOLBAR_ITEMS {
-                        let available = kind_available(kind) && !(no_events && kind == ObjectKind::Event);
+                        let available = any_open && kind_available(kind) && !(no_events && kind == ObjectKind::Event);
                         let selected = available && self.active_kind == kind;
                         let resp = self.toolbar_icon_button(ui, kind.label(), selected, available, |p, c| {
                             icons::draw_object_toolbar_icon(p, kind, c);
@@ -3625,6 +3655,8 @@ impl NavicraftApp {
                             resp
                         } else if !kind_available(kind) {
                             resp.on_hover_text(tr("Disponible próximamente"))
+                        } else if !any_open {
+                            resp.on_hover_text(need_conn)
                         } else if sel_d == Some(Dialect::Ms) {
                             resp.on_hover_text(tr("SQL Server no tiene eventos programados (usa trabajos del Agente SQL Server)."))
                         } else {
@@ -3700,13 +3732,17 @@ impl NavicraftApp {
                         Stroke::new(1.0, theme::BORDER_LIGHT()),
                     );
                     let dual = self.dual_pane;
-                    if self
-                        .toolbar_icon_button(ui, tr("Panel doble"), dual, true, |p, c| {
-                            icons::draw_dual_pane_toolbar_icon(p, c);
-                        })
-                        .on_hover_text(tr("Dos paneles lado a lado, cada uno con sus pestañas (F3)"))
-                        .clicked()
-                    {
+                    // Stays usable while the double panel is on, so it can always be closed.
+                    let dual_on = any_open || dual;
+                    let resp = self.toolbar_icon_button(ui, tr("Panel doble"), dual, dual_on, |p, c| {
+                        icons::draw_dual_pane_toolbar_icon(p, c);
+                    });
+                    let resp = resp.on_hover_text(if dual_on {
+                        tr("Dos paneles lado a lado, cada uno con sus pestañas (F3)")
+                    } else {
+                        need_conn
+                    });
+                    if dual_on && resp.clicked() {
                         self.toggle_dual_pane();
                     }
 
@@ -8344,10 +8380,16 @@ impl NavicraftApp {
         if ctx.input(|i| i.key_pressed(Key::F1)) {
             self.show_shortcuts = true;
         }
+        // Without an open connection only closing the double panel is allowed.
+        let any_open = !self.active.is_empty();
         if ctx.input(|i| i.key_pressed(Key::F3)) {
-            self.toggle_dual_pane();
+            if any_open || self.dual_pane {
+                self.toggle_dual_pane();
+            } else {
+                self.set_status(tr("Abre una conexión para usar esta función."), true);
+            }
         }
-        if ctx.input(|i| i.key_pressed(Key::F6)) {
+        if ctx.input(|i| i.key_pressed(Key::F6)) && self.dual_pane {
             self.switch_pane();
         }
         if on_objects && ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
@@ -8357,11 +8399,14 @@ impl NavicraftApp {
         }
 
         if ctrl_q {
-            self.open_new_query_tab(None);
+            if any_open {
+                self.open_new_query_tab(None);
+            } else {
+                self.set_status(tr("Abre una conexión para usar esta función."), true);
+            }
         }
         if ctrl_w && idx > 0 {
-            self.tabs.remove(idx);
-            self.active_tab_idx = self.active_tab_idx.min(self.tabs.len() - 1);
+            self.remove_tab(idx);
             return;
         }
         if ctrl_s {

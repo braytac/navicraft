@@ -614,12 +614,20 @@ pub enum ServerKind {
 pub enum DbEngine {
     #[default]
     MySql,
+    /// "Automático": the server is identified when connecting (see
+    /// `detect`) and remembered in `server_kind`.
+    Auto,
     Postgres,
     /// Microsoft SQL Server (and Azure SQL).
     SqlServer,
 }
 
 impl ConnectionConfig {
+    /// "Automático" and the server (or, without a port, the port) still unknown.
+    pub fn needs_detection(&self) -> bool {
+        self.engine == DbEngine::Auto && (self.server_kind == ServerKind::Unknown || self.port == 0)
+    }
+
     /// True when this connection uses the SQL Server driver.
     pub fn is_sqlserver(&self) -> bool {
         self.engine == DbEngine::SqlServer || self.server_kind == ServerKind::SqlServer

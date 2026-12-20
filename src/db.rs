@@ -8,6 +8,9 @@ use crate::models::{
     UserSummary,
 };
 use crate::tunnel::Tunnel;
+use crate::models::ServerKind;
+use std::net::ToSocketAddrs;
+use std::time::Duration;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Pool, Row, SslOpts, Value};
 use std::fs::File;
@@ -114,6 +117,8 @@ pub struct ActiveConnection {
     pub pool: Backend,
     pub tunnel: Option<Tunnel>,
     pub server_version: String,
+    /// "Automático": the server and port found when connecting (to remember them).
+    pub detected: Option<(ServerKind, u16)>,
 }
 
 fn backtick_ident(ident: &str) -> String {
@@ -225,6 +230,23 @@ fn build_opts(
     target_port: u16,
     use_ssl: bool,
 ) -> OptsBuilder {
+    // mysql_async tries only the first address of a name: pick the one that
+    // answers (`localhost` → `::1` refused, `127.0.0.1` listening). The name is
+    // kept when a verified certificate must match it.
+    let resolved;
+    let mut target_host = target_host;
+    if cfg.socket().is_none() && crate::detect::is_multi_address(target_host, target_port) {
+        let loopback_only = (target_host, target_port)
+            .to_socket_addrs()
+            .map(|mut it| it.all(|a| a.ip().is_loopback()))
+            .unwrap_or(false);
+        if loopback_only || !(use_ssl && cfg.ssl_mode == SslMode::Required) {
+            if let Ok(a) = crate::detect::first_reachable(target_host, target_port, cfg.connect_timeout().unwrap_or(Duration::from_secs(10))) {
+                resolved = a.ip().to_string();
+                target_host = resolved.as_str();
+            }
+        }
+    }
     let mut builder = OptsBuilder::new()
         .ip_or_hostname(Some(target_host))
         .tcp_port(target_port)
@@ -342,20 +364,75 @@ pub struct TestFailure {
     pub msg: String,
 }
 
-pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
-    let (_tunnel, db_host, db_port) =
-        crate::tunnel::open_for(cfg).map_err(|e| TestFailure { at_ssh: true, msg: e.msg })?;
+/// A successful connection test.
+#[derive(Debug, Clone)]
+pub struct TestOk {
+    pub msg: String,
+    /// "Automático": the server and port that answered.
+    pub detected: Option<(ServerKind, u16)>,
+}
+
+/// Opens the SSH tunnel (when there is one) and, in "Automático" mode with
+/// the server still unknown, finds out which server listens: on the given
+/// port, or on the standard ones (3306, 5432, 1433) when there is none.
+/// Returns the configuration with the server (and port) filled in.
+fn open_target(
+    cfg: &ConnectionConfig,
+) -> Result<(ConnectionConfig, Option<Tunnel>, String, u16, Option<(ServerKind, u16)>), TestFailure> {
+    let ssh_err = |e: crate::tunnel::TunnelError| TestFailure { at_ssh: true, msg: e.msg };
+    let mut cfg = cfg.clone();
+    if !cfg.needs_detection() {
+        let (t, h, p) = crate::tunnel::open_for(&cfg).map_err(ssh_err)?;
+        return Ok((cfg, t, h, p, None));
+    }
+    // Only SQL Server names instances as host\INSTANCE (found through SQL Server Browser).
+    if cfg.host.contains('\\') {
+        cfg.server_kind = ServerKind::SqlServer;
+        if cfg.port == 0 {
+            cfg.port = 1433;
+        }
+        let (t, h, p) = crate::tunnel::open_for(&cfg).map_err(ssh_err)?;
+        let found = Some((ServerKind::SqlServer, cfg.port));
+        return Ok((cfg, t, h, p, found));
+    }
+    let ports: Vec<u16> = if cfg.port == 0 { crate::detect::STANDARD_PORTS.to_vec() } else { vec![cfg.port] };
+    let timeout = Duration::from_secs(u64::from(cfg.timeout_secs.clamp(2, 30)));
+    let mut last = String::new();
+    for p in &ports {
+        cfg.port = *p;
+        let (t, h, lp) = crate::tunnel::open_for(&cfg).map_err(ssh_err)?;
+        match crate::detect::probe(&h, lp, timeout) {
+            Ok(kind) => {
+                cfg.server_kind = kind;
+                return Ok((cfg, t, h, lp, Some((kind, *p))));
+            }
+            Err(e) => last = e.message(&cfg.host, *p),
+        }
+    }
+    let msg = if ports.len() > 1 {
+        let host = if cfg.host.trim().is_empty() { "localhost" } else { cfg.host.trim() };
+        tf!("No se encontró ningún servidor de base de datos en {} en los puertos estándar (3306, 5432, 1433). Indica el puerto.", host)
+    } else {
+        last
+    };
+    Err(TestFailure { at_ssh: false, msg })
+}
+
+pub fn test_connection(cfg: &ConnectionConfig) -> Result<TestOk, TestFailure> {
+    let (cfg, _tunnel, db_host, db_port, detected) = open_target(cfg)?;
+    let cfg = &cfg;
     let db_err = |msg: String| TestFailure { at_ssh: false, msg };
+    let done = |msg: String| Ok(TestOk { msg, detected });
 
     if cfg.is_sqlserver() {
         let (_hub, ver, _) = crate::mssql::connect(cfg, &db_host, db_port, _tunnel.is_some()).map_err(db_err)?;
         let via = if cfg.ssh.enabled { tr(" vía túnel SSH") } else { "" };
-        return Ok(tf!("Conexión exitosa{} · Servidor: {}", via, ver));
+        return done(tf!("Conexión exitosa{} · Servidor: {}", via, ver));
     }
     if cfg.is_postgres() {
         let (_hub, ver, _) = crate::pg::connect(cfg, &db_host, db_port).map_err(db_err)?;
         let via = if cfg.ssh.enabled { tr(" vía túnel SSH") } else { "" };
-        return Ok(tf!("Conexión exitosa{} · Servidor: {}", via, ver));
+        return done(tf!("Conexión exitosa{} · Servidor: {}", via, ver));
     }
     let mut conn = open_conn_respecting_ssl(cfg, &db_host, db_port).map_err(db_err)?;
     let version: Option<String> = conn
@@ -363,16 +440,17 @@ pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
         .map_err(|e| db_err(tf!("Conectado, pero falló consulta de versión: {}", e)))?;
     let ver = version.unwrap_or_else(|| "desconocida".to_string());
     if cfg.ssh.enabled {
-        Ok(tf!("Conexión exitosa vía túnel SSH · Servidor: {}", ver))
+        done(tf!("Conexión exitosa vía túnel SSH · Servidor: {}", ver))
     } else {
-        Ok(tf!("Conexión exitosa · Servidor: {}", ver))
+        done(tf!("Conexión exitosa · Servidor: {}", ver))
     }
 }
 
 pub fn connect_and_list_databases(
     cfg: &ConnectionConfig,
 ) -> Result<(ActiveConnection, Vec<String>), String> {
-    let (tunnel, db_host, db_port) = crate::tunnel::open_for(cfg).map_err(|e| e.msg)?;
+    let (cfg, tunnel, db_host, db_port, detected) = open_target(cfg).map_err(|f| f.msg)?;
+    let cfg = &cfg;
 
     if cfg.is_sqlserver() {
         let (hub, version, databases) = crate::mssql::connect(cfg, &db_host, db_port, tunnel.is_some())?;
@@ -381,6 +459,7 @@ pub fn connect_and_list_databases(
                 pool: Backend::Ms(Arc::new(hub)),
                 tunnel,
                 server_version: version,
+                detected,
             },
             databases,
         ));
@@ -392,6 +471,7 @@ pub fn connect_and_list_databases(
                 pool: Backend::Pg(Arc::new(hub)),
                 tunnel,
                 server_version: version,
+                detected,
             },
             databases,
         ));
@@ -436,6 +516,7 @@ pub fn connect_and_list_databases(
             pool: Backend::My(pool),
             tunnel,
             server_version: version,
+            detected,
         },
         databases,
     ))

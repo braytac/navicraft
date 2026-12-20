@@ -4,6 +4,7 @@
 mod cli;
 mod cnx;
 mod db;
+mod detect;
 mod settings;
 mod startup;
 mod fileio;

@@ -69,8 +69,11 @@ pub struct ConnectionDialog {
     show_ssh_missing: bool,
     /// The system has an `ssh` client (looked up when the dialog opens).
     system_ssh: bool,
+    /// "Automático": the address (host, port, SSH) the remembered server was
+    /// detected at; changing it forgets the server so it is detected again.
+    detected_at: Option<String>,
     key_picker_dir: PathBuf,
-    test_rx: Option<Receiver<Result<String, db::TestFailure>>>,
+    test_rx: Option<Receiver<Result<db::TestOk, db::TestFailure>>>,
     test_in_progress: bool,
     test_status: Option<Result<String, String>>,
     /// Outcome of the last connection test, drawn on the diagrams.
@@ -91,7 +94,8 @@ impl ConnectionDialog {
         }
         let ssh_config_hosts = ssh::parse_ssh_config();
         let ssh_keys = ssh::list_ssh_private_keys();
-        let port_text = initial.port.to_string();
+        // Port 0 ("Automático" without a port): the field stays empty.
+        let port_text = if initial.port == 0 { String::new() } else { initial.port.to_string() };
         let ssh_port_text = initial.ssh.port.to_string();
         let timeout_text = initial.timeout_secs.to_string();
         let keepalive_text = initial.keepalive_secs.to_string();
@@ -117,6 +121,7 @@ impl ConnectionDialog {
             show_key_picker: false,
             show_ssh_missing,
             system_ssh,
+            detected_at: None,
             key_picker_dir,
             test_rx: None,
             test_in_progress: false,
@@ -124,8 +129,11 @@ impl ConnectionDialog {
             test_outcome: None,
             file_rx: None,
         };
-        if dlg.draft.is_postgres() {
+        if dlg.draft.engine != DbEngine::Auto && dlg.draft.is_postgres() {
             dlg.draft.engine = DbEngine::Postgres;
+        }
+        if dlg.draft.engine == DbEngine::Auto && dlg.draft.server_kind != ServerKind::Unknown {
+            dlg.detected_at = Some(dlg.target_key());
         }
         dlg.refresh_known_host();
         dlg
@@ -161,9 +169,42 @@ impl ConnectionDialog {
         self.refresh_known_host();
     }
 
+    /// Address the server is reached at (for "Automático").
+    fn target_key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}:{}",
+            self.draft.host.trim(),
+            self.port_text.trim(),
+            self.draft.ssh.enabled,
+            self.draft.ssh.host.trim(),
+            self.ssh_port_text.trim()
+        )
+    }
+
+    /// Engine the form is about: the chosen one, or in "Automático" the one
+    /// detected (Auto while still unknown).
+    fn form_engine(&self) -> DbEngine {
+        if self.draft.engine != DbEngine::Auto {
+            return self.draft.engine;
+        }
+        match self.draft.server_kind {
+            ServerKind::Postgres => DbEngine::Postgres,
+            ServerKind::SqlServer => DbEngine::SqlServer,
+            ServerKind::MySql | ServerKind::MariaDb => DbEngine::MySql,
+            ServerKind::Unknown => DbEngine::Auto,
+        }
+    }
+
     fn sync_numeric_fields(&mut self) {
         if let Ok(p) = self.port_text.trim().parse::<u16>() {
             self.draft.port = p;
+        } else if self.draft.engine == DbEngine::Auto && self.port_text.trim().is_empty() {
+            self.draft.port = 0;
+        }
+        // "Automático" pointed somewhere else: the server is detected again.
+        if self.draft.engine == DbEngine::Auto && self.detected_at.as_deref() != Some(self.target_key().as_str()) {
+            self.draft.server_kind = ServerKind::Unknown;
+            self.detected_at = None;
         }
         if let Ok(p) = self.ssh_port_text.trim().parse::<u16>() {
             self.draft.ssh.port = p;
@@ -234,15 +275,29 @@ impl ConnectionDialog {
                 });
                 self.test_status = Some(match res.map_err(|f| f.msg) {
                     Ok(ok) => {
-                        // Remember which server family answered (MySQL / MariaDB).
-                        self.draft.server_kind = ServerKind::from_version(&ok);
-                        if self.draft.server_kind == ServerKind::Postgres {
-                            self.draft.engine = DbEngine::Postgres;
+                        // Remember which server family answered (MySQL / MariaDB...).
+                        let from_ver = ServerKind::from_version(&ok.msg);
+                        let mut msg = ok.msg;
+                        if let Some((kind, port)) = ok.detected {
+                            self.draft.server_kind = if from_ver != ServerKind::Unknown { from_ver } else { kind };
+                            if self.port_text.trim().is_empty() {
+                                self.port_text = port.to_string();
+                                self.draft.port = port;
+                            }
+                            self.detected_at = Some(self.target_key());
+                            msg = tf!("Detectado: {} · {}", self.draft.server_kind.label(), msg);
+                        } else {
+                            self.draft.server_kind = from_ver;
                         }
-                        if self.draft.server_kind == ServerKind::SqlServer {
-                            self.draft.engine = DbEngine::SqlServer;
+                        if self.draft.engine != DbEngine::Auto {
+                            if self.draft.server_kind == ServerKind::Postgres {
+                                self.draft.engine = DbEngine::Postgres;
+                            }
+                            if self.draft.server_kind == ServerKind::SqlServer {
+                                self.draft.engine = DbEngine::SqlServer;
+                            }
                         }
-                        Ok(ok)
+                        Ok(msg)
                     }
                     Err(err) => {
                         if let Some(detail) = ssh::strip_auth_required_prefix(&err) {
@@ -484,37 +539,64 @@ impl ConnectionDialog {
                 ui.end_row();
 
                 ui.label(tr("Tipo de servidor:"));
-                let before = self.draft.engine;
-                ComboBox::from_id_salt("engine_combo")
-                    .selected_text(match self.draft.engine {
-                        DbEngine::MySql => tr("MySQL / MariaDB"),
-                        DbEngine::Postgres => "PostgreSQL",
-                        DbEngine::SqlServer => "SQL Server",
-                    })
-                    .width(190.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.draft.engine, DbEngine::MySql, tr("MySQL / MariaDB"));
-                        ui.selectable_value(&mut self.draft.engine, DbEngine::Postgres, "PostgreSQL");
-                        ui.selectable_value(&mut self.draft.engine, DbEngine::SqlServer, "SQL Server");
-                    });
-                if before != self.draft.engine {
-                    self.draft.server_kind = ServerKind::Unknown;
-                    // The usual port of the new engine, unless the user typed another one.
+                // (engine, server family) of each choice; MySQL and MariaDB share the engine.
+                let choices: [(&str, DbEngine, ServerKind); 5] = [
+                    (tr("Automático (detectar)"), DbEngine::Auto, ServerKind::Unknown),
+                    ("MySQL", DbEngine::MySql, ServerKind::MySql),
+                    ("MariaDB", DbEngine::MySql, ServerKind::MariaDb),
+                    ("PostgreSQL", DbEngine::Postgres, ServerKind::Postgres),
+                    ("SQL Server", DbEngine::SqlServer, ServerKind::SqlServer),
+                ];
+                let current = match self.draft.engine {
+                    DbEngine::Auto => 0,
+                    DbEngine::MySql if self.draft.server_kind == ServerKind::MariaDb => 2,
+                    DbEngine::MySql => 1,
+                    DbEngine::Postgres => 3,
+                    DbEngine::SqlServer => 4,
+                };
+                let shown = if current == 0 && self.draft.server_kind != ServerKind::Unknown {
+                    tf!("Automático ({})", self.draft.server_kind.label())
+                } else {
+                    choices[current].0.to_string()
+                };
+                let mut picked = current;
+                ui.horizontal(|ui| {
+                    ComboBox::from_id_salt("engine_combo")
+                        .selected_text(shown)
+                        .width(190.0)
+                        .show_ui(ui, |ui| {
+                            for (i, (label, _, _)) in choices.iter().enumerate() {
+                                ui.selectable_value(&mut picked, i, *label);
+                            }
+                        });
+                    if self.draft.engine == DbEngine::Auto {
+                        ui.label(RichText::new(tr("se detecta al conectar")).small().color(theme::TEXT_MUTED()))
+                            .on_hover_text(tr("navicraft pregunta al servidor qué es (sin usar la contraseña) la primera vez que se conecta o al pulsar «Prueba de conexión», y lo recuerda. Sin puerto prueba los estándar: 3306, 5432 y 1433."));
+                    }
+                });
+                if picked != current {
+                    let (_, engine, kind) = choices[picked];
+                    self.draft.engine = engine;
+                    self.draft.server_kind = kind;
+                    self.detected_at = None;
+                    // The usual port of the new choice, unless the user typed another one.
                     let usual = matches!(self.port_text.trim(), "" | "3306" | "5432" | "1433");
                     if usual {
-                        self.port_text = match self.draft.engine {
+                        self.port_text = match engine {
                             DbEngine::Postgres => "5432",
                             DbEngine::MySql => "3306",
                             DbEngine::SqlServer => "1433",
+                            DbEngine::Auto => "",
                         }
                         .into();
                     }
                     let user = self.draft.username.trim();
                     if matches!(user, "" | "root" | "postgres" | "sa") {
-                        self.draft.username = match self.draft.engine {
+                        self.draft.username = match engine {
                             DbEngine::Postgres => "postgres",
                             DbEngine::MySql => "root",
                             DbEngine::SqlServer => "sa",
+                            DbEngine::Auto => "",
                         }
                         .into();
                     }
@@ -522,9 +604,10 @@ impl ConnectionDialog {
                 ui.end_row();
 
                 ui.label(tr("Host:"));
-                let host_hint = if self.draft.engine == DbEngine::SqlServer { "servidor\\INSTANCIA" } else { "localhost" };
+                let ms = self.form_engine() == DbEngine::SqlServer;
+                let host_hint = if ms { "servidor\\INSTANCIA" } else { "localhost" };
                 ui.add(egui::TextEdit::singleline(&mut self.draft.host).desired_width(335.0).hint_text(theme::hint(host_hint)))
-                    .on_hover_text(if self.draft.engine == DbEngine::SqlServer {
+                    .on_hover_text(if ms {
                         tr("SQL Server: nombre o IP; una instancia con nombre se escribe servidor\\INSTANCIA (se busca con SQL Server Browser si el puerto es 1433). Usuario vacío = autenticación de Windows (solo en Windows).")
                     } else {
                         tr("Nombre o IP del servidor.")
@@ -532,7 +615,17 @@ impl ConnectionDialog {
                 ui.end_row();
 
                 ui.label(tr("Puerto:"));
-                ui.add(egui::TextEdit::singleline(&mut self.port_text).desired_width(72.0));
+                let auto = self.draft.engine == DbEngine::Auto;
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.port_text)
+                        .desired_width(72.0)
+                        .hint_text(theme::hint(if auto { tr("estándar") } else { "" })),
+                )
+                .on_hover_text(if auto {
+                    tr("Vacío: se prueban los puertos estándar (3306, 5432 y 1433) y se guarda el que responda.")
+                } else {
+                    tr("Puerto del servidor.")
+                });
                 ui.end_row();
 
                 ui.label(tr("Nombre de usuario:"));
@@ -551,12 +644,18 @@ impl ConnectionDialog {
                 ui.checkbox(&mut self.draft.save_password, tr("Guardar contraseña"));
                 ui.end_row();
 
-                if matches!(self.draft.engine, DbEngine::Postgres | DbEngine::SqlServer) {
+                let fe = self.form_engine();
+                if matches!(fe, DbEngine::Postgres | DbEngine::SqlServer | DbEngine::Auto) {
                     ui.label(tr("Base de datos inicial:"));
+                    let hint = match fe {
+                        DbEngine::SqlServer => "master".to_string(),
+                        DbEngine::Postgres => "postgres".to_string(),
+                        _ => tr("(solo PostgreSQL y SQL Server)").to_string(),
+                    };
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.initial_db)
                             .desired_width(190.0)
-                            .hint_text(theme::hint(if self.draft.engine == DbEngine::SqlServer { "master" } else { "postgres" })),
+                            .hint_text(theme::hint(&hint)),
                     );
                     ui.end_row();
                 }
@@ -842,7 +941,7 @@ impl ConnectionDialog {
 
     fn ui_advanced_tab(&mut self, ui: &mut egui::Ui) {
         ui.add_space(6.0);
-        let pg = self.draft.engine == DbEngine::Postgres;
+        let pg = self.form_engine() == DbEngine::Postgres;
         // A check box and, beside it, the value it turns on.
         fn check_value(ui: &mut egui::Ui, on: &mut bool, label: &str, text: &mut String, width: f32) {
             ui.checkbox(on, label);
@@ -934,7 +1033,7 @@ impl ConnectionDialog {
 
     fn ui_ssl_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.add_space(8.0);
-        if self.draft.engine == DbEngine::Postgres {
+        if self.form_engine() == DbEngine::Postgres {
             ui.label(
                 RichText::new(tr("Para PostgreSQL la conexión directa se realiza sin SSL; use la pestaña SSH para cifrarla con un túnel."))
                     .size(12.0)
