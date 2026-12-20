@@ -1,34 +1,43 @@
-## Novedades de la versión 0.4.4 · What's new in 0.4.4
+## Novedades de la versión 0.4.5 · What's new in 0.4.5
 
-### Windows: ventana oscura y «fantasma» en máquinas virtuales — corrección
-- **Antes:** en Windows con controlador OpenGL de Mesa (invitados de VirtualBox o VMware, algunos escritorios remotos) toda la ventana se dibujaba a media luminosidad, con el texto «fantasma», como si el programa estuviera bloqueado. En realidad respondía: solo se veía mal.
-- **Causa:** Mesa informa que soporta texturas sRGB, pero las lee mal, y los colores sólidos salían a la mitad de su valor.
-- **Ahora:** en Windows se ocultan por defecto las extensiones sRGB del controlador (equivale a `MESA_EXTENSION_OVERRIDE`), y la ventana se ve normal. En Linux y macOS no cambia nada.
+### SQL Server — nuevo motor
+- navicraft ya se conecta a **Microsoft SQL Server** (protocolo TDS, en Rust puro, sin controladores ni programas externos).
+- Bases de datos, esquemas, tablas, vistas, procedimientos, funciones y triggers; edición en la cuadrícula de datos, consultas, estructura de la tabla con su DDL, crear / renombrar / copiar tablas y bases de datos, y mantenimiento (estadísticas, CHECKTABLE, reconstrucción de índices).
+- **Volcado SQL propio**: lotes `GO`, `IDENTITY_INSERT`, literales binarios y de fecha ISO, y claves foráneas y triggers después de los datos.
+- Importa conexiones `.ncx` de tipo SQLSERVER / MSSQL.
+- Limitación: la transferencia de datos entre servidores aún no admite SQL Server; el programa lo avisa y sugiere exportar / importar o usar un volcado.
+- Nota técnica: `CREATE VIEW / PROCEDURE / FUNCTION / TRIGGER` se ejecutan como lotes simples, porque `sp_executesql` los rechaza.
 
-### Túnel SSH con clave privada y passphrase (Windows) — corrección
-- **Antes:** con método «clave pública», clave privada con passphrase y la passphrase correcta, el túnel terminaba con *«Tiempo de espera agotado al abrir el túnel SSH.»*, mientras que en Linux, con la misma configuración, funcionaba.
-- **Causas** (ambas del cliente OpenSSH 8.1 que trae Windows 10): trata el dispositivo `NUL` como una terminal, así que no usaba el ayudante de passphrase (`SSH_ASKPASS`) y la esperaba en una consola oculta; y espera el `ConnectTimeout` completo antes de conectar, aunque el servidor responda al instante.
-- **Ahora:** en Windows ssh arranca con una entrada que no es terminal y sin `ConnectTimeout` (el límite de espera lo impone navicraft). El túnel abre en menos de un segundo.
-- **Aviso inmediato:** antes de abrir el túnel se revisa la clave privada. Si está cifrada (formato PEM antiguo, PKCS#8 u OpenSSH) y no se escribió la passphrase, o si el archivo no existe, el mensaje lo dice al instante: *«La clave privada está protegida con passphrase y no se indicó ninguna. Escríbela en la pestaña SSH»*.
-- Si aun así se agota el tiempo, el mensaje incluye lo que respondió ssh, para ver dónde se quedó.
+### Detección automática del tipo de servidor
+- El tipo de servidor «**Automático (detectar)**» es ahora el valor por defecto de las conexiones nuevas: navicraft pregunta al servidor qué es **antes de iniciar sesión** (sin usar la contraseña) y reconoce MySQL, MariaDB, PostgreSQL y SQL Server.
+- Con el puerto vacío prueba los estándar (3306, 5432, 1433) y guarda el que responde.
+- El resultado se recuerda, se muestra con su icono y se vuelve a detectar si cambian el servidor, el puerto o el túnel. Funciona a través de túneles SSH y proxies; un host `servidor\INSTANCIA` se toma como SQL Server.
+- MySQL y MariaDB aparecen por separado en la lista de tipos y en *Archivo → Nueva conexión*.
+- **Corrección:** un nombre de host con varias direcciones (`localhost` → `::1`, `127.0.0.1`) fallaba si el servidor escuchaba solo en una de ellas, porque el controlador de MySQL probaba solo la primera. Ahora se usa la dirección que responde.
 
-### Nuevas opciones de línea de comandos
-Todas son opcionales: sin ellas navicraft se comporta como siempre. Sirven para resolver problemas gráficos en otra máquina o plataforma sin esperar una nueva versión.
-- **`--help`** / **`-h`**: lista todas las opciones con una breve descripción de qué hace cada una y en qué casos puede ayudar (en español o en inglés según el idioma). Escribe en la consola desde la que se lanzó o, si se inició desde el Explorador, en un cuadro de diálogo.
-- **`--version`** / **`-V`**: muestra la versión.
-- **`--srgb auto|hide|keep`**: qué hacer con las extensiones sRGB de Mesa. `auto` (por defecto) las oculta solo en Windows; `hide` las oculta en cualquier plataforma (ventana oscura o con texto fantasma); `keep` nunca las toca.
-- **`--mesa-extensions LISTA`**: valor directo de `MESA_EXTENSION_OVERRIDE`, para controladores donde fallan otras extensiones.
-- **`--dithering on|off`**: tramado de los colores finales (por defecto `on`); `off` si los degradados se ven con ruido.
-- **`--vsync on|off`**: espera al refresco de la pantalla (por defecto `off`); `on` si se ven cortes en la imagen.
-- **`--hw-accel required|preferred|off`**: uso de la tarjeta gráfica al crear el contexto OpenGL (por defecto `preferred`); `off` pide un renderizador por software si el controlador de video está dañado.
-- Cada arranque anota en `startup.log` las opciones usadas, y un valor no válido se ignora con un aviso allí.
+### SSH: cliente propio y proxies HTTP / SOCKS5
+- **Cliente SSH integrado**: igual en Linux, macOS y Windows, sin programas externos. Usa el agente SSH, la clave elegida o las de `~/.ssh`; la passphrase nunca se escribe en disco. `known_hosts` se lee y actualiza sin `ssh-keygen` ni `ssh-keyscan`.
+- **Cliente por conexión**: el OpenSSH del sistema (por defecto si está instalado, con todas las opciones de `~/.ssh/config`) o el integrado. Si no hay OpenSSH, su opción aparece deshabilitada y las conexiones que lo usaban pasan al integrado con un aviso.
+- **Proxy HTTP (CONNECT) y SOCKS5** por conexión (pestaña *HTTP*). Con el túnel SSH activo, el proxy lleva hasta el servidor SSH.
+
+### PostgreSQL: volcado SQL propio
+- Antes usaba el volcado genérico; ahora genera `CREATE SCHEMA`, columnas de identidad reales (`ALWAYS` / `BY DEFAULT`, con `OVERRIDING SYSTEM VALUE`), secuencias de columnas `serial` avanzadas con `setval`, `money` como `numeric` y claves foráneas después de los datos. El volcado se recarga sin errores, incluso dos veces.
+
+### Interfaz
+- **Panel doble (F3):** cada panel tiene sus propias pestañas y lo que se abre va al panel activo (clic en un panel o F6 para cambiar; F3 cierra el otro). Los atajos del editor actúan solo en el panel activo.
+- **Tab / Shift+Tab** sangran o quitan sangría a las líneas seleccionadas en los editores de SQL, objetos y triggers, en lugar de reemplazar la selección.
+- **Botón sol / luna** en la barra para cambiar entre tema claro y oscuro, y **deslizador de escala** en la barra de estado; ambos se guardan. El avatar de perfil desaparece.
+- Sin conexión abierta, los botones de la barra y sus atajos (Ctrl+Q, F3, F6) quedan deshabilitados; F3 sigue pudiendo cerrar el panel doble.
+- Al cerrar una conexión o eliminar una base de datos se cierran sus pestañas en ambos paneles.
 
 ---
 
-- **Windows, dim and "ghosted" window (virtual machines): fixed.** On Windows with a Mesa OpenGL driver (VirtualBox / VMware guests, some remote desktops) the whole window was drawn at half brightness, as if locked. Mesa reports sRGB texture support but samples those textures wrongly; the sRGB extensions are now hidden by default on Windows. Linux and macOS are unchanged.
-- **SSH tunnel with a private key and passphrase on Windows: fixed.** It ended with *"Timed out opening the SSH tunnel"* even with the right passphrase. The OpenSSH 8.1 of Windows 10 treats `NUL` as a terminal (it skipped the passphrase helper and waited on a hidden console) and waits the whole `ConnectTimeout` before connecting; both are worked around, and the tunnel now opens in under a second.
-- **Passphrase warning:** the private key is checked before the tunnel starts; an encrypted key with no passphrase, or a missing file, is reported at once. On a timeout the message now includes what ssh said.
-- **New command-line options (all optional):** `--help`, `--version`, `--srgb auto|hide|keep`, `--mesa-extensions LIST`, `--dithering on|off`, `--vsync on|off`, `--hw-accel required|preferred|off`. `navicraft --help` explains what each does and when it can help.
+- **SQL Server (new engine):** pure-Rust TDS driver. Databases, schemas, tables, views, procedures, functions and triggers; grid editing, queries, table structure with DDL, create / rename / copy, and maintenance (statistics, CHECKTABLE, index rebuild). Dedicated SQL dump (`GO` batches, `IDENTITY_INSERT`, foreign keys and triggers after the data). `.ncx` import of SQLSERVER / MSSQL connections. Data transfer between servers does not support SQL Server yet.
+- **Automatic server detection:** the default for new connections. The server is identified by its protocol before logging in (no password used) as MySQL, MariaDB, PostgreSQL or SQL Server; with an empty port 3306, 5432 and 1433 are tried. Remembered, re-detected when host, port or tunnel change, and it works through SSH tunnels and proxies. MySQL and MariaDB are listed apart.
+- **Fix:** a host name with several addresses (`localhost` → `::1`, `127.0.0.1`) failed when the server listened on only one of them; the address that answers is now used.
+- **Built-in SSH client and proxies:** same on every system, no external program, passphrase never written to disk. Choose per connection between the system OpenSSH and the built-in client. HTTP (CONNECT) and SOCKS5 proxy per connection.
+- **PostgreSQL SQL dump:** dedicated, with `CREATE SCHEMA`, real identity columns, sequences advanced with `setval` and foreign keys after the data; it reloads cleanly, twice.
+- **Interface:** tabs per panel in the double panel (F3), Tab / Shift+Tab indent in the editors, sun / moon theme toggle and scale slider (both saved), toolbar and shortcuts disabled without a connection, and a closed connection or dropped database closes its tabs in both panels.
 
 ---
 
