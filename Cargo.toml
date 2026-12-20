@@ -19,7 +19,7 @@ rust_xlsxwriter = "0.106"
 aes = "0.8"
 arboard = { version = "3", default-features = false }
 # Built-in SSH client and proxy tunnel (no external `ssh` needed, same on every system).
-russh = { version = "0.63", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "0.65", default-features = false, features = ["ring", "rsa"] }
 tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
 # Microsoft SQL Server (TDS, pure Rust). native-tls as the MySQL driver: the
 # system's TLS (OpenSSL / Schannel / Security.framework). Windows
