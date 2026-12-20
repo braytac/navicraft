@@ -44,8 +44,9 @@
 ### Paquetes · Packages
 
 - **Ubuntu 22.04+** (glibc 2.35+): `…-x86_64-ubuntu22.04.AppImage`
+- **Ubuntu 22.04+ ARM64** (Raspberry Pi 4/5, servidores ARM): `…-aarch64-ubuntu22.04.AppImage`
 - **Arch Linux**: `…-x86_64-archlinux.AppImage` · AUR: `yay -S navicraft-bin`
 - **Windows 10/11 (64-bit)**, portable: `…-windows-x64-portable.zip`
-- **macOS** (Apple Silicon): `….dmg` (not signed by Apple: the first time, right click → Open)
+- **macOS** (Apple Silicon): `….dmg` · **macOS** (Intel): `…-intel.dmg` (not signed by Apple: the first time, right click → Open)
 
 Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`

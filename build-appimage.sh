@@ -3,9 +3,16 @@ set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 APPIMAGE_DIR="${APP_DIR}/target/AppDir"
-OUTPUT="${APPIMAGE_OUTPUT:-${APP_DIR}/navicraft-x86_64.AppImage}"
-TOOL="${APPIMAGETOOL:-${APP_DIR}/tools/appimagetool-x86_64.AppImage}"
-TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+# Architecture of the AppImage: that of the machine (x86_64, aarch64), or ARCH=... to force it.
+ARCH="${ARCH:-$(uname -m)}"
+case "${ARCH}" in
+    x86_64|aarch64) ;;
+    arm64) ARCH=aarch64 ;;
+    *) echo "Arquitectura no soportada: ${ARCH}" >&2; exit 1 ;;
+esac
+OUTPUT="${APPIMAGE_OUTPUT:-${APP_DIR}/navicraft-${ARCH}.AppImage}"
+TOOL="${APPIMAGETOOL:-${APP_DIR}/tools/appimagetool-${ARCH}.AppImage}"
+TOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${ARCH}.AppImage"
 
 # 1) Optimised build of the program
 echo ">> Compilando navicraft (release)..."
@@ -48,6 +55,6 @@ if [ ! -x "${TOOL}" ]; then
     exit 1
 fi
 
-ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "${TOOL}" "${APPIMAGE_DIR}" "${OUTPUT}"
+ARCH="${ARCH}" APPIMAGE_EXTRACT_AND_RUN=1 "${TOOL}" "${APPIMAGE_DIR}" "${OUTPUT}"
 chmod +x "${OUTPUT}"
 ls -lh "${OUTPUT}"

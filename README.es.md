@@ -112,9 +112,11 @@ Cada versión publicada en [Releases](https://github.com/braytac/navicraft/relea
 | Sistema | Archivo |
 |---|---|
 | Ubuntu 22.04 o posterior (y distribuciones con glibc 2.35 o superior) | `navicraft-<versión>-x86_64-ubuntu22.04.AppImage` |
+| Ubuntu 22.04 o posterior, ARM64 (Raspberry Pi 4/5, servidores ARM) | `navicraft-<versión>-aarch64-ubuntu22.04.AppImage` |
 | Arch Linux (y distribuciones con glibc reciente) | `navicraft-<versión>-x86_64-archlinux.AppImage` |
 | Windows 10/11 (64 bits), portable | `navicraft-<versión>-windows-x64-portable.zip` |
-| macOS | `navicraft-<versión>.dmg` |
+| macOS (Apple Silicon) | `navicraft-<versión>.dmg` |
+| macOS (Intel) | `navicraft-<versión>-intel.dmg` |
 
 En Linux: `chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage`.
 

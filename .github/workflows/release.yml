@@ -60,6 +60,41 @@ jobs:
           fail_on_unmatched_files: true
           files: navicraft-${{ env.VERSION }}-x86_64-ubuntu22.04.AppImage
 
+  linux-ubuntu-arm:
+    name: Linux ARM64 Ubuntu 22.04
+    runs-on: ubuntu-22.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from tag
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-3-dev libssl-dev libxkbcommon-dev \
+            desktop-file-utils file curl
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build (release)
+        run: cargo build --release --locked
+
+      - name: Build AppImage
+        env:
+          APPIMAGE_OUTPUT: ${{ github.workspace }}/navicraft-${{ env.VERSION }}-aarch64-ubuntu22.04.AppImage
+        run: ./build-appimage.sh
+
+      - name: Upload to release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Release ${{ env.VERSION }}
+          body_path: .github/release-notes.md
+          fail_on_unmatched_files: true
+          files: navicraft-${{ env.VERSION }}-aarch64-ubuntu22.04.AppImage
+
   linux-arch:
     name: Linux Arch Linux
     runs-on: ubuntu-22.04
@@ -132,8 +167,19 @@ jobs:
           files: navicraft-${{ env.VERSION }}-windows-x64-portable.zip
 
   macos:
-    name: macOS
+    name: macOS ${{ matrix.label }}
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Apple Silicon keeps its historical name (navicraft-<version>.dmg).
+          - label: Apple Silicon
+            target: aarch64-apple-darwin
+            suffix: ""
+          - label: Intel
+            target: x86_64-apple-darwin
+            suffix: "-intel"
     steps:
       - uses: actions/checkout@v4
 
@@ -141,16 +187,18 @@ jobs:
         run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Build (release)
-        run: cargo build --release --locked
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Build .app and .dmg
         run: |
           set -euo pipefail
           APP=dmg/navicraft.app
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          cp target/release/navicraft "$APP/Contents/MacOS/navicraft"
+          cp "target/${{ matrix.target }}/release/navicraft" "$APP/Contents/MacOS/navicraft"
 
           ICONSET=navicraft.iconset
           mkdir -p "$ICONSET"
@@ -186,11 +234,11 @@ jobs:
 
           for i in 1 2 3; do
             hdiutil create -volname "navicraft ${VERSION}" -srcfolder dmg -ov -format UDZO \
-              "navicraft-${VERSION}.dmg" && break
+              "navicraft-${VERSION}${{ matrix.suffix }}.dmg" && break
             echo "hdiutil falló (intento $i), reintentando..."
             sleep 5
           done
-          ls -lh "navicraft-${VERSION}.dmg"
+          ls -lh "navicraft-${VERSION}${{ matrix.suffix }}.dmg"
 
       - name: Upload to release
         uses: softprops/action-gh-release@v2
@@ -199,4 +247,4 @@ jobs:
           name: Release ${{ env.VERSION }}
           body_path: .github/release-notes.md
           fail_on_unmatched_files: true
-          files: navicraft-${{ env.VERSION }}.dmg
+          files: navicraft-${{ env.VERSION }}${{ matrix.suffix }}.dmg
