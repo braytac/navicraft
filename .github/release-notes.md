@@ -26,7 +26,7 @@
 ### Interfaz
 - **Panel doble (F3):** cada panel tiene sus propias pestañas y lo que se abre va al panel activo (clic en un panel o F6 para cambiar; F3 cierra el otro). Los atajos del editor actúan solo en el panel activo.
 - **Tab / Shift+Tab** sangran o quitan sangría a las líneas seleccionadas en los editores de SQL, objetos y triggers, en lugar de reemplazar la selección.
-- **Botón sol / luna** en la barra para cambiar entre tema claro y oscuro, y **deslizador de escala** en la barra de estado; ambos se guardan. El avatar de perfil desaparece.
+- **Botón sol / luna** en la barra para cambiar entre tema claro y oscuro, y **deslizador de escala** (100 % a 175 %, de 5 en 5 %, también con la rueda del ratón) en la barra de estado; ambos se guardan. El avatar de perfil desaparece.
 - Sin conexión abierta, los botones de la barra y sus atajos (Ctrl+Q, F3, F6) quedan deshabilitados; F3 sigue pudiendo cerrar el panel doble.
 - Al cerrar una conexión o eliminar una base de datos se cierran sus pestañas en ambos paneles.
 
@@ -37,7 +37,7 @@
 - **Fix:** a host name with several addresses (`localhost` → `::1`, `127.0.0.1`) failed when the server listened on only one of them; the address that answers is now used.
 - **Built-in SSH client and proxies:** same on every system, no external program, passphrase never written to disk. Choose per connection between the system OpenSSH and the built-in client. HTTP (CONNECT) and SOCKS5 proxy per connection.
 - **PostgreSQL SQL dump:** dedicated, with `CREATE SCHEMA`, real identity columns, sequences advanced with `setval` and foreign keys after the data; it reloads cleanly, twice.
-- **Interface:** tabs per panel in the double panel (F3), Tab / Shift+Tab indent in the editors, sun / moon theme toggle and scale slider (both saved), toolbar and shortcuts disabled without a connection, and a closed connection or dropped database closes its tabs in both panels.
+- **Interface:** tabs per panel in the double panel (F3), Tab / Shift+Tab indent in the editors, sun / moon theme toggle and scale slider (100 % to 175 %, in steps of 5 %, also with the mouse wheel; both saved), toolbar and shortcuts disabled without a connection, and a closed connection or dropped database closes its tabs in both panels.
 
 ---
 

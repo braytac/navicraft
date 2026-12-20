@@ -39,7 +39,7 @@ Connect to SQL Server, browse its schemas and tables, and see the generated T-SQ
 ![SQL Server: tables and DDL](shots/anim/sqlserver-en.gif)
 
 ### Built-in SSH tunnel
-Reach a database through a bastion host with the built-in SSH client: trust the host key (*Trust host*), test the connection and open it, with no external `ssh`.
+Reach a database through a bastion host. navicraft supports both the system's OpenSSH and its own built-in SSH client: it detects whether `ssh` is installed and, if so, uses it by default (recommended, as it honours `~/.ssh/config`); you can always switch a connection to the built-in client, which needs no external program. The animation uses the built-in one: trust the host key (*Trust host*), test the connection and open it.
 
 ![Connection through an SSH tunnel](shots/anim/ssh-en.gif)
 

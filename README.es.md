@@ -37,7 +37,7 @@ Conexión a SQL Server, recorrido de sus esquemas y tablas, y el DDL T-SQL gener
 ![SQL Server: tablas y DDL](shots/anim/sqlserver-es.gif)
 
 ### Túnel SSH integrado
-Acceso a una base de datos a través de un bastión con el cliente SSH integrado: confiar en el host (*Confiar host*), probar la conexión y abrirla, sin `ssh` externo.
+Acceso a una base de datos a través de un bastión. navicraft admite tanto el OpenSSH del sistema como su propio cliente SSH integrado: detecta si `ssh` está instalado y, de ser así, lo usa por defecto (es lo recomendado, porque respeta `~/.ssh/config`); siempre se puede cambiar una conexión al cliente integrado, que no necesita ningún programa externo. La animación usa el integrado: confiar en el host (*Confiar host*), probar la conexión y abrirla.
 
 ![Conexión mediante túnel SSH](shots/anim/ssh-es.gif)
 
