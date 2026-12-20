@@ -3,7 +3,7 @@ use crate::i18n::tr;
 use crate::tf;
 use crate::db;
 use crate::icons;
-use crate::models::{ConnectionConfig, DbEngine, ServerKind, SshAuthMethod, SslMode};
+use crate::models::{ConnectionConfig, DbEngine, ProxyKind, ServerKind, SshAuthMethod, SshClient, SslMode};
 use crate::ssh::{self, KnownHostStatus, SshHostEntry};
 use crate::ui::theme;
 use egui::{Align, Color32, ComboBox, Frame, Layout, Margin, RichText, Rounding, Stroke, Vec2};
@@ -64,6 +64,11 @@ pub struct ConnectionDialog {
     known_host_checked_for: String,
     known_host_status: KnownHostStatus,
     show_key_picker: bool,
+    /// Alert: the connection used the system's ssh client and there is none
+    /// (it was switched to the built-in client).
+    show_ssh_missing: bool,
+    /// The system has an `ssh` client (looked up when the dialog opens).
+    system_ssh: bool,
     key_picker_dir: PathBuf,
     test_rx: Option<Receiver<Result<String, db::TestFailure>>>,
     test_in_progress: bool,
@@ -75,7 +80,15 @@ pub struct ConnectionDialog {
 }
 
 impl ConnectionDialog {
-    pub fn new(initial: ConnectionConfig, is_edit: bool) -> Self {
+    pub fn new(mut initial: ConnectionConfig, is_edit: bool) -> Self {
+        let system_ssh = ssh::system_ssh_path().is_some();
+        // Without ssh on this system only the built-in client can work: a
+        // connection set to OpenSSH moves to it (and says so if it uses the tunnel).
+        let mut show_ssh_missing = false;
+        if !system_ssh && initial.ssh.client == SshClient::OpenSsh {
+            initial.ssh.client = SshClient::Builtin;
+            show_ssh_missing = initial.ssh.enabled;
+        }
         let ssh_config_hosts = ssh::parse_ssh_config();
         let ssh_keys = ssh::list_ssh_private_keys();
         let port_text = initial.port.to_string();
@@ -102,6 +115,8 @@ impl ConnectionDialog {
             known_host_checked_for: String::new(),
             known_host_status: KnownHostStatus::NotTrusted,
             show_key_picker: false,
+            show_ssh_missing,
+            system_ssh,
             key_picker_dir,
             test_rx: None,
             test_in_progress: false,
@@ -405,6 +420,9 @@ impl ConnectionDialog {
         if self.show_key_picker {
             self.ui_key_picker_modal(ctx);
         }
+        if self.show_ssh_missing {
+            self.ui_ssh_missing_alert(ctx);
+        }
 
         outcome
     }
@@ -615,6 +633,38 @@ impl ConnectionDialog {
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
+                    ui.label(tr("Cliente SSH:"));
+                    ui.horizontal(|ui| {
+                        ComboBox::from_id_salt("ssh_client_kind")
+                            .selected_text(self.draft.ssh.client.label())
+                            .width(190.0)
+                            .show_ui(ui, |ui| {
+                                for c in SshClient::ALL {
+                                    // The system's ssh is listed but cannot be chosen when it is not installed.
+                                    if c == SshClient::OpenSsh && !self.system_ssh {
+                                        ui.add_enabled(
+                                            false,
+                                            egui::SelectableLabel::new(false, tr("OpenSSH del sistema (no instalado)")),
+                                        )
+                                        .on_disabled_hover_text(tr("No se encontró el cliente ssh en este equipo: instálalo para poder elegirlo."));
+                                        continue;
+                                    }
+                                    ui.selectable_value(&mut self.draft.ssh.client, c, c.label());
+                                }
+                            });
+                        let tip = match self.draft.ssh.client {
+                            SshClient::Builtin => tr("Cliente SSH dentro de navicraft: igual en Linux, macOS y Windows, sin programas externos; la passphrase nunca se escribe en disco. Usa el agente SSH, la clave elegida o las de ~/.ssh, y puede pasar por el proxy de la pestaña HTTP."),
+                            SshClient::OpenSsh => tr("Ejecuta «ssh -L» del sistema: aplica todas las opciones de ~/.ssh/config (ProxyJump, Match...). En Windows requiere el Cliente OpenSSH instalado."),
+                        };
+                        // Drawn "i" in a circle (the font has no ⓘ glyph).
+                        let (r, resp) = ui.allocate_exact_size(Vec2::new(16.0, 16.0), egui::Sense::hover());
+                        let col = if resp.hovered() { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
+                        ui.painter().circle_stroke(r.center(), 6.5, egui::Stroke::new(1.2, col));
+                        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "i", egui::FontId::proportional(10.5), col);
+                        resp.on_hover_text(tip);
+                    });
+                    ui.end_row();
+
                     ui.label(tr("Host:"));
                     ui.horizontal(|ui| {
                         let resp = ui.add(
@@ -911,21 +961,107 @@ impl ConnectionDialog {
             });
     }
 
+    /// HTTP / SOCKS5 proxy between navicraft and the server (or the SSH
+    /// server, when the SSH tunnel is on: proxy → SSH → database).
     fn ui_http_tab(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         ui.label(
-            RichText::new(
-                tr("Esta aplicación utiliza conexión directa TCP/SSL o túnel SSH nativo de Linux."),
-            )
-            .color(theme::TEXT_MUTED()),
+            RichText::new(tr("Conecta a través de un proxy HTTP (método CONNECT) o SOCKS5. Con el túnel SSH activo, el proxy lleva hasta el servidor SSH."))
+                .color(theme::TEXT_MUTED()),
         );
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(
-                tr("Para servidores remotos detrás de firewall, activa \"Uso del túnel SSH\" en la pestaña SSH."),
-            )
-            .color(theme::TEXT_MUTED()),
-        );
+        ui.add_space(8.0);
+        let p = &mut self.draft.proxy;
+        egui::Grid::new("proxy_form_grid")
+            .num_columns(2)
+            .spacing([12.0, 8.0])
+            .show(ui, |ui| {
+                ui.label(tr("Tipo de proxy:"));
+                let before = p.kind;
+                ComboBox::from_id_salt("proxy_kind")
+                    .selected_text(p.kind.label())
+                    .width(190.0)
+                    .show_ui(ui, |ui| {
+                        for k in ProxyKind::ALL {
+                            ui.selectable_value(&mut p.kind, k, k.label());
+                        }
+                    });
+                // Usual ports when the user has not typed one.
+                if p.kind != before && matches!(p.port, 0 | 1080 | 3128 | 8080) {
+                    p.port = if p.kind == ProxyKind::Socks5 { 1080 } else { 8080 };
+                }
+                ui.end_row();
+                let on = p.kind != ProxyKind::None;
+                ui.label(tr("Host:"));
+                ui.add_enabled(on, egui::TextEdit::singleline(&mut p.host).desired_width(225.0).hint_text(theme::hint("proxy.empresa.local")));
+                ui.end_row();
+                ui.label(tr("Puerto:"));
+                ui.add_enabled(on, egui::DragValue::new(&mut p.port).range(1..=65535).speed(0.0));
+                ui.end_row();
+                ui.label(tr("Nombre de usuario:"));
+                ui.add_enabled(on, egui::TextEdit::singleline(&mut p.username).desired_width(190.0).hint_text(theme::hint(tr("(opcional)"))));
+                ui.end_row();
+                ui.label(tr("Contraseña:"));
+                ui.add_enabled(on, egui::TextEdit::singleline(&mut p.password).password(true).desired_width(190.0));
+                ui.end_row();
+                ui.label("");
+                ui.add_enabled(on, egui::Checkbox::new(&mut p.save_password, tr("Guardar contraseña")));
+                ui.end_row();
+            });
+        if self.draft.proxy.enabled() && self.draft.ssh.enabled && self.draft.ssh.client == SshClient::OpenSsh {
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new(tr("El proxy necesita el cliente SSH integrado: elígelo en la pestaña SSH (o desactiva el proxy)."))
+                    .color(theme::rgb(180, 100, 18)),
+            );
+        }
+    }
+
+    /// "Cliente SSH no encontrado": the tunnel with the system's OpenSSH needs
+    /// the ssh client installed; the built-in client is offered instead.
+    fn ui_ssh_missing_alert(&mut self, ctx: &egui::Context) {
+        // Dim the dialog behind and keep clicks off it while the alert is up.
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("ssh_missing_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (r, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+                ui.painter().rect_filled(r, 0.0, Color32::from_black_alpha(90));
+            });
+        let mut close = false;
+        egui::Window::new(tr("Cliente SSH no encontrado"))
+            .order(egui::Order::Tooltip)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size(Vec2::new(440.0, 0.0))
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.label(RichText::new("⚠").size(28.0).color(theme::rgb(214, 140, 20)));
+                    ui.vertical(|ui| {
+                        ui.label(
+                            RichText::new(tr("Esta conexión usa el cliente SSH del sistema (ssh), pero no se encontró en este equipo."))
+                                .strong(),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(tr("Se cambió al cliente SSH «Integrado», que viene dentro de navicraft y no necesita programas externos. Se guarda así al pulsar Aceptar en la conexión."));
+                        ui.add_space(6.0);
+                        ui.label(
+                            RichText::new(tf!("Para volver a usar el del sistema: {}", ssh::install_ssh_hint()))
+                                .color(theme::TEXT_MUTED()),
+                        );
+                    });
+                });
+                ui.add_space(10.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.add_sized([90.0, 26.0], egui::Button::new(tr("Aceptar"))).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.show_ssh_missing = false;
+        }
     }
 
     fn ui_key_picker_modal(&mut self, ctx: &egui::Context) {

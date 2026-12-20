@@ -70,6 +70,35 @@ fn command(program: &str) -> Command {
     cmd
 }
 
+/// Path of the system's OpenSSH client (`ssh`, `ssh.exe` on Windows), looked
+/// up in PATH and, on Windows, in the folder where the optional "Cliente
+/// OpenSSH" feature installs it. None when the system has no SSH client.
+pub fn system_ssh_path() -> Option<PathBuf> {
+    let exe = if cfg!(windows) { "ssh.exe" } else { "ssh" };
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    if cfg!(windows) {
+        if let Some(root) = std::env::var_os("SystemRoot") {
+            dirs.push(PathBuf::from(root).join("System32").join("OpenSSH"));
+        }
+    } else {
+        dirs.extend(["/usr/bin", "/bin", "/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
+    }
+    dirs.into_iter().map(|d| d.join(exe)).find(|p| p.is_file())
+}
+
+/// How to install the SSH client on this system (for the "not found" alert).
+pub fn install_ssh_hint() -> &'static str {
+    if cfg!(windows) {
+        tr("Windows: Configuración → Sistema → Características opcionales → Agregar una característica → «Cliente OpenSSH»; luego reinicia navicraft.")
+    } else if cfg!(target_os = "macos") {
+        tr("macOS: el cliente ssh viene con el sistema; si falta, reinstala las herramientas de línea de comandos (xcode-select --install).")
+    } else {
+        tr("Linux: instala el paquete del cliente OpenSSH (openssh-client en Debian/Ubuntu, openssh en Arch/Fedora/openSUSE).")
+    }
+}
+
 /// Message for a tool that could not be started, with a hint when it is missing.
 fn spawn_error(program: &str, e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
@@ -305,6 +334,11 @@ pub fn check_known_host(host: &str, port: u16) -> KnownHostStatus {
         .map(|r| r.hostname)
         .unwrap_or_else(|| host_only.to_string());
 
+    // Read the file ourselves first (hashed entries too): no `ssh-keygen` needed.
+    if let Some(kind) = crate::tunnel::known_host_key_kind(&resolved_host, port) {
+        return KnownHostStatus::Trusted(tf!("Confiado ({})", kind));
+    }
+
     let query_target = if port == 22 {
         resolved_host.clone()
     } else {
@@ -373,16 +407,22 @@ pub fn trust_host_key(host: &str, port: u16) -> Result<String, String> {
     ensure_ssh_dir()?;
     let kh = known_hosts_path();
 
-    // 1) ssh-keyscan, as on Linux.
+    // 1) The built-in SSH client reads the key itself: no external tool.
+    let builtin_err = match crate::tunnel::learn_host_key(&resolved_host, port) {
+        Ok(()) => return Ok(tf!("Se agregó la clave de {} a ~/.ssh/known_hosts.", resolved_host)),
+        Err(e) => e,
+    };
+
+    // 2) ssh-keyscan, as on Linux.
     let scan_err = match scan_host_keys(&resolved_host, port) {
         Ok(key_lines) => {
             append_known_hosts(&kh, &key_lines)?;
             return Ok(tf!("Se agregaron {} clave(s) de {} a ~/.ssh/known_hosts.", key_lines.len(), resolved_host));
         }
-        Err(e) => e,
+        Err(e) => format!("{builtin_err}\n{e}"),
     };
 
-    // 2) Some ssh-keyscan builds (Windows' in particular) fail or return
+    // 3) Some ssh-keyscan builds (Windows' in particular) fail or return
     //    nothing. ssh itself can record the key: with StrictHostKeyChecking=
     //    accept-new it saves it before authenticating, and the login attempt
     //    is then refused at once (BatchMode, no keys, no prompts).
@@ -925,5 +965,16 @@ mod tests {
         assert_eq!(plain_known_host_key(&kh, "OLD.example").as_deref(), Some("ssh-ed25519"));
         assert_eq!(plain_known_host_key(&kh, "db.example"), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod detect_tests {
+    #[test]
+    fn finds_system_ssh_when_installed() {
+        // On the build machines ssh is installed; the path must point at a file.
+        if let Some(p) = super::system_ssh_path() {
+            assert!(p.is_file());
+        }
     }
 }

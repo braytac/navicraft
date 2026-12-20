@@ -7,7 +7,7 @@ use crate::models::{
     RoutineSummary, SslMode, TableDataPage, TableDesignData, TableSummary, TriggerSummary,
     UserSummary,
 };
-use crate::ssh::SshTunnel;
+use crate::tunnel::Tunnel;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Pool, Row, SslOpts, Value};
 use std::fs::File;
@@ -72,7 +72,7 @@ impl Dialect {
 
 pub struct ActiveConnection {
     pub pool: Backend,
-    pub tunnel: Option<SshTunnel>,
+    pub tunnel: Option<Tunnel>,
     pub server_version: String,
 }
 
@@ -303,21 +303,8 @@ pub struct TestFailure {
 }
 
 pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
-    let mut _tunnel: Option<SshTunnel> = None;
-    let (db_host, db_port) = if cfg.ssh.enabled {
-        let target_host = if cfg.host.trim().is_empty() {
-            "127.0.0.1"
-        } else {
-            cfg.host.trim()
-        };
-        let t = SshTunnel::open(&cfg.ssh, target_host, cfg.port, cfg.timeout_secs)
-            .map_err(|msg| TestFailure { at_ssh: true, msg })?;
-        let lp = t.local_port;
-        _tunnel = Some(t);
-        ("127.0.0.1".to_string(), lp)
-    } else {
-        (cfg.host.trim().to_string(), cfg.port)
-    };
+    let (_tunnel, db_host, db_port) =
+        crate::tunnel::open_for(cfg).map_err(|e| TestFailure { at_ssh: true, msg: e.msg })?;
     let db_err = |msg: String| TestFailure { at_ssh: false, msg };
 
     if cfg.is_postgres() {
@@ -340,20 +327,7 @@ pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
 pub fn connect_and_list_databases(
     cfg: &ConnectionConfig,
 ) -> Result<(ActiveConnection, Vec<String>), String> {
-    let mut tunnel: Option<SshTunnel> = None;
-    let (db_host, db_port) = if cfg.ssh.enabled {
-        let target_host = if cfg.host.trim().is_empty() {
-            "127.0.0.1"
-        } else {
-            cfg.host.trim()
-        };
-        let t = SshTunnel::open(&cfg.ssh, target_host, cfg.port, cfg.timeout_secs)?;
-        let lp = t.local_port;
-        tunnel = Some(t);
-        ("127.0.0.1".to_string(), lp)
-    } else {
-        (cfg.host.trim().to_string(), cfg.port)
-    };
+    let (tunnel, db_host, db_port) = crate::tunnel::open_for(cfg).map_err(|e| e.msg)?;
 
     if cfg.is_postgres() {
         let (hub, version, databases) = crate::pg::connect(cfg, &db_host, db_port)?;

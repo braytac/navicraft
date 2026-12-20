@@ -1585,12 +1585,6 @@ Certificado CA (.pem):
 Elegir certificado CA
 > Choose CA certificate
 
-Esta aplicación utiliza conexión directa TCP/SSL o túnel SSH nativo de Linux.
-> This application uses a direct TCP/SSL connection or a native SSH tunnel.
-
-Para servidores remotos detrás de firewall, activa "Uso del túnel SSH" en la pestaña SSH.
-> For remote servers behind a firewall, turn on "Use SSH tunnel" in the SSH tab.
-
 Seleccionar clave privada SSH (~/.ssh)
 > Select SSH private key (~/.ssh)
 
@@ -3322,3 +3316,204 @@ Cambiar a tema oscuro
 
 Factor de escala
 > Scale factor
+
+Cliente SSH:
+> SSH client:
+
+Cliente SSH dentro de navicraft: igual en Linux, macOS y Windows, sin programas externos; la passphrase nunca se escribe en disco. Usa el agente SSH, la clave elegida o las de ~/.ssh, y puede pasar por el proxy de la pestaña HTTP.
+> SSH client inside navicraft: the same on Linux, macOS and Windows, no external programs; the passphrase is never written to disk. Uses the SSH agent, the chosen key or those in ~/.ssh, and can go through the proxy of the HTTP tab.
+
+Ejecuta «ssh -L» del sistema: aplica todas las opciones de ~/.ssh/config (ProxyJump, Match...). En Windows requiere el Cliente OpenSSH instalado.
+> Runs the system's "ssh -L": every ~/.ssh/config option applies (ProxyJump, Match...). On Windows it needs the OpenSSH Client installed.
+
+Conecta a través de un proxy HTTP (método CONNECT) o SOCKS5. Con el túnel SSH activo, el proxy lleva hasta el servidor SSH.
+> Connect through an HTTP (CONNECT method) or SOCKS5 proxy. With the SSH tunnel on, the proxy leads to the SSH server.
+
+Tipo de proxy:
+> Proxy type:
+
+(opcional)
+> (optional)
+
+El proxy necesita el cliente SSH integrado: elígelo en la pestaña SSH (o desactiva el proxy).
+> The proxy needs the built-in SSH client: choose it in the SSH tab (or turn the proxy off).
+
+Indica el usuario SSH.
+> Enter the SSH user.
+
+El servidor presenta un certificado de host; usa el cliente OpenSSH del sistema para verificarlo, o desactiva la verificación.
+> The server presents a host certificate; use the system's OpenSSH client to verify it, or turn verification off.
+
+Proxy HTTP: el proxy cerró la conexión.
+> HTTP proxy: the proxy closed the connection.
+
+Proxy HTTP: respuesta demasiado larga.
+> HTTP proxy: response too long.
+
+no se pudo saludar al proxy
+> could not greet the proxy
+
+el proxy no respondió
+> the proxy did not answer
+
+SOCKS5: el servidor no es un proxy SOCKS5.
+> SOCKS5: the server is not a SOCKS5 proxy.
+
+SOCKS5: usuario o contraseña demasiado largos.
+> SOCKS5: user or password too long.
+
+no se pudieron enviar las credenciales
+> could not send the credentials
+
+sin respuesta a las credenciales
+> no answer to the credentials
+
+SOCKS5: usuario o contraseña incorrectos.
+> SOCKS5: wrong user or password.
+
+SOCKS5: el proxy no acepta ningún método de autenticación ofrecido (¿falta usuario?).
+> SOCKS5: the proxy accepts none of the offered authentication methods (user missing?).
+
+SOCKS5: nombre de host demasiado largo.
+> SOCKS5: host name too long.
+
+no se pudo pedir la conexión
+> could not request the connection
+
+sin respuesta a la conexión
+> no answer to the connection request
+
+no permitido por las reglas del proxy
+> not allowed by the proxy rules
+
+red inalcanzable
+> network unreachable
+
+host inalcanzable
+> host unreachable
+
+conexión rechazada
+> connection refused
+
+TTL expirado
+> TTL expired
+
+error del proxy
+> proxy error
+
+respuesta incompleta
+> incomplete reply
+
+SOCKS5: respuesta no válida.
+> SOCKS5: invalid reply.
+
+El servidor SSH pide contraseña.
+> The SSH server asks for a password.
+
+Permission denied: usuario o contraseña SSH incorrectos.
+> Permission denied: wrong SSH user or password.
+
+Permission denied: el servidor SSH rechazó la autenticación.
+> Permission denied: the SSH server rejected the authentication.
+
+Tiempo de espera agotado.
+> Timed out.
+
+El servidor SSH no presentó una clave de host.
+> The SSH server presented no host key.
+
+No se pudo guardar la clave del host en {}: {}
+> Could not save the host key in {}: {}
+
+No se pudo leer ~/.ssh/known_hosts: {}
+> Could not read ~/.ssh/known_hosts: {}
+
+No se pudo conectar con {}:{}: {}
+> Could not connect to {}:{}: {}
+
+No se pudo conectar con el proxy {}:{}: {}
+> Could not connect to the proxy {}:{}: {}
+
+Proxy HTTP: no se pudo enviar la petición: {}
+> HTTP proxy: could not send the request: {}
+
+Proxy HTTP: no se pudo leer la respuesta: {}
+> HTTP proxy: could not read the response: {}
+
+Proxy HTTP: requiere usuario y contraseña válidos ({}).
+> HTTP proxy: a valid user and password are required ({}).
+
+Proxy HTTP: el proxy rechazó la conexión: {}
+> HTTP proxy: the proxy refused the connection: {}
+
+SOCKS5: {}: {}
+> SOCKS5: {}: {}
+
+SOCKS5: método de autenticación no soportado ({})
+> SOCKS5: unsupported authentication method ({})
+
+SOCKS5: {}:{} — {}
+> SOCKS5: {}:{} — {}
+
+No se pudo abrir la clave {} (¿passphrase incorrecta?): {}
+> Could not open the key {} (wrong passphrase?): {}
+
+No se pudo leer la clave {}: {}
+> Could not read the key {}: {}
+
+El servidor rechazó la clave {}.
+> The server rejected the key {}.
+
+No se pudo iniciar el túnel: {}
+> Could not start the tunnel: {}
+
+El servidor SSH no pudo conectar con {}:{}: {}
+> The SSH server could not connect to {}:{}: {}
+
+Tiempo de espera agotado conectando con {}:{}.
+> Timed out connecting to {}:{}.
+
+No se pudo guardar la clave del host: {}
+> Could not save the host key: {}
+
+Sin proxy
+> No proxy
+
+El host {} no está en ~/.ssh/known_hosts. Pulsa «Confiar host» en la pestaña SSH o activa «Aceptar automáticamente nuevos hosts».
+> The host {} is not in ~/.ssh/known_hosts. Press "Trust host" in the SSH tab or turn on automatic acceptance of new hosts.
+
+¡ATENCIÓN! La clave del host {} cambió (línea {} de ~/.ssh/known_hosts). Puede ser un ataque de intermediario; si el cambio es legítimo, borra esa línea.
+> WARNING! The host key of {} changed (line {} of ~/.ssh/known_hosts). It may be a man-in-the-middle attack; if the change is legitimate, delete that line.
+
+Windows: Configuración → Sistema → Características opcionales → Agregar una característica → «Cliente OpenSSH»; luego reinicia navicraft.
+> Windows: Settings → System → Optional features → Add a feature → "OpenSSH Client"; then restart navicraft.
+
+macOS: el cliente ssh viene con el sistema; si falta, reinstala las herramientas de línea de comandos (xcode-select --install).
+> macOS: the ssh client ships with the system; if it is missing, reinstall the command line tools (xcode-select --install).
+
+Linux: instala el paquete del cliente OpenSSH (openssh-client en Debian/Ubuntu, openssh en Arch/Fedora/openSUSE).
+> Linux: install the OpenSSH client package (openssh-client on Debian/Ubuntu, openssh on Arch/Fedora/openSUSE).
+
+Cliente SSH no encontrado
+> SSH client not found
+
+OpenSSH del sistema (no instalado)
+> System OpenSSH (not installed)
+
+No se encontró el cliente ssh en este equipo: instálalo para poder elegirlo.
+> The ssh client was not found on this computer: install it to be able to choose it.
+
+Esta conexión usa el cliente SSH del sistema (ssh), pero no se encontró en este equipo.
+> This connection uses the system's SSH client (ssh), but it was not found on this computer.
+
+Se cambió al cliente SSH «Integrado», que viene dentro de navicraft y no necesita programas externos. Se guarda así al pulsar Aceptar en la conexión.
+> It was switched to the "Built-in" SSH client, which comes inside navicraft and needs no external programs. It is saved this way when you press OK in the connection.
+
+Para volver a usar el del sistema: {}
+> To use the system's one again: {}
+
+Integrado
+> Built-in
+
+OpenSSH del sistema (recomendado)
+> System OpenSSH (recommended)

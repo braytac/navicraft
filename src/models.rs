@@ -28,6 +28,98 @@ impl SshAuthMethod {
     pub const ALL: [Self; 3] = [Self::Password, Self::PublicKey, Self::PasswordAndPublicKey];
 }
 
+/// Program that opens the SSH tunnel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SshClient {
+    /// The SSH client built into navicraft: the same on Linux, macOS and
+    /// Windows, no `ssh` program needed, secrets never written to disk.
+    Builtin,
+    /// The system's OpenSSH (`ssh -L`): every `~/.ssh/config` option
+    /// (ProxyJump, Match, agents...) applies.
+    OpenSsh,
+}
+
+impl Default for SshClient {
+    /// Connections saved before this choice existed keep the system's ssh.
+    fn default() -> Self {
+        Self::OpenSsh
+    }
+}
+
+impl SshClient {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Builtin => tr("Integrado"),
+            Self::OpenSsh => tr("OpenSSH del sistema (recomendado)"),
+        }
+    }
+
+    pub const ALL: [Self; 2] = [Self::OpenSsh, Self::Builtin];
+
+    /// Client for a new connection: the system's ssh when it is installed,
+    /// otherwise the built-in one (the only one that can work).
+    pub fn preferred() -> Self {
+        if crate::ssh::system_ssh_path().is_some() {
+            Self::OpenSsh
+        } else {
+            Self::Builtin
+        }
+    }
+}
+
+/// Proxy between navicraft and the server (Conexión → HTTP / Proxy).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ProxyKind {
+    #[default]
+    None,
+    /// HTTP proxy with `CONNECT` (corporate proxies, Squid...).
+    Http,
+    /// SOCKS5 proxy (`ssh -D`, Tor, Dante...).
+    Socks5,
+}
+
+impl ProxyKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::None => tr("Sin proxy"),
+            Self::Http => "HTTP (CONNECT)",
+            Self::Socks5 => "SOCKS5",
+        }
+    }
+
+    pub const ALL: [Self; 3] = [Self::None, Self::Http, Self::Socks5];
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProxyConfig {
+    pub kind: ProxyKind,
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+    pub save_password: bool,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            kind: ProxyKind::None,
+            host: String::new(),
+            port: 8080,
+            username: String::new(),
+            password: String::new(),
+            save_password: true,
+        }
+    }
+}
+
+impl ProxyConfig {
+    pub fn enabled(&self) -> bool {
+        self.kind != ProxyKind::None && !self.host.trim().is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SslMode {
     Disabled,
@@ -68,6 +160,8 @@ pub struct SshConfig {
     pub use_linux_ssh_config: bool,
     pub verify_known_hosts: bool,
     pub auto_accept_new_host: bool,
+    /// Built-in client or the system's OpenSSH.
+    pub client: SshClient,
 }
 
 impl Default for SshConfig {
@@ -85,6 +179,7 @@ impl Default for SshConfig {
             use_linux_ssh_config: true,
             verify_known_hosts: true,
             auto_accept_new_host: false,
+            client: SshClient::OpenSsh,
         }
     }
 }
@@ -100,6 +195,8 @@ pub struct ConnectionConfig {
     pub password: String,
     pub save_password: bool,
     pub ssh: SshConfig,
+    /// HTTP / SOCKS5 proxy to reach the server (or the SSH server).
+    pub proxy: ProxyConfig,
     pub ssl_mode: SslMode,
     pub ssl_ca_path: String,
     pub charset: String,
@@ -145,7 +242,9 @@ impl Default for ConnectionConfig {
             username: "root".to_string(),
             password: String::new(),
             save_password: true,
-            ssh: SshConfig::default(),
+            // New connections use the built-in SSH client (saved ones keep theirs).
+            ssh: SshConfig { client: SshClient::preferred(), ..SshConfig::default() },
+            proxy: ProxyConfig::default(),
             ssl_mode: SslMode::Preferred,
             ssl_ca_path: String::new(),
             charset: "utf8mb4".to_string(),
@@ -191,6 +290,9 @@ impl ConnectionConfig {
         }
         if !copy.ssh.save_passphrase {
             copy.ssh.passphrase.clear();
+        }
+        if !copy.proxy.save_password {
+            copy.proxy.password.clear();
         }
         copy
     }

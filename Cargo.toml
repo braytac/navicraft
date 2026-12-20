@@ -18,6 +18,9 @@ calamine = "0.40"
 rust_xlsxwriter = "0.106"
 aes = "0.8"
 arboard = { version = "3", default-features = false }
+# Built-in SSH client and proxy tunnel (no external `ssh` needed, same on every system).
+russh = { version = "0.63", default-features = false, features = ["ring", "rsa"] }
+tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros"] }
 
 # Native file dialogs: GTK 3 on Linux, the system dialogs on Windows and macOS.
 [target.'cfg(target_os = "linux")'.dependencies]

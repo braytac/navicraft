@@ -15,6 +15,7 @@ mod users;
 mod icons;
 mod models;
 mod ssh;
+mod tunnel;
 mod ui;
 
 use std::path::PathBuf;
