@@ -2,7 +2,7 @@
 
 **English** · [Español](README.es.md)
 
-A native desktop SQL database manager, similar to Navicat. It is written in Rust and is fully native: no Electron, no embedded browser. It supports MySQL, MariaDB and PostgreSQL, including access through SSH tunnels. It runs on Linux (its main platform), Windows and macOS.
+A native desktop SQL database manager, similar to Navicat. It is written in Rust and is fully native: no Electron, no embedded browser. It supports MySQL, MariaDB, PostgreSQL and SQL Server, including access through SSH tunnels and HTTP / SOCKS5 proxies. It runs on Linux (its main platform), Windows and macOS.
 
 The interface is available in Spanish and English: it follows the system language and can be forced in *Tools → Options*.
 
@@ -12,9 +12,9 @@ The app was built with [Craft Anything](https://github.com/) from a single promp
 
 ## Highlights
 
-- **Automatic server detection.** On the first connection navicraft works out whether the server is MySQL, MariaDB or PostgreSQL and shows its icon in the connection tree. No need to pick it by hand.
+- **Automatic server type.** New connections start in *Automatic* mode: navicraft asks the server what it is before logging in (without using the password) and recognises MySQL, MariaDB, PostgreSQL and SQL Server. With an empty port it tries the standard ones (3306, 5432, 1433). The result is remembered, shown with its icon in the connection tree, and detected again if the host, port or tunnel change. The type can still be chosen by hand.
 - **Live theme and DPI.** Light/dark theme and high-DPI scale (100 % to 300 %) are changed in *Tools → Options* and apply instantly, without restarting.
-- **SSH tunnels with your own config.** navicraft uses the system SSH configuration, just like the terminal client (`~/.ssh/config`, keys and `known_hosts`), instead of a custom implementation. Force algorithms and use every option you already know.
+- **SSH tunnels, two clients.** When the system has OpenSSH, navicraft uses it by default, with your own configuration (`~/.ssh/config`, keys, agent and `known_hosts`), so you can force algorithms and use every option you already know. A built-in client is always available too, so the tunnel also works on machines without `ssh`.
 - **Double panel (F3).** Two object lists side by side, each with its own database, from the same connection or another one, like a two-panel file manager. Copy tables from one panel to the other with a right click, without losing sight of what source and target already hold.
 - **`DELIMITER` scripts and SQL export of objects.** The SQL editor runs long scripts with `DELIMITER //` / `$$` (procedures, functions and triggers), like the `mysql` client. Views, functions, procedures, triggers and events are exported, one, several or all, to a single `.sql` script.
 - **Saved queries with descriptive names.** Names can have spaces and several words ("Students per degree 2024"), and each saved query can be exported to a `.sql` script.
@@ -125,8 +125,11 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 ## Features
 
 ### Connections
-- MySQL, MariaDB and PostgreSQL servers. The server type is detected on the first connection and shown with its icon.
-- SSH tunnel with password, public key or both, using the system configuration (`~/.ssh/config`, private keys and `known_hosts`).
+- MySQL, MariaDB, PostgreSQL and SQL Server servers. *Server type* offers *Automatic (detect)* (the default for new connections), MySQL, MariaDB, PostgreSQL and SQL Server.
+- *Automatic* mode: the server is identified by its protocol before logging in, at the first connection or with *Test connection*; with no port, 3306, 5432 and 1433 are tried and the one that answers is saved. It also works through SSH tunnels and proxies. A `server\INSTANCE` host is taken as SQL Server.
+- SQL Server: SQL Server authentication, schemas, views, procedures, functions and triggers, and a dedicated SQL dump (`GO` batches, `IDENTITY_INSERT`, foreign keys after the data).
+- SSH tunnel with password, public key or both. Client: the system OpenSSH (default when installed, with `~/.ssh/config`, private keys and `known_hosts`) or the built-in one. If OpenSSH is not installed its option is shown disabled and the built-in client is used.
+- HTTP (CONNECT) and SOCKS5 proxy per connection (*HTTP* tab).
 - "Trust host" adds the server key to `known_hosts`, also on Windows and macOS (with `ssh-keyscan` or, if it fails, with `ssh` itself).
 - The connection test colours the diagram of the SSH tab (client, SSH server and database): green wires where communication worked and a red cross on the stage that failed.
 - SSL, character set, timeout and database filter per connection.
@@ -236,15 +239,18 @@ Pushing a `v*` tag (for example `v0.4.3`) runs `.github/workflows/release.yml`, 
 src/
   main.rs        entry point
   i18n.rs        interface language (system detection, tr())
-  db.rs          database access (MySQL/MariaDB and dispatch to PostgreSQL)
-  pg.rs          PostgreSQL support
+  db.rs          database access (MySQL/MariaDB and dispatch to PostgreSQL and SQL Server)
+  detect.rs      server type detection ("Automatic" mode)
+  pg.rs          PostgreSQL support and SQL dump
+  mssql.rs       SQL Server support and SQL dump
   readonly.rs    write detection for read-only connections
   users.rs       users, roles and privileges (MySQL/MariaDB)
   cnx.rs         import and export of connections (.ncx)
   settings.rs    preferences (language, theme, scale, columns, recent files) and settings folder
   transfer.rs    table copy between databases/servers, import and export
   fileio.rs      reading and writing txt, csv and xlsx
-  ssh.rs         SSH tunnels
+  ssh.rs         SSH tunnels with the system OpenSSH
+  tunnel.rs      built-in SSH client and HTTP / SOCKS5 proxies
   models.rs      data models
   icons.rs       interface icons
   ui/            windows, data grid, design and user editors, wizards, theme

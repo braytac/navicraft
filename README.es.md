@@ -2,7 +2,7 @@
 
 [English](README.md) · **Español**
 
-Gestor de bases de datos SQL de escritorio, similar a Navicat. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB y PostgreSQL, incluido el acceso a través de túnel SSH. Funciona en Linux (su plataforma principal), Windows y macOS.
+Gestor de bases de datos SQL de escritorio, similar a Navicat. Está escrito en Rust y es nativo, sin Electron ni navegador embebido. Soporta MySQL, MariaDB, PostgreSQL y SQL Server, incluido el acceso a través de túnel SSH y de proxy HTTP / SOCKS5. Funciona en Linux (su plataforma principal), Windows y macOS.
 
 La interfaz está en español e inglés: sigue el idioma del sistema y se puede forzar en *Herramientas → Opciones*.
 
@@ -10,9 +10,9 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 
 ## Destacado
 
-- **Detección automática del tipo de servidor.** Al conectar por primera vez, navicraft averigua si el servidor es MySQL, MariaDB o PostgreSQL y le pone su icono en el árbol de conexiones. No hay que elegirlo a mano.
+- **Tipo de servidor automático.** Las conexiones nuevas empiezan en modo *Automático*: navicraft le pregunta al servidor qué es antes de iniciar sesión (sin usar la contraseña) y reconoce MySQL, MariaDB, PostgreSQL y SQL Server. Con el puerto vacío prueba los estándar (3306, 5432, 1433). El resultado se recuerda, se muestra con su icono en el árbol de conexiones y se vuelve a detectar si cambian el host, el puerto o el túnel. El tipo se puede seguir eligiendo a mano.
 - **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
-- **Túnel SSH con tu configuración.** navicraft usa la configuración SSH del sistema, igual que el cliente de la terminal (`~/.ssh/config`, claves y `known_hosts`), en lugar de implementaciones propias. Así puedes forzar algoritmos y el resto de opciones de siempre.
+- **Túnel SSH, dos clientes.** Si el sistema tiene OpenSSH, navicraft lo usa por defecto, con tu configuración (`~/.ssh/config`, claves, agente y `known_hosts`), así que puedes forzar algoritmos y el resto de opciones de siempre. También trae un cliente integrado, para que el túnel funcione en equipos sin `ssh`.
 - **Panel doble (F3).** Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra, como el modo de panel doble de un gestor de archivos. Se copian tablas de un panel al otro con un clic derecho.
 - **Scripts con `DELIMITER` y exportación de objetos a SQL.** El editor SQL ejecuta scripts largos con `DELIMITER //` / `$$` (procedimientos, funciones y triggers), como el cliente `mysql`. Las vistas, funciones, procedimientos, triggers y eventos se exportan, uno, varios o todos, a un único script `.sql`.
 - **Consultas guardadas con nombres descriptivos.** Los nombres admiten espacios y varias palabras («Alumnos por carrera 2024»), y cada consulta guardada se exporta a un script `.sql`.
@@ -123,8 +123,11 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 ## Características
 
 ### Conexiones
-- Servidores MySQL, MariaDB y PostgreSQL. El tipo de servidor se detecta solo en la primera conexión y se muestra con su icono.
-- Túnel SSH con contraseña, clave pública o ambas, usando la configuración del sistema (`~/.ssh/config`, claves privadas y `known_hosts`).
+- Servidores MySQL, MariaDB, PostgreSQL y SQL Server. *Tipo de servidor* ofrece *Automático (detectar)* (por defecto en las conexiones nuevas), MySQL, MariaDB, PostgreSQL y SQL Server.
+- Modo *Automático*: el servidor se identifica por su protocolo antes de iniciar sesión, en la primera conexión o con *Prueba de conexión*; sin puerto se prueban 3306, 5432 y 1433 y se guarda el que responde. Funciona también a través de túneles SSH y proxies. Un host `servidor\INSTANCIA` se toma como SQL Server.
+- SQL Server: autenticación de SQL Server, esquemas, vistas, procedimientos, funciones y triggers, y volcado SQL propio (lotes `GO`, `IDENTITY_INSERT`, claves foráneas después de los datos).
+- Túnel SSH con contraseña, clave pública o ambas. Cliente: el OpenSSH del sistema (por defecto si está instalado, con `~/.ssh/config`, claves privadas y `known_hosts`) o el integrado. Si OpenSSH no está instalado, su opción aparece desactivada y se usa el integrado.
+- Proxy HTTP (CONNECT) y SOCKS5 por conexión (pestaña *HTTP*).
 - «Confiar host» añade la clave del servidor a `known_hosts` también en Windows y macOS (con `ssh-keyscan` o, si este falla, con el propio `ssh`).
 - La prueba de conexión colorea el diagrama de la pestaña SSH (cliente, servidor SSH y base de datos): cables verdes donde hubo comunicación y una cruz roja en la etapa que falló.
 - SSL, juego de caracteres, tiempo de espera y filtro de bases de datos por conexión.
@@ -234,15 +237,18 @@ Al subir una etiqueta `v*` (por ejemplo `v0.4.3`), el flujo `.github/workflows/r
 src/
   main.rs        punto de entrada
   i18n.rs        idioma de la interfaz (detección del sistema, tr())
-  db.rs          acceso a bases de datos (MySQL/MariaDB y despacho a PostgreSQL)
-  pg.rs          soporte de PostgreSQL
+  db.rs          acceso a bases de datos (MySQL/MariaDB y despacho a PostgreSQL y SQL Server)
+  detect.rs      detección del tipo de servidor (modo «Automático»)
+  pg.rs          soporte de PostgreSQL y volcado SQL
+  mssql.rs       soporte de SQL Server y volcado SQL
   readonly.rs    detección de escrituras para conexiones de solo lectura
   users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
   cnx.rs         importar y exportar conexiones (.ncx)
   settings.rs    preferencias (idioma, tema, escala, columnas, archivos recientes) y carpeta de configuración
   transfer.rs    copia de tablas entre bases/servidores, importación y exportación
   fileio.rs      lectura y escritura de txt, csv y xlsx
-  ssh.rs         túneles SSH
+  ssh.rs         túneles SSH con el OpenSSH del sistema
+  tunnel.rs      cliente SSH integrado y proxies HTTP / SOCKS5
   models.rs      modelos de datos
   icons.rs       iconos de la interfaz
   ui/            ventanas, rejilla de datos, editores de diseño y de usuarios, asistentes, tema
