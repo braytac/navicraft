@@ -20,6 +20,19 @@ pub enum DialogTab {
     Http,
 }
 
+impl ConnectionDialog {
+    /// The connection test has answered (used by the recorder).
+    pub(crate) fn test_finished(&self) -> bool {
+        self.test_status.is_some()
+    }
+}
+
+/// Remembers where a widget was drawn (only while recording the animated pictures).
+fn rec(resp: egui::Response, key: &'static str) -> egui::Response {
+    crate::ui::app::recorder::mark(|| key.to_string(), resp.rect);
+    resp
+}
+
 impl DialogTab {
     const ALL: [Self; 6] = [
         Self::General,
@@ -140,6 +153,10 @@ impl ConnectionDialog {
     }
 
     fn refresh_known_host(&mut self) {
+        // The port typed in the field counts, even before it is synced to the draft.
+        if let Ok(p) = self.ssh_port_text.trim().parse::<u16>() {
+            self.draft.ssh.port = p;
+        }
         let key = format!("{}:{}", self.draft.ssh.host.trim(), self.draft.ssh.port);
         if self.draft.ssh.host.trim().is_empty() {
             self.known_host_checked_for.clear();
@@ -364,7 +381,9 @@ impl ConnectionDialog {
                             se: 0.0,
                         })
                         .min_size(Vec2::new(0.0, 26.0));
-                        if ui.add(btn).clicked() {
+                        let tab_resp = ui.add(btn);
+                        crate::ui::app::recorder::mark(|| format!("dtab:{}", tab.label()), tab_resp.rect);
+                        if tab_resp.clicked() {
                             self.active_tab = tab;
                             if tab == DialogTab::Ssh {
                                 self.refresh_known_host();
@@ -424,12 +443,14 @@ impl ConnectionDialog {
                     } else {
                         tr("Prueba de conexión")
                     };
-                    if ui
-                        .add_enabled(
+                    if rec(
+                        ui.add_enabled(
                             !self.test_in_progress,
                             egui::Button::new(test_label).min_size(Vec2::new(138.0, 26.0)),
-                        )
-                        .clicked()
+                        ),
+                        "dlg:test",
+                    )
+                    .clicked()
                     {
                         self.sync_numeric_fields();
                         self.test_in_progress = true;
@@ -460,7 +481,7 @@ impl ConnectionDialog {
                         .fill(theme::ACCENT_BLUE())
                         .stroke(Stroke::new(1.0, theme::rgb(28, 108, 180)))
                         .min_size(Vec2::new(84.0, 26.0));
-                        if ui.add(accept_btn).clicked() {
+                        if rec(ui.add(accept_btn), "dlg:accept").clicked() {
                             self.sync_numeric_fields();
                             if self.draft.name.trim().is_empty() {
                                 self.draft.name = self.draft.host.trim().to_string();
@@ -531,10 +552,13 @@ impl ConnectionDialog {
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
                 ui.label(tr("Nombre de Conexión:"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.draft.name)
-                        .desired_width(335.0)
-                        .hint_text(theme::hint(tr("Ej. MariaDB Producción"))),
+                rec(
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.name)
+                            .desired_width(335.0)
+                            .hint_text(theme::hint(tr("Ej. MariaDB Producción"))),
+                    ),
+                    "field:name",
                 );
                 ui.end_row();
 
@@ -561,14 +585,16 @@ impl ConnectionDialog {
                 };
                 let mut picked = current;
                 ui.horizontal(|ui| {
-                    ComboBox::from_id_salt("engine_combo")
+                    let combo = ComboBox::from_id_salt("engine_combo")
                         .selected_text(shown)
                         .width(190.0)
                         .show_ui(ui, |ui| {
                             for (i, (label, _, _)) in choices.iter().enumerate() {
-                                ui.selectable_value(&mut picked, i, *label);
+                                let r = ui.selectable_value(&mut picked, i, *label);
+                                crate::ui::app::recorder::mark(|| format!("item:{label}"), r.rect);
                             }
                         });
+                    rec(combo.response, "field:engine");
                     if self.draft.engine == DbEngine::Auto {
                         ui.label(RichText::new(tr("se detecta al conectar")).small().color(theme::TEXT_MUTED()))
                             .on_hover_text(tr("navicraft pregunta al servidor qué es (sin usar la contraseña) la primera vez que se conecta o al pulsar «Prueba de conexión», y lo recuerda. Sin puerto prueba los estándar: 3306, 5432 y 1433."));
@@ -606,7 +632,7 @@ impl ConnectionDialog {
                 ui.label(tr("Host:"));
                 let ms = self.form_engine() == DbEngine::SqlServer;
                 let host_hint = if ms { "servidor\\INSTANCIA" } else { "localhost" };
-                ui.add(egui::TextEdit::singleline(&mut self.draft.host).desired_width(335.0).hint_text(theme::hint(host_hint)))
+                rec(ui.add(egui::TextEdit::singleline(&mut self.draft.host).desired_width(335.0).hint_text(theme::hint(host_hint))), "field:host")
                     .on_hover_text(if ms {
                         tr("SQL Server: nombre o IP; una instancia con nombre se escribe servidor\\INSTANCIA (se busca con SQL Server Browser si el puerto es 1433). Usuario vacío = autenticación de Windows (solo en Windows).")
                     } else {
@@ -616,10 +642,13 @@ impl ConnectionDialog {
 
                 ui.label(tr("Puerto:"));
                 let auto = self.draft.engine == DbEngine::Auto;
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.port_text)
-                        .desired_width(72.0)
-                        .hint_text(theme::hint(if auto { tr("estándar") } else { "" })),
+                rec(
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.port_text)
+                            .desired_width(72.0)
+                            .hint_text(theme::hint(if auto { tr("estándar") } else { "" })),
+                    ),
+                    "field:port",
                 )
                 .on_hover_text(if auto {
                     tr("Vacío: se prueban los puertos estándar (3306, 5432 y 1433) y se guarda el que responda.")
@@ -629,14 +658,17 @@ impl ConnectionDialog {
                 ui.end_row();
 
                 ui.label(tr("Nombre de usuario:"));
-                ui.add(egui::TextEdit::singleline(&mut self.draft.username).desired_width(190.0));
+                rec(ui.add(egui::TextEdit::singleline(&mut self.draft.username).desired_width(190.0)), "field:user");
                 ui.end_row();
 
                 ui.label(tr("Contraseña:"));
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.draft.password)
-                        .password(true)
-                        .desired_width(190.0),
+                rec(
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.draft.password)
+                            .password(true)
+                            .desired_width(190.0),
+                    ),
+                    "field:pass",
                 );
                 ui.end_row();
 
@@ -741,7 +773,7 @@ impl ConnectionDialog {
             theme::TEXT_PRIMARY(),
         );
 
-        ui.checkbox(&mut self.draft.ssh.enabled, tr("Uso del túnel SSH"));
+        rec(ui.checkbox(&mut self.draft.ssh.enabled, tr("Uso del túnel SSH")), "ssh:enable");
         ui.add_space(4.0);
 
         let enabled = self.draft.ssh.enabled;
@@ -752,7 +784,7 @@ impl ConnectionDialog {
                 .show(ui, |ui| {
                     ui.label(tr("Cliente SSH:"));
                     ui.horizontal(|ui| {
-                        ComboBox::from_id_salt("ssh_client_kind")
+                        let client_combo = ComboBox::from_id_salt("ssh_client_kind")
                             .selected_text(self.draft.ssh.client.label())
                             .width(190.0)
                             .show_ui(ui, |ui| {
@@ -766,9 +798,11 @@ impl ConnectionDialog {
                                         .on_disabled_hover_text(tr("No se encontró el cliente ssh en este equipo: instálalo para poder elegirlo."));
                                         continue;
                                     }
-                                    ui.selectable_value(&mut self.draft.ssh.client, c, c.label());
+                                    let r = ui.selectable_value(&mut self.draft.ssh.client, c, c.label());
+                                    crate::ui::app::recorder::mark(|| format!("item:{}", c.label()), r.rect);
                                 }
                             });
+                        rec(client_combo.response, "ssh:client");
                         let tip = match self.draft.ssh.client {
                             SshClient::Builtin => tr("Cliente SSH dentro de navicraft: igual en Linux, macOS y Windows, sin programas externos; la passphrase nunca se escribe en disco. Usa el agente SSH, la clave elegida o las de ~/.ssh, y puede pasar por el proxy de la pestaña HTTP."),
                             SshClient::OpenSsh => tr("Ejecuta «ssh -L» del sistema: aplica todas las opciones de ~/.ssh/config (ProxyJump, Match...). En Windows requiere el Cliente OpenSSH instalado."),
@@ -784,10 +818,13 @@ impl ConnectionDialog {
 
                     ui.label(tr("Host:"));
                     ui.horizontal(|ui| {
-                        let resp = ui.add(
-                            egui::TextEdit::singleline(&mut self.draft.ssh.host)
-                                .desired_width(225.0)
-                                .hint_text(theme::hint(tr("IP o alias de ~/.ssh/config"))),
+                        let resp = rec(
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.draft.ssh.host)
+                                    .desired_width(225.0)
+                                    .hint_text(theme::hint(tr("IP o alias de ~/.ssh/config"))),
+                            ),
+                            "ssh:host",
                         );
                         if resp.changed() {
                             self.known_host_checked_for.clear();
@@ -823,30 +860,38 @@ impl ConnectionDialog {
                     ui.end_row();
 
                     ui.label(tr("Puerto:"));
-                    ui.add(egui::TextEdit::singleline(&mut self.ssh_port_text).desired_width(68.0));
+                    let port_resp = rec(ui.add(egui::TextEdit::singleline(&mut self.ssh_port_text).desired_width(68.0)), "ssh:port");
+                    if port_resp.lost_focus() {
+                        self.refresh_known_host();
+                    }
                     ui.end_row();
 
                     ui.label(tr("Nombre de usuario:"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.draft.ssh.username)
-                            .desired_width(190.0)
-                            .hint_text(theme::hint(tr("(opcional si está en ~/.ssh/config)"))),
+                    rec(
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.ssh.username)
+                                .desired_width(190.0)
+                                .hint_text(theme::hint(tr("(opcional si está en ~/.ssh/config)"))),
+                        ),
+                        "ssh:user",
                     );
                     ui.end_row();
 
                     ui.label(tr("Método de autentificación:"));
-                    ComboBox::from_id_salt("ssh_auth_method")
+                    let auth_combo = ComboBox::from_id_salt("ssh_auth_method")
                         .selected_text(self.draft.ssh.auth_method.label())
                         .width(190.0)
                         .show_ui(ui, |ui| {
                             for method in SshAuthMethod::ALL {
-                                ui.selectable_value(
+                                let r = ui.selectable_value(
                                     &mut self.draft.ssh.auth_method,
                                     method,
                                     method.label(),
                                 );
+                                crate::ui::app::recorder::mark(|| format!("item:{}", method.label()), r.rect);
                             }
                         });
+                    rec(auth_combo.response, "ssh:auth");
                     ui.end_row();
 
                     let needs_key = matches!(
@@ -875,10 +920,13 @@ impl ConnectionDialog {
                     ui.end_row();
 
                     ui.label(tr("Passphrase:"));
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.draft.ssh.passphrase)
-                            .password(true)
-                            .desired_width(332.0),
+                    rec(
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.draft.ssh.passphrase)
+                                .password(true)
+                                .desired_width(332.0),
+                        ),
+                        "ssh:pass",
                     );
                     ui.end_row();
 
@@ -916,7 +964,10 @@ impl ConnectionDialog {
                                     .size(11.5)
                                     .color(theme::rgb(180, 100, 18)),
                             );
-                            if ui.small_button(tr("Confiar host")).clicked() {
+                            if rec(ui.small_button(tr("Confiar host")), "ssh:trust").clicked() {
+                                if let Ok(p) = self.ssh_port_text.trim().parse::<u16>() {
+                                    self.draft.ssh.port = p;
+                                }
                                 let res = ssh::trust_host_key(
                                     &self.draft.ssh.host,
                                     self.draft.ssh.port,

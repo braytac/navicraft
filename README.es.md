@@ -11,7 +11,7 @@ Es una aplicación creada con [Craft Anything](https://github.com/) a partir de 
 ## Destacado
 
 - **Tipo de servidor automático.** Las conexiones nuevas empiezan en modo *Automático*: navicraft le pregunta al servidor qué es antes de iniciar sesión (sin usar la contraseña) y reconoce MySQL, MariaDB, PostgreSQL y SQL Server. Con el puerto vacío prueba los estándar (3306, 5432, 1433). El resultado se recuerda, se muestra con su icono en el árbol de conexiones y se vuelve a detectar si cambian el host, el puerto o el túnel. El tipo se puede seguir eligiendo a mano.
-- **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 300 %), y se aplican al instante, sin reiniciar la aplicación.
+- **Tema claro/oscuro y DPI en tiempo real.** En *Herramientas → Opciones* se cambian el tema y la escala de DPI alto (del 100 % al 175 %, de 5 en 5 %), también con el deslizador de la barra de estado (con clics, arrastrando o con la rueda del ratón encima), y se aplican al instante, sin reiniciar la aplicación.
 - **Túnel SSH, dos clientes.** Si el sistema tiene OpenSSH, navicraft lo usa por defecto, con tu configuración (`~/.ssh/config`, claves, agente y `known_hosts`), así que puedes forzar algoritmos y el resto de opciones de siempre. También trae un cliente integrado, para que el túnel funcione en equipos sin `ssh`.
 - **Panel doble (F3).** Dos listas de objetos lado a lado, cada una con su base de datos, de la misma conexión o de otra, como el modo de panel doble de un gestor de archivos. Se copian tablas de un panel al otro con un clic derecho.
 - **Scripts con `DELIMITER` y exportación de objetos a SQL.** El editor SQL ejecuta scripts largos con `DELIMITER //` / `$$` (procedimientos, funciones y triggers), como el cliente `mysql`. Las vistas, funciones, procedimientos, triggers y eventos se exportan, uno, varios o todos, a un único script `.sql`.
@@ -171,7 +171,7 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 
 ### Interfaz
 - Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…). *Ayuda → Atajos de teclado y ratón* (F1) los muestra todos. Al pasar el ratón por una pestaña se ve su conexión y su base de datos.
-- *Herramientas → Opciones*: **idioma** (automático, español o inglés), **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 300 %). Los cambios se aplican al instante, sin reiniciar.
+- *Herramientas → Opciones*: **idioma** (automático, español o inglés), **tema claro u oscuro** y **DPI alto** (método y factor de escala del 100 % al 175 %, de 5 en 5 %, también con la rueda del ratón sobre el deslizador). Los cambios se aplican al instante, sin reiniciar.
 - Selector de archivos del sistema para las rutas (scripts SQL, volcados, importación, claves SSH y certificados).
 - Interfaz ligera con `egui` / `eframe`, con bajo consumo de recursos.
 - Los textos de ayuda (placeholders) de los campos se ven en un gris claro, distinto del de los datos cargados.

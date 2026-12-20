@@ -1230,6 +1230,7 @@ impl DesignEdit {
                             }
                         }
                     });
+                    crate::ui::app::recorder::mark(|| format!("col:{}", c.name), row_rect);
                     if selected {
                         ui.painter().rect_stroke(
                             row_rect.shrink(0.5),

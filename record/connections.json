@@ -27,18 +27,6 @@
   "server_kind": "MySql"
  },
  {
-  "id": "rec_dev",
-  "name": "desarrollo",
-  "host": "127.0.0.1",
-  "port": 33999,
-  "username": "root",
-  "password": "test",
-  "save_password": true,
-  "engine": "MySql",
-  "server_kind": "MariaDb",
-  "filter_databases": "sandbox"
- },
- {
   "id": "rec_f4",
   "name": "erp-legacy",
   "host": "192.168.10.8",
@@ -57,25 +45,35 @@
   "server_kind": "Postgres"
  },
  {
+  "id": "rec_local",
+  "name": "localhost",
+  "host": "127.0.0.1",
+  "port": 54401,
+  "username": "dba",
+  "password": "demo1234",
+  "save_password": true,
+  "engine": "Auto",
+  "server_kind": "Postgres"
+ },
+ {
   "id": "rec_f6",
   "name": "logistica",
   "host": "10.20.2.31",
-  "port": 3306,
+  "port": 1433,
   "username": "dba",
-  "engine": "MySql",
-  "server_kind": "MySql"
+  "engine": "SqlServer",
+  "server_kind": "SqlServer"
  },
  {
   "id": "rec_prod",
-  "name": "produccion",
+  "name": "Producción",
   "host": "127.0.0.1",
-  "port": 33999,
-  "username": "root",
-  "password": "test",
+  "port": 54402,
+  "username": "dba",
+  "password": "demo1234",
   "save_password": true,
-  "engine": "MySql",
-  "server_kind": "MariaDb",
-  "filter_databases": "comercial,rrhh"
+  "engine": "Auto",
+  "server_kind": "Postgres"
  },
  {
   "id": "rec_f7",
@@ -106,12 +104,12 @@
  },
  {
   "id": "rec_f10",
-  "name": "testing",
-  "host": "10.30.0.3",
-  "port": 3306,
+  "name": "tienda-erp",
+  "host": "10.20.5.7",
+  "port": 1433,
   "username": "dba",
-  "engine": "MySql",
-  "server_kind": "MariaDb"
+  "engine": "SqlServer",
+  "server_kind": "SqlServer"
  },
  {
   "id": "rec_f11",

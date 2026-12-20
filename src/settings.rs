@@ -46,7 +46,7 @@ impl Default for AppSettings {
 impl AppSettings {
     /// (zoom factor of the whole UI, extra font factor).
     pub fn zoom_and_font(&self) -> (f32, f32) {
-        let f = self.scale_pct.clamp(100, 300) as f32 / 100.0;
+        let f = self.scale_pct.clamp(100, 175) as f32 / 100.0;
         match self.scale_method {
             0 => (1.0, 1.0),
             1 => (f, 1.0 / f),

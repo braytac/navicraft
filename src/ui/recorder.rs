@@ -70,6 +70,13 @@ pub(super) enum Step {
     Type(&'static str),
     /// Closes the suggestion list (if open) and types Enter: a new line.
     Newline,
+    /// Frames a widget with an orange outline until `Unmark`.
+    Mark(&'static str, usize),
+    Unmark,
+    /// One notch of the mouse wheel (positive = up) at the pointer.
+    Wheel(f32),
+    /// Saves one clean picture (no pointer or caption) as `<dir>/<name>.png`.
+    Shot(&'static str),
 }
 
 pub(super) struct Recorder {
@@ -79,7 +86,10 @@ pub(super) struct Recorder {
     pos: Pos2,
     from: Pos2,
     caption: String,
+    marked: Vec<(&'static str, usize)>,
     ring: u32,
+    shot_wait: bool,
+    shot_img: Option<std::sync::Arc<egui::ColorImage>>,
     dir: PathBuf,
     frame: u32,
     capturing: bool,
@@ -144,7 +154,10 @@ impl Recorder {
             pos: Pos2::new(600.0, 360.0),
             from: Pos2::new(600.0, 360.0),
             caption: String::new(),
+            marked: Vec::new(),
             ring: 0,
+            shot_wait: false,
+            shot_img: None,
             dir,
             frame: 0,
             capturing: false,
@@ -208,6 +221,11 @@ impl NavicraftApp {
                 _ => None,
             })
         });
+        let mut shot = shot;
+        if r.shot_wait {
+            // A clean picture asked by `Step::Shot`: it is saved by that step.
+            r.shot_img = shot.take();
+        }
         if let (Some(img), Some(tx)) = (shot, r.saver.as_ref()) {
             r.frame += 1;
             r.backlog.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -281,6 +299,13 @@ impl NavicraftApp {
                         None => {
                             if t > 150 {
                                 eprintln!("record: target not found: {key} #{nth}");
+                                if std::env::var_os("NAVICRAFT_REC_DEBUG").is_some() {
+                                    MARKS.with(|m| {
+                                        let mut k: Vec<_> = m.borrow().keys().cloned().collect();
+                                        k.sort();
+                                        eprintln!("record: marks: {k:?}");
+                                    });
+                                }
                                 advance = true;
                             } else {
                                 r.t += 1;
@@ -293,6 +318,10 @@ impl NavicraftApp {
                             };
                             if t == 0 {
                                 r.from = r.pos;
+                                if std::env::var_os("NAVICRAFT_REC_DEBUG").is_some() {
+                                    let all = MARKS.with(|m| m.borrow().get(&shown_key(key)).cloned().unwrap_or_default());
+                                    eprintln!("record: move {key} #{nth} -> {rect:?} (all {all:?})");
+                                }
                             }
                             let k = ease((t + 1) as f32 / n.max(1) as f32);
                             let prev = r.pos;
@@ -358,6 +387,45 @@ impl NavicraftApp {
                         break;
                     }
                 }
+                Step::Mark(key, nth) => {
+                    r.marked.push((*key, *nth));
+                    advance = true;
+                }
+                Step::Unmark => {
+                    r.marked.clear();
+                    advance = true;
+                }
+                Step::Wheel(dy) => {
+                    r.pending.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Line,
+                        delta: Vec2::new(0.0, *dy),
+                        modifiers: NONE,
+                    });
+                    r.idx += 1;
+                    r.t = 0;
+                    break;
+                }
+                Step::Shot(name) => {
+                    // The first pictures may still carry the pointer and caption.
+                    if t < 2 {
+                        r.shot_img = None;
+                    }
+                    if let (true, Some(img)) = (t >= 2, r.shot_img.take()) {
+                        save_png(&r.dir.join(format!("{name}.png")), &img);
+                        r.shot_wait = false;
+                        advance = true;
+                    } else if t > 200 {
+                        eprintln!("record: no picture for {name}");
+                        r.shot_wait = false;
+                        advance = true;
+                    } else {
+                        if t == 0 {
+                            r.shot_wait = true;
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                        r.t += 1;
+                    }
+                }
                 Step::Newline => {
                     if let Some(WorkspaceTab::SqlQuery { ac, .. }) = self.tabs.get_mut(self.active_tab_idx) {
                         ac.close();
@@ -398,7 +466,9 @@ impl NavicraftApp {
 
         if r.capturing {
             paint_overlay(ctx, &r);
-            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+            if !r.shot_wait {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+            }
         }
         if r.ring > 0 {
             r.ring -= 1;
@@ -411,7 +481,7 @@ impl NavicraftApp {
 fn paint_overlay(ctx: &egui::Context, r: &Recorder) {
     let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::new("record_overlay")));
     // Caption, at the bottom centre.
-    if !r.caption.is_empty() {
+    if !r.caption.is_empty() && !r.shot_wait {
         let screen = ctx.screen_rect();
         let galley = p.layout_no_wrap(r.caption.clone(), egui::FontId::proportional(17.0), Color32::WHITE);
         let size = galley.size() + Vec2::new(36.0, 18.0);
@@ -424,6 +494,20 @@ fn paint_overlay(ctx: &egui::Context, r: &Recorder) {
             Color32::from_rgb(255, 170, 40),
         );
         p.galley(rect.min + Vec2::new(20.0, 9.0), galley, Color32::WHITE);
+    }
+    // Outlined widgets.
+    for (key, nth) in &r.marked {
+        if let Some(rect) = find(key, *nth) {
+            // A row wider than its panel: only the part that fits the panel.
+            let rect = Rect::from_min_max(rect.min, Pos2::new(rect.right().min(rect.left() + 560.0), rect.bottom()))
+                .expand2(Vec2::new(1.0, 0.0));
+            p.rect_filled(rect, 3.0, Color32::from_rgba_unmultiplied(255, 170, 40, 36));
+            p.rect_stroke(rect, 3.0, Stroke::new(2.5, Color32::from_rgb(255, 150, 20)));
+        }
+    }
+    // Clean pictures have no click ring or pointer.
+    if r.shot_wait {
+        return;
     }
     // Click ring.
     if r.ring > 0 {
@@ -454,7 +538,7 @@ fn paint_overlay(ctx: &egui::Context, r: &Recorder) {
 // databases `comercial` and `rrhh`; "desarrollo" sees `sandbox`.
 
 const PROD: &str = "rec_prod";
-const DEV: &str = "rec_dev";
+const LOCAL: &str = "rec_local";
 
 fn connected(app: &NavicraftApp, id: &str) -> bool {
     app.active.contains_key(id)
@@ -474,6 +558,43 @@ fn tab_is_query_done(app: &NavicraftApp) -> bool {
     matches!(app.tabs.get(app.active_tab_idx), Some(WorkspaceTab::SqlQuery { running: false, result: Some(_), .. }))
 }
 
+
+fn conn_id(app: &NavicraftApp, name: &str) -> Option<String> {
+    app.connections.iter().find(|c| c.name == name).map(|c| c.id.clone())
+}
+
+fn connected_name(app: &NavicraftApp, name: &str) -> bool {
+    conn_id(app, name).is_some_and(|id| app.active.contains_key(&id))
+}
+
+fn db_loaded_name(app: &NavicraftApp, name: &str, db: &str) -> bool {
+    conn_id(app, name).is_some_and(|id| db_loaded(app, &id, db))
+}
+
+fn test_finished(app: &NavicraftApp) -> bool {
+    app.connection_dialog.as_ref().is_some_and(|d| d.test_finished())
+}
+
+fn dialog_closed(app: &NavicraftApp) -> bool {
+    app.connection_dialog.is_none()
+}
+
+fn close_ac(a: &mut NavicraftApp, _ctx: &egui::Context) {
+    if let Some(WorkspaceTab::SqlQuery { ac, .. }) = a.tabs.get_mut(a.active_tab_idx) {
+        ac.close();
+    }
+}
+
+fn tab_is_data_done(app: &NavicraftApp) -> bool {
+    matches!(app.tabs.get(app.active_tab_idx), Some(WorkspaceTab::TableData { loading: false, grid: Some(_), .. }))
+}
+
+fn tab_is_design_done(app: &NavicraftApp) -> bool {
+    matches!(app.tabs.get(app.active_tab_idx), Some(WorkspaceTab::TableDesign { loading: false, edit: Some(_), .. }))
+}
+
+const SHOT_SQL: &str = "SELECT r.nombre AS rol, COUNT(*) AS usuarios, MAX(u.creado_en) AS ultima_alta\nFROM usuarios u\nJOIN roles r ON r.id = u.rol_id\nWHERE u.activo = 1\nGROUP BY r.nombre\nORDER BY usuarios DESC;";
+
 fn story_steps(story: &str) -> Vec<Step> {
     use Anchor::*;
     use Step::*;
@@ -482,307 +603,468 @@ fn story_steps(story: &str) -> Vec<Step> {
     match story {
         "dual" => vec![
             Do(|a, ctx| {
+                a.start_connect(ctx, LOCAL);
                 a.start_connect(ctx, PROD);
-                a.start_connect(ctx, DEV);
             }),
-            Settle(|a| connected(a, PROD) && connected(a, DEV)),
+            Settle(|a| connected(a, LOCAL) && connected(a, PROD)),
             Do(|a, ctx| {
-                a.expanded_conns.insert(DEV.into());
-                open_db(a, ctx, PROD, "comercial");
-            }),
-            Settle(|a| db_loaded(a, PROD, "comercial")),
-            Wait(6),
-            StartRec,
-            Caption(n_("Panel doble (F3): dos bases de datos lado a lado")),
-            Wait(10),
-            Move("tool:Panel doble", 0, Center, 16),
-            Wait(3),
-            Click(left, NONE),
-            Wait(14),
-            Caption(n_("El árbol abre cada base en el panel que elijas")),
-            Move("tree:sandbox", 0, Left(70.0), 16),
-            Wait(3),
-            Click(right, NONE),
-            Wait(8),
-            Move("menu:Abrir en panel derecho", 0, Left(50.0), 12),
-            Wait(4),
-            Click(left, NONE),
-            WaitFor(|a| db_loaded(a, DEV, "sandbox"), 60),
-            Wait(14),
-            Caption(n_("Selecciona tablas con Ctrl+clic y envíalas al otro panel")),
-            Move("obj:clientes", 0, Left(40.0), 18),
-            Wait(2),
-            Click(left, NONE),
-            Wait(6),
-            Move("obj:productos", 0, Left(40.0), 8),
-            Click(left, CTRL),
-            Wait(6),
-            Move("obj:pedidos", 0, Left(40.0), 8),
-            Click(left, CTRL),
-            Wait(8),
-            Click(right, NONE),
-            Wait(8),
-            Move("menu:Copiar estructura y datos", 0, Left(60.0), 12),
-            Wait(4),
-            Click(left, NONE),
-            Wait(10),
-            Caption(n_("Entre conexiones distintas se abre la Transferencia de datos")),
-            Move("btn:Siguiente", 0, Center, 18),
-            Wait(4),
-            Click(left, NONE),
-            Wait(16),
-            Move("btn:Siguiente", 0, Center, 8),
-            Wait(4),
-            Click(left, NONE),
-            Wait(8),
-            Move("btn:Iniciar", 0, Center, 12),
-            Wait(6),
-            Click(left, NONE),
-            WaitFor(|a| a.transfer_dialog.as_ref().is_some_and(|t| t.done.is_some() && !t.running), 200),
-            Wait(24),
-            Move("btn:Cerrar", 0, Center, 14),
-            Wait(3),
-            Click(left, NONE),
-            Do(|a, ctx| {
-                // The target panel shows the new tables.
-                if let Some(p) = a.other_pane.as_ref() {
-                    if p.conn_id.as_deref() == Some(DEV) {
-                        a.refresh_target_db(ctx, DEV, "sandbox");
-                    }
-                }
-            }),
-            Wait(14),
-            Caption(n_("Al cambiar de panel, el árbol sigue su conexión y resalta la tabla")),
-            Move("obj:clientes", 1, Left(40.0), 18),
-            Wait(3),
-            Click(left, NONE),
-            Wait(26),
-            Move("obj:pedidos", 0, Left(40.0), 18),
-            Wait(3),
-            Click(left, NONE),
-            Wait(26),
-            Caption(n_("Cada pestaña indica de qué conexión es")),
-            DoubleClick(NONE),
-            Wait(14),
-            Move("tab:pedidos @comercial", 0, Center, 16),
-            Wait(30),
-        ],
-        "readonly" => vec![
-            Do(|a, _| {
-                a.expanded_conns.clear();
-            }),
-            Wait(4),
-            StartRec,
-            Caption(n_("Abrir (Solo lectura): menú contextual o Shift+doble clic")),
-            Wait(8),
-            Move("tree:produccion", 0, Left(70.0), 16),
-            Wait(3),
-            Click(right, NONE),
-            Wait(10),
-            Move("menu:Abrir (Solo lectura)", 0, Left(70.0), 14),
-            Wait(8),
-            Click(left, NONE),
-            WaitFor(|a| connected(a, PROD), 80),
-            Do(|a, _| {
                 a.expanded_conns.insert(PROD.into());
+                open_db(a, ctx, LOCAL, "portal");
             }),
-            Wait(10),
-            Move("tree:comercial", 0, Left(70.0), 14),
-            Wait(3),
-            DoubleClick(NONE),
-            WaitFor(|a| db_loaded(a, PROD, "comercial"), 60),
-            Wait(8),
-            Caption(n_("Se ve, se copia y se exporta; escribir está deshabilitado")),
-            Move("obj:clientes", 0, Left(40.0), 16),
-            Wait(3),
-            DoubleClick(NONE),
-            Wait(18),
-            Move("btn:grid-add", 0, Center, 16),
-            Wait(26),
-            Caption(n_("El editor SQL acepta lecturas y rechaza las escrituras")),
-            Move("tool:Nueva Consulta", 0, Center, 16),
-            Wait(3),
-            Click(left, NONE),
-            Wait(8),
-            Move("sql:editor", 0, Left(120.0), 12),
-            Click(left, NONE),
-            Wait(3),
-            Press(Key::A, CTRL),
-            Wait(2),
-            Type("UPDATE clientes SET ciudad = 'Ushuaia' WHERE id = 7;"),
-            Do(|a, _| {
-                if let Some(WorkspaceTab::SqlQuery { ac, .. }) = a.tabs.get_mut(a.active_tab_idx) {
-                    ac.close();
-                }
-            }),
-            Wait(6),
-            Move("btn:Ejecutar", 0, Center, 14),
-            Wait(3),
-            Click(left, NONE),
-            WaitFor(tab_is_query_done, 60),
-            Wait(30),
-            Caption(n_("Cambiar a Lectura/Escritura: en caliente, sin perder la consulta")),
-            Move("btn:switch-rw-query", 0, Center, 18),
-            Wait(6),
-            Click(left, NONE),
-            Wait(14),
-            Move("btn:Ejecutar", 0, Center, 16),
-            Wait(3),
-            Click(left, NONE),
-            WaitFor(tab_is_query_done, 60),
-            Wait(34),
-        ],
-        "autocomplete" => vec![
-            Do(|a, ctx| a.start_connect(ctx, PROD)),
-            Settle(|a| connected(a, PROD)),
-            Do(|a, ctx| open_db(a, ctx, PROD, "comercial")),
-            Settle(|a| db_loaded(a, PROD, "comercial")),
-            Do(|a, ctx| {
-                // Tables and columns for the suggestions, before recording.
-                a.open_new_query_tab(None);
-                let _ = ctx;
-            }),
-            Wait(30),
+            Settle(|a| db_loaded(a, LOCAL, "portal")),
+            Wait(4),
             StartRec,
-            Caption(n_("Autocompletado: palabras SQL, tablas, campos y alias")),
-            Move("sql:editor", 0, Left(120.0), 16),
-            Click(left, NONE),
-            Wait(4),
-            Press(Key::A, CTRL),
-            Wait(2),
-            Type("SELECT c.nombre, c.ciudad, COUNT(p.id) AS pedidos, SUM(p.total) AS total"),
-            Newline,
-            Type("FROM cli"),
-            Wait(14),
-            Press(Key::Enter, NONE),
-            Wait(4),
-            Type(" c"),
-            Newline,
-            Type("JOIN ped"),
-            Wait(14),
-            Press(Key::Enter, NONE),
-            Wait(4),
-            Type(" p ON p.cli"),
-            Wait(14),
-            Press(Key::Enter, NONE),
-            Wait(4),
-            Type(" = c.id"),
-            Newline,
-            Caption(n_("alias. lista los campos de su tabla")),
-            Type("WHERE p.est"),
-            Wait(14),
-            Press(Key::Enter, NONE),
-            Type(" <> 'cancelado'"),
-            Newline,
-            Type("GROUP BY c."),
-            Wait(18),
-            Press(Key::Enter, NONE),
+            Caption(n_("Panel doble (F3): dos servidores lado a lado")),
+            Wait(6),
+            Move("tool:Panel doble", 0, Center, 13),
             Wait(3),
+            Click(left, NONE),
+            Wait(8),
+            Caption(n_("Cada base se abre en el panel que elijas")),
+            Move("tree:portal", 1, Left(60.0), 14),
+            Wait(3),
+            Click(right, NONE),
+            Wait(5),
+            Move("menu:Abrir en panel derecho", 0, Left(50.0), 10),
+            Wait(3),
+            Click(left, NONE),
+            WaitFor(|a| db_loaded(a, PROD, "portal"), 60),
+            Wait(10),
+            Caption(n_("Estructura de «usuarios» en localhost y en Producción")),
+            Move("obj:usuarios", 0, Left(40.0), 14),
+            Wait(3),
+            Click(right, NONE),
+            Wait(5),
+            Move("menu:Diseñar Tabla", 0, Left(50.0), 10),
+            Wait(3),
+            Click(left, NONE),
+            Wait(11),
+            Move("obj:usuarios", 0, Left(40.0), 14),
+            Wait(3),
+            Click(right, NONE),
+            Wait(5),
+            Move("menu:Diseñar Tabla", 0, Left(50.0), 10),
+            Wait(3),
+            Click(left, NONE),
+            Wait(14),
+            Caption(n_("Un campo de más: «telefono» solo existe en localhost")),
+            Move("col:telefono", 0, Left(60.0), 14),
+            Mark("col:telefono", 0),
+            Wait(22),
+            Shot("dual-compare"),
+            Unmark,
+            Caption(n_("Tipos distintos: email varchar(120) frente a varchar(255)")),
+            Move("col:email", 0, Left(60.0), 11),
+            Mark("col:email", 0),
+            Wait(6),
+            Move("col:email", 1, Left(60.0), 18),
+            Mark("col:email", 1),
+            Wait(18),
+            Unmark,
+            Caption(n_("activo: boolean frente a smallint")),
+            Move("col:activo", 1, Left(60.0), 10),
+            Mark("col:activo", 1),
+            Wait(5),
+            Move("col:activo", 0, Left(60.0), 18),
+            Mark("col:activo", 0),
+            Wait(18),
+            Unmark,
+            Caption(n_("Consultas en ambos paneles: F6 cambia de panel")),
+            Press(Key::F6, NONE),
+            Wait(6),
+            Move("tool:Nueva Consulta", 0, Center, 14),
+            Wait(3),
+            Click(left, NONE),
+            Wait(6),
+            Move("sql:editor", 0, Left(160.0), 10),
+            Click(left, NONE),
+            Wait(3),
+            Press(Key::A, CTRL),
+            Wait(3),
+            Type("SELECT r.nombre AS rol, COUNT(*) AS usuarios"),
             Newline,
-            Type("ORDER BY total DESC;"),
+            Type("FROM usuarios u JOIN roles r ON r.id = u.rol_id"),
+            Newline,
+            Type("GROUP BY r.nombre ORDER BY 2 DESC;"),
             Do(|a, _| {
                 if let Some(WorkspaceTab::SqlQuery { ac, .. }) = a.tabs.get_mut(a.active_tab_idx) {
                     ac.close();
                 }
             }),
-            Wait(8),
-            Caption(n_("Ctrl+R ejecuta; los resultados se exportan a txt, csv o xlsx")),
+            Wait(4),
             Press(Key::R, CTRL),
             WaitFor(tab_is_query_done, 60),
-            Wait(40),
-        ],
-        "dba" => vec![
-            Do(|a, ctx| a.start_connect(ctx, PROD)),
-            Settle(|a| connected(a, PROD)),
-            Do(|a, ctx| open_db(a, ctx, PROD, "comercial")),
-            Settle(|a| db_loaded(a, PROD, "comercial")),
+            Wait(12),
+            Press(Key::F6, NONE),
             Wait(6),
-            StartRec,
-            Caption(n_("Diseño de tablas: campos, índices, claves foráneas y DDL")),
-            Move("obj:pedidos", 0, Left(40.0), 16),
-            Wait(3),
-            Click(right, NONE),
-            Wait(8),
-            Move("menu:Diseñar Tabla", 0, Left(50.0), 12),
+            Move("tool:Nueva Consulta", 0, Center, 14),
             Wait(3),
             Click(left, NONE),
-            Wait(18),
-            Move("subtab:Índices", 0, Center, 14),
-            Click(left, NONE),
-            Wait(18),
-            Move("subtab:Claves foráneas", 0, Center, 12),
-            Click(left, NONE),
-            Wait(18),
-            Move("subtab:DDL actual", 0, Center, 12),
-            Click(left, NONE),
-            Wait(26),
-            Caption(n_("Usuarios y roles, con privilegios de servidor y por objeto")),
-            Move("tab:Objetos", 0, Center, 14),
-            Click(left, NONE),
-            Wait(4),
-            Move("tool:Usuario", 0, Left(20.0), 14),
-            Click(left, NONE),
-            Wait(8),
-            Move("menu:Usuario", 0, Left(30.0), 8),
-            Wait(3),
-            Click(left, NONE),
-            Wait(18),
-            Move("acct:app_web@%", 0, Left(40.0), 14),
-            Wait(3),
-            Click(left, NONE),
-            Wait(8),
-            Move("btn:Gestión de privilegios", 0, Center, 14),
-            Wait(3),
-            Click(left, NONE),
-            Wait(34),
-            Caption(n_("F1: todos los atajos de teclado y ratón")),
-            Press(Key::F1, NONE),
-            Wait(40),
-            Press(Key::Escape, NONE),
             Wait(6),
-        ],
-        "transfer" => vec![
-            Do(|a, ctx| {
-                a.start_connect(ctx, PROD);
-                a.start_connect(ctx, DEV);
+            Move("sql:editor", 1, Left(160.0), 11),
+            Click(left, NONE),
+            Wait(3),
+            Press(Key::A, CTRL),
+            Wait(3),
+            Type("SELECT r.nombre AS rol, COUNT(*) AS usuarios"),
+            Newline,
+            Type("FROM usuarios u JOIN roles r ON r.id = u.rol_id"),
+            Newline,
+            Type("GROUP BY r.nombre ORDER BY 2 DESC;"),
+            Do(|a, _| {
+                if let Some(WorkspaceTab::SqlQuery { ac, .. }) = a.tabs.get_mut(a.active_tab_idx) {
+                    ac.close();
+                }
             }),
-            Settle(|a| connected(a, PROD) && connected(a, DEV)),
-            Do(|a, ctx| open_db(a, ctx, PROD, "comercial")),
-            Settle(|a| db_loaded(a, PROD, "comercial")),
-            Wait(6),
+            Wait(4),
+            Press(Key::R, CTRL),
+            WaitFor(tab_is_query_done, 60),
+            Caption(n_("Misma consulta, dos servidores: comparas los resultados al instante")),
+            Wait(36),
+            Shot("dual-queries"),
+        ],
+        "sqlserver" => vec![
+            Wait(4),
             StartRec,
-            Caption(n_("Transferencia de datos inteligente para tablas grandes")),
-            Wait(8),
+            Caption(n_("Conexión nueva en modo Automático: navicraft detecta el servidor")),
+            Wait(5),
+            Move("tool:Conexión", 0, Center, 14),
+            Wait(3),
+            Click(left, NONE),
+            Wait(6),
+            Move("field:name", 0, Left(80.0), 12),
+            Click(left, NONE),
+            Type("almacen-sqlserver"),
+            Move("field:host", 0, Left(80.0), 8),
+            Click(left, NONE),
+            Press(Key::A, CTRL),
+            Wait(3),
+            Type("127.0.0.1"),
+            Move("field:port", 0, Left(30.0), 8),
+            Click(left, NONE),
+            Type("14330"),
+            Move("field:user", 0, Left(40.0), 8),
+            Click(left, NONE),
+            Type("sa"),
+            Move("field:pass", 0, Left(40.0), 8),
+            Click(left, NONE),
+            Type("Navi_Test_2026!"),
+            Wait(4),
+            Move("dlg:test", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            WaitFor(test_finished, 150),
+            Caption(n_("Detectado antes de iniciar sesión: Microsoft SQL Server")),
+            Wait(18),
+            Shot("autodetect"),
+            Move("dlg:accept", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            WaitFor(dialog_closed, 40),
+            Wait(5),
+            Caption(n_("Bases, tablas, vistas y procedimientos de SQL Server")),
+            Move("tree:almacen-sqlserver", 0, Left(70.0), 16),
+            Wait(3),
+            DoubleClick(NONE),
+            WaitFor(|a| connected_name(a, "almacen-sqlserver"), 120),
+            Wait(6),
+            Move("tree:almacen", 0, Left(70.0), 14),
+            Wait(3),
+            DoubleClick(NONE),
+            WaitFor(|a| db_loaded_name(a, "almacen-sqlserver", "almacen"), 120),
+            Wait(14),
+            Caption(n_("Diseño de tabla con sus índices y el DDL de T-SQL")),
             Move("obj:movimientos", 0, Left(40.0), 16),
             Wait(3),
             Click(right, NONE),
+            Wait(5),
+            Move("menu:Diseñar Tabla", 0, Left(50.0), 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(13),
+            Move("subtab:Índices", 0, Center, 12),
+            Click(left, NONE),
+            Wait(13),
+            Move("subtab:DDL actual", 0, Center, 12),
+            Click(left, NONE),
+            Wait(20),
+            Shot("sqlserver-ddl"),
+            Caption(n_("Mantenimiento: estadísticas, CHECKTABLE y reconstrucción de índices")),
+            Move("tab:Objetos", 0, Center, 14),
+            Click(left, NONE),
+            Wait(5),
+            Move("obj:movimientos", 0, Left(40.0), 16),
+            Wait(3),
+            Click(right, NONE),
+            Wait(5),
+            Move("menu:Mantener", 0, Left(40.0), 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(5),
+            Move("menu:Mantener", 0, Left(230.0), 8),
+            Wait(4),
+            Move("menu:Actualizar estadísticas", 0, Left(20.0), 8),
+            Wait(6),
+            Move("menu:Reconstruir índices", 0, Left(20.0), 8),
+            Wait(6),
+            Click(left, NONE),
+            WaitFor(tab_is_query_done, 200),
+            Wait(18),
+            Caption(n_("Consultas T-SQL con autocompletado y resultados en rejilla")),
+            Move("sql:editor", 0, Left(200.0), 12),
+            Click(left, NONE),
+            Press(Key::A, CTRL),
+            Wait(2),
+            Type("SELECT TOP 8 p.sku, p.nombre, p.stock, v.id AS bajo_stock"),
+            Newline,
+            Type("FROM productos p JOIN v_stock_bajo v ON v.id = p.id"),
+            Newline,
+            Type("ORDER BY p.stock;"),
+            Do(close_ac),
+            Wait(6),
+            Press(Key::R, CTRL),
+            WaitFor(tab_is_query_done, 100),
+            Wait(40),
+        ],
+        "ssh" => vec![
+            Wait(6),
+            StartRec,
+            Caption(n_("Túnel SSH con el cliente integrado: sin programas externos")),
             Wait(8),
-            Move("menu:Copiar", 0, Left(40.0), 10),
+            Move("tool:Conexión", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(8),
+            Move("field:name", 0, Left(80.0), 10),
+            Click(left, NONE),
+            Type("Producción (bastión)"),
+            Move("field:host", 0, Left(80.0), 8),
+            Click(left, NONE),
+            Press(Key::A, CTRL),
+            Wait(2),
+            Type("navicraft-demo-prod"),
+            Move("field:port", 0, Left(30.0), 8),
+            Click(left, NONE),
+            Type("5432"),
+            Move("field:user", 0, Left(40.0), 8),
+            Click(left, NONE),
+            Type("dba"),
+            Move("field:pass", 0, Left(40.0), 8),
+            Click(left, NONE),
+            Type("demo1234"),
+            Wait(4),
+            Move("dtab:SSH", 0, Center, 12),
+            Wait(2),
+            Click(left, NONE),
+            Wait(6),
+            Move("ssh:enable", 0, Left(10.0), 10),
+            Click(left, NONE),
+            Wait(6),
+            Move("ssh:client", 0, Left(60.0), 10),
+            Click(left, NONE),
+            Wait(6),
+            Move("item:Integrado", 0, Left(40.0), 8),
             Wait(3),
             Click(left, NONE),
             Wait(6),
-            Move("tree:sandbox", 0, Left(70.0), 18),
+            Move("ssh:user", 0, Left(40.0), 8),
+            Click(left, NONE),
+            Type("dba"),
+            Move("ssh:port", 0, Left(30.0), 8),
+            Click(left, NONE),
+            Press(Key::A, CTRL),
+            Wait(2),
+            Type("2222"),
+            Move("ssh:host", 0, Left(60.0), 8),
+            Click(left, NONE),
+            Type("127.0.0.1"),
+            Move("ssh:auth", 0, Left(60.0), 8),
+            Click(left, NONE),
+            Wait(5),
+            Move("item:Contraseña", 0, Left(40.0), 8),
+            Wait(3),
+            Click(left, NONE),
+            Wait(5),
+            Move("ssh:pass", 0, Left(60.0), 8),
+            Click(left, NONE),
+            Type("demo1234"),
+            Wait(6),
+            Caption(n_("known_hosts se lee y se actualiza sin ssh-keyscan")),
+            Move("ssh:trust", 0, Center, 12),
+            Wait(8),
+            Click(left, NONE),
+            Wait(14),
+            Move("dlg:test", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            WaitFor(test_finished, 200),
+            Caption(n_("El túnel se abre y detecta el servidor")),
+            Wait(30),
+            Shot("ssh-tunnel"),
+            Move("dlg:accept", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            WaitFor(dialog_closed, 40),
+            Wait(6),
+            Move("tree:Producción (bastión)", 0, Left(70.0), 14),
+            Wait(3),
+            DoubleClick(NONE),
+            WaitFor(|a| connected_name(a, "Producción (bastión)"), 200),
+            Wait(8),
+            Move("tree:portal", 0, Left(70.0), 12),
+            Wait(3),
+            DoubleClick(NONE),
+            WaitFor(|a| db_loaded_name(a, "Producción (bastión)", "portal"), 120),
+            Caption(n_("La base de Producción, alcanzada a través del bastión")),
+            Wait(30),
+        ],
+
+        "dump" => vec![
+            Do(|a, ctx| {
+                let _ = std::fs::create_dir_all("/tmp/backups");
+                let _ = std::fs::remove_file("/tmp/backups/portal_2026-12-20.sql");
+                a.start_connect(ctx, LOCAL);
+                a.start_connect(ctx, PROD);
+            }),
+            Settle(|a| connected(a, LOCAL) && connected(a, PROD)),
+            Do(|a, ctx| {
+                a.expanded_conns.insert(LOCAL.into());
+                open_db(a, ctx, PROD, "portal");
+            }),
+            Settle(|a| db_loaded(a, PROD, "portal")),
+            Wait(6),
+            StartRec,
+            Caption(n_("Volcado SQL propio de PostgreSQL: esquemas, identidades y claves foráneas")),
+            Wait(10),
+            Move("tree:portal", 1, Left(60.0), 16),
             Wait(3),
             Click(right, NONE),
             Wait(8),
-            Move("menu:Pegar estructura y datos", 0, Left(60.0), 12),
+            Move("menu:Archivo de volcado SQL...", 0, Left(50.0), 12),
             Wait(3),
             Click(left, NONE),
-            Wait(14),
-            Move("btn:Siguiente", 0, Center, 16),
-            Wait(4),
+            Wait(10),
+            Move("prompt:value", 0, Left(80.0), 12),
             Click(left, NONE),
-            Wait(16),
-            Move("btn:Siguiente", 0, Center, 8),
-            Wait(4),
+            Press(Key::A, CTRL),
+            Wait(2),
+            Type("/tmp/backups/portal_2026-12-20.sql"),
+            Wait(8),
+            Shot("dump-dialog"),
+            Move("prompt:ok", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            WaitFor(|_| std::fs::metadata("/tmp/backups/portal_2026-12-20.sql").is_ok_and(|m| m.len() > 1000), 100),
+            Wait(24),
+            Caption(n_("Se restaura en otra base, sin errores")),
+            Move("tree:portal", 0, Left(60.0), 18),
+            Wait(3),
+            Click(right, NONE),
+            Wait(8),
+            Move("menu:Nueva Base de datos", 0, Left(50.0), 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(10),
+            Move("prompt:value", 0, Left(80.0), 12),
+            Click(left, NONE),
+            Type("portal_copia"),
+            Wait(8),
+            Move("prompt:ok", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(24),
+            Move("tree:portal_copia", 0, Left(60.0), 16),
+            Wait(3),
+            Click(right, NONE),
+            Wait(8),
+            Move("menu:Ejecutar Archivo SQL...", 0, Left(50.0), 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(10),
+            Move("prompt:value", 0, Left(80.0), 12),
+            Click(left, NONE),
+            Type("/tmp/backups/portal_2026-12-20.sql"),
+            Wait(8),
+            Move("prompt:ok", 0, Center, 12),
+            Wait(3),
+            Click(left, NONE),
+            Wait(50),
+            Move("tree:portal_copia", 0, Left(60.0), 16),
+            Wait(3),
+            DoubleClick(NONE),
+            Wait(20),
+            Caption(n_("Los 140 usuarios de Producción, en la copia")),
+            Move("obj:usuarios", 0, Left(40.0), 14),
+            Wait(3),
+            DoubleClick(NONE),
+            WaitFor(tab_is_data_done, 100),
+            Wait(40),
+        ],
+        "shots" => vec![
+            Do(|a, ctx| {
+                a.start_connect(ctx, LOCAL);
+                a.start_connect(ctx, PROD);
+            }),
+            Settle(|a| connected(a, LOCAL) && connected(a, PROD)),
+            Do(|a, ctx| {
+                a.expanded_conns.insert(LOCAL.into());
+                open_db(a, ctx, PROD, "portal");
+            }),
+            Settle(|a| db_loaded(a, PROD, "portal")),
+            Wait(10),
+            Shot("overview-light"),
+            Move("obj:usuarios", 0, Left(40.0), 4),
+            Click(right, NONE),
+            Wait(6),
+            Move("menu:Mantener", 0, Left(40.0), 4),
             Click(left, NONE),
             Wait(8),
-            Caption(n_("Tabla grande detectada: índices al final, páginas adaptativas y reconexión")),
-            Move("btn:Iniciar", 0, Center, 16),
+            Shot("context-menu"),
+            Press(Key::Escape, NONE),
+            Wait(3),
+            Press(Key::Escape, NONE),
             Wait(4),
+            Do(|a, ctx| a.open_table_data_tab(ctx, PROD, "portal", "usuarios")),
+            Settle(tab_is_data_done),
+            Wait(8),
+            Shot("data"),
+            Do(|a, ctx| a.open_table_design_tab(ctx, PROD, "portal", "usuarios")),
+            Settle(tab_is_design_done),
+            Wait(8),
+            Shot("design"),
+            Do(|a, ctx| {
+                a.open_new_query_tab(Some(SHOT_SQL.to_string()));
+                let id = a.tabs[a.active_tab_idx].key_id();
+                a.run_query_tab(ctx, id);
+            }),
+            Settle(tab_is_query_done),
+            Wait(8),
+            Shot("query"),
+            Do(|a, _| a.settings.dark = true),
+            Wait(12),
+            Move("tab:Objetos", 0, Center, 4),
             Click(left, NONE),
-            WaitFor(|a| a.transfer_dialog.as_ref().is_some_and(|t| t.done.is_some() && !t.running), 400),
-            Wait(50),
+            Wait(10),
+            Shot("overview-dark"),
+        ],
+        "probe" => vec![
+            Do(|a, ctx| {
+                a.start_connect(ctx, LOCAL);
+                a.start_connect(ctx, PROD);
+            }),
+            Settle(|a| connected(a, LOCAL) && connected(a, PROD)),
+            Do(|a, ctx| {
+                a.expanded_conns.insert(PROD.into());
+                open_db(a, ctx, LOCAL, "portal");
+            }),
+            Settle(|a| db_loaded(a, LOCAL, "portal")),
+            Wait(6),
+            StartRec,
+            Wait(5),
+            Move("tool:Panel doble", 0, Center, 10),
+            Click(left, NONE),
+            Wait(10),
+            Move("tree:nada", 0, Center, 10),
         ],
         _ => {
             eprintln!("record: unknown story {story} (dual, readonly, autocomplete, dba, transfer)");

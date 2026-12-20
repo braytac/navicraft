@@ -3610,3 +3610,66 @@ El servicio en {}:{} no respondió como MySQL, MariaDB, PostgreSQL ni SQL Server
 
 No se encontró ningún servidor de base de datos en {} en los puertos estándar (3306, 5432, 1433). Indica el puerto.
 > No database server was found on {} at the standard ports (3306, 5432, 1433). Enter the port.
+
+Panel doble (F3): dos servidores lado a lado
+> Double panel (F3): two servers side by side
+
+Cada base se abre en el panel que elijas
+> Each database opens in the panel you choose
+
+Estructura de «usuarios» en localhost y en Producción
+> Structure of «usuarios» on localhost and on Production
+
+Un campo de más: «telefono» solo existe en localhost
+> An extra field: «telefono» only exists on localhost
+
+Tipos distintos: email varchar(120) frente a varchar(255)
+> Different types: email varchar(120) vs varchar(255)
+
+activo: boolean frente a smallint
+> activo: boolean vs smallint
+
+Consultas en ambos paneles: F6 cambia de panel
+> Queries in both panels: F6 switches panel
+
+Misma consulta, dos servidores: comparas los resultados al instante
+> Same query, two servers: compare the results at once
+
+Conexión nueva en modo Automático: navicraft detecta el servidor
+> New connection in Automatic mode: navicraft detects the server
+
+Detectado antes de iniciar sesión: Microsoft SQL Server
+> Detected before logging in: Microsoft SQL Server
+
+Bases, tablas, vistas y procedimientos de SQL Server
+> SQL Server databases, tables, views and procedures
+
+Diseño de tabla con sus índices y el DDL de T-SQL
+> Table design with its indexes and the T-SQL DDL
+
+Mantenimiento: estadísticas, CHECKTABLE y reconstrucción de índices
+> Maintenance: statistics, CHECKTABLE and index rebuild
+
+Consultas T-SQL con autocompletado y resultados en rejilla
+> T-SQL queries with autocomplete and grid results
+
+Túnel SSH con el cliente integrado: sin programas externos
+> SSH tunnel with the built-in client: no external programs
+
+known_hosts se lee y se actualiza sin ssh-keyscan
+> known_hosts is read and updated without ssh-keyscan
+
+El túnel se abre y detecta el servidor
+> The tunnel opens and detects the server
+
+La base de Producción, alcanzada a través del bastión
+> The Production database, reached through the bastion
+
+Volcado SQL propio de PostgreSQL: esquemas, identidades y claves foráneas
+> PostgreSQL's own SQL dump: schemas, identity columns and foreign keys
+
+Se restaura en otra base, sin errores
+> It restores into another database with no errors
+
+Los 140 usuarios de Producción, en la copia
+> The 140 users of Production, in the copy

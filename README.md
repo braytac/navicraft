@@ -13,7 +13,7 @@ The app was built with [Craft Anything](https://github.com/) from a single promp
 ## Highlights
 
 - **Automatic server type.** New connections start in *Automatic* mode: navicraft asks the server what it is before logging in (without using the password) and recognises MySQL, MariaDB, PostgreSQL and SQL Server. With an empty port it tries the standard ones (3306, 5432, 1433). The result is remembered, shown with its icon in the connection tree, and detected again if the host, port or tunnel change. The type can still be chosen by hand.
-- **Live theme and DPI.** Light/dark theme and high-DPI scale (100 % to 300 %) are changed in *Tools → Options* and apply instantly, without restarting.
+- **Live theme and DPI.** Light/dark theme and high-DPI scale (100 % to 175 %, in steps of 5 %) are changed in *Tools → Options* or with the slider of the status bar (clicking, dragging or with the mouse wheel over it) and apply instantly, without restarting.
 - **SSH tunnels, two clients.** When the system has OpenSSH, navicraft uses it by default, with your own configuration (`~/.ssh/config`, keys, agent and `known_hosts`), so you can force algorithms and use every option you already know. A built-in client is always available too, so the tunnel also works on machines without `ssh`.
 - **Double panel (F3).** Two object lists side by side, each with its own database, from the same connection or another one, like a two-panel file manager. Copy tables from one panel to the other with a right click, without losing sight of what source and target already hold.
 - **`DELIMITER` scripts and SQL export of objects.** The SQL editor runs long scripts with `DELIMITER //` / `$$` (procedures, functions and triggers), like the `mysql` client. Views, functions, procedures, triggers and events are exported, one, several or all, to a single `.sql` script.
@@ -171,7 +171,7 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 
 ### Interface
 - *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…). *Help → Keyboard and mouse shortcuts* (F1) lists all of them. Hovering a tab shows its connection and database.
-- *Tools → Options*: **language** (automatic, Spanish or English), **light or dark theme** and **high DPI** (method and scale factor from 100 % to 300 %). Changes apply instantly, without restarting.
+- *Tools → Options*: **language** (automatic, Spanish or English), **light or dark theme** and **high DPI** (method and scale factor from 100 % to 175 %, in steps of 5 %, also with the mouse wheel over the slider). Changes apply instantly, without restarting.
 - System file picker for paths (SQL scripts, dumps, imports, SSH keys and certificates).
 - Lightweight `egui` / `eframe` interface with low resource usage.
 - Placeholder hints in input boxes are a light grey, unlike the values typed in.

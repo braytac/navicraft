@@ -643,7 +643,7 @@ impl NavicraftApp {
         if std::env::args().any(|a| a == "--show-options") {
             app.options_dialog = Some(OptionsDialog {
                 snapshot: app.settings.clone(),
-                pct_edit: app.settings.scale_pct.clamp(100, 300),
+                pct_edit: app.settings.scale_pct.clamp(SCALE_MIN, SCALE_MAX),
             });
         }
         app
@@ -3574,7 +3574,7 @@ impl NavicraftApp {
                         if menu_item(ui, true, tr("Opciones..."), "") {
                             self.options_dialog = Some(OptionsDialog {
                                 snapshot: self.settings.clone(),
-                                pct_edit: self.settings.scale_pct.clamp(100, 300),
+                                pct_edit: self.settings.scale_pct.clamp(SCALE_MIN, SCALE_MAX),
                             });
                         }
                     });
@@ -6077,7 +6077,7 @@ impl NavicraftApp {
                                     .hint_text(theme::hint("nombre_de_tabla")),
                             );
                         }
-                        if !ed.pg {
+                        if !ed.pg && !ms_view {
                             ui.label(tr("Motor:"));
                             ui.add_enabled_ui(!ro, |ui| {
                                 ComboBox::from_id_salt(("design_engine", tab_id))
@@ -6647,21 +6647,24 @@ impl NavicraftApp {
         let id = egui::Id::new("status_scale_drag");
         let mut pct: u32 = ui
             .data(|d| d.get_temp::<u32>(id))
-            .unwrap_or(self.settings.scale_pct.clamp(100, 300));
+            .unwrap_or(self.settings.scale_pct.clamp(SCALE_MIN, SCALE_MAX));
         ui.label(RichText::new(format!("{pct}%")).size(11.0).color(theme::TEXT_MUTED()));
         let r = ui
             .scope(|ui| {
                 ui.spacing_mut().slider_width = 90.0;
                 ui.spacing_mut().interact_size.y = 14.0;
                 ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_LIGHT();
-                ui.add(egui::Slider::new(&mut pct, 100..=300).step_by(25.0).show_value(false))
+                ui.add(egui::Slider::new(&mut pct, SCALE_MIN..=SCALE_MAX).step_by(SCALE_STEP as f64).show_value(false))
             })
             .inner
             .on_hover_text(tr("Factor de escala"));
-        if r.dragged() {
+        recorder::mark(|| "status:scale".into(), r.rect);
+        // Mouse wheel over the slider: one step per notch; applied once it stops.
+        let scrolling = scale_wheel(ui, &r, &mut pct, id.with("wheel"));
+        if r.dragged() || scrolling {
             ui.data_mut(|d| d.insert_temp(id, pct));
         }
-        let commit = !r.dragged() && pct != self.settings.scale_pct;
+        let commit = !r.dragged() && !scrolling && pct != self.settings.scale_pct;
         if commit {
             ui.data_mut(|d| d.remove::<u32>(id));
             self.settings.scale_pct = pct;
@@ -6837,12 +6840,12 @@ impl NavicraftApp {
                         match &m.kind {
                             PromptKind::RenameTable { .. } => {
                                 ui.label(tr("Nuevo nombre:"));
-                                ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(260.0));
+                                recorder::mark(|| "prompt:value".into(), ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(260.0)).rect);
                                 ui.end_row();
                             }
                             PromptKind::DuplicateTable { .. } => {
                                 ui.label(tr("Nombre de la copia:"));
-                                ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(260.0));
+                                recorder::mark(|| "prompt:value".into(), ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(260.0)).rect);
                                 ui.end_row();
                                 ui.label("");
                                 ui.horizontal(|ui| {
@@ -6853,7 +6856,7 @@ impl NavicraftApp {
                             }
                             PromptKind::NewDatabase { .. } | PromptKind::EditDatabase { .. } if prompt_d == Dialect::Ms => {
                                 ui.label(tr("Nombre de base de datos:"));
-                                ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0));
+                                recorder::mark(|| "prompt:value".into(), ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0)).rect);
                                 ui.end_row();
                                 ui.label(tr("Colación:"));
                                 ui.horizontal(|ui| {
@@ -6881,7 +6884,7 @@ impl NavicraftApp {
                             }
                             PromptKind::NewDatabase { .. } | PromptKind::EditDatabase { .. } if prompt_pg => {
                                 ui.label(tr("Nombre de base de datos:"));
-                                ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0));
+                                recorder::mark(|| "prompt:value".into(), ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0)).rect);
                                 ui.end_row();
                                 if matches!(m.kind, PromptKind::NewDatabase { .. }) {
                                     ui.label(tr("Codificación:"));
@@ -6903,7 +6906,7 @@ impl NavicraftApp {
                             PromptKind::NewDatabase { .. } | PromptKind::EditDatabase { .. } => {
                                 if matches!(m.kind, PromptKind::NewDatabase { .. }) {
                                     ui.label(tr("Nombre de base de datos:"));
-                                    ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0));
+                                    recorder::mark(|| "prompt:value".into(), ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0)).rect);
                                     ui.end_row();
                                 }
                                 ui.label(tr("Juego de caracteres:"));
@@ -6953,10 +6956,14 @@ impl NavicraftApp {
                             PromptKind::RunSqlFile { db, .. } => {
                                 ui.label(tr("Archivo .sql:"));
                                 ui.horizontal(|ui| {
-                                    ui.add(
-                                        egui::TextEdit::singleline(&mut m.value)
-                                            .desired_width(300.0)
-                                            .hint_text(theme::hint(tr("Pulse «Examinar...» para elegir el archivo"))),
+                                    recorder::mark(
+                                        || "prompt:value".into(),
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut m.value)
+                                                .desired_width(300.0)
+                                                .hint_text(theme::hint(tr("Pulse «Examinar...» para elegir el archivo"))),
+                                        )
+                                        .rect,
                                     );
                                     if ui.button(tr("Examinar...")).clicked() {
                                         prompt_pick = Some(PickRequest::open(
@@ -6985,7 +6992,7 @@ impl NavicraftApp {
                             PromptKind::DumpSql { .. } => {
                                 ui.label(tr("Guardar en:"));
                                 ui.horizontal(|ui| {
-                                    ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(300.0));
+                                    recorder::mark(|| "prompt:value".into(), ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(300.0)).rect);
                                     if ui.button(tr("Examinar...")).clicked() {
                                         prompt_pick = Some(PickRequest::save(
                                             FileTarget::Prompt,
@@ -8236,12 +8243,14 @@ impl NavicraftApp {
                             ui.visuals_mut().widgets.inactive.bg_fill = theme::BORDER_LIGHT();
                             let r = ui.add_enabled(
                                 enabled,
-                                egui::Slider::new(&mut pct_edit, 100..=300)
-                                    .step_by(25.0)
+                                egui::Slider::new(&mut pct_edit, SCALE_MIN..=SCALE_MAX)
+                                    .step_by(SCALE_STEP as f64)
                                     .show_value(false),
                             );
+                            // Mouse wheel over the slider: one step per notch.
+                            let scrolling = enabled && scale_wheel(ui, &r, &mut pct_edit, egui::Id::new("options_scale_wheel"));
                             // Applied when the slider is released, so it doesn't jump under the pointer.
-                            if !r.dragged() && pct_edit != self.settings.scale_pct {
+                            if !r.dragged() && !scrolling && pct_edit != self.settings.scale_pct {
                                 self.settings.scale_pct = pct_edit;
                             }
                             ui.label(format!("{pct_edit}%"));
@@ -9175,6 +9184,44 @@ fn query_script(name: &str, db: &str, sql: &str, use_db: bool) -> String {
 }
 
 /// Suggested path for a file in the user's home folder.
+/// Range and step of the "Factor de escala" sliders (percent).
+const SCALE_MIN: u32 = 100;
+const SCALE_MAX: u32 = 175;
+const SCALE_STEP: u32 = 5;
+
+/// Mouse wheel over a scale slider: each notch moves `SCALE_STEP` (up = larger).
+/// Returns true while the wheel is being used (and a moment after), so the
+/// caller applies the value once it stops and the controls don't move under
+/// the pointer meanwhile.
+fn scale_wheel(ui: &egui::Ui, r: &egui::Response, pct: &mut u32, id: egui::Id) -> bool {
+    let now = ui.input(|i| i.time);
+    if r.hovered() {
+        let dy = ui.input(|i| i.raw_scroll_delta.y);
+        if dy != 0.0 {
+            let mut acc = ui.data(|d| d.get_temp::<f32>(id.with("acc"))).unwrap_or(0.0) + dy;
+            if acc.abs() >= 30.0 {
+                let delta = if acc > 0.0 { SCALE_STEP as i32 } else { -(SCALE_STEP as i32) };
+                *pct = (*pct as i32 + delta).clamp(SCALE_MIN as i32, SCALE_MAX as i32) as u32;
+                acc = 0.0;
+            }
+            ui.data_mut(|d| {
+                d.insert_temp(id.with("acc"), acc);
+                d.insert_temp(id.with("t"), now);
+            });
+            // The wheel belongs to the slider: nothing under it scrolls.
+            ui.input_mut(|i| {
+                i.raw_scroll_delta = Vec2::ZERO;
+                i.smooth_scroll_delta = Vec2::ZERO;
+            });
+        }
+    }
+    let pending = ui.data(|d| d.get_temp::<f64>(id.with("t"))).is_some_and(|t| now - t < 0.4);
+    if pending {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+    pending
+}
+
 fn default_file_path(file_name: &str) -> String {
     dirs::home_dir()
         .map(|h| h.join(file_name).display().to_string())
@@ -9595,7 +9642,7 @@ fn object_menu(
                 if menu_item(ui, true, tr("Archivo de volcado SQL..."), "") {
                     a = Some(ObjAction::Dump(nm()));
                 }
-                ui.menu_button(tr("Mantener"), |ui| {
+                let maintain = ui.menu_button(tr("Mantener"), |ui| {
                     let ops: &[(&str, &'static str)] = if pg {
                         &[
                             (tr("Analizar Tabla"), "ANALYZE"),
@@ -9622,6 +9669,7 @@ fn object_menu(
                         }
                     }
                 });
+                recorder::mark(|| format!("menu:{}", tr("Mantener")), maintain.response.rect);
                 ui.separator();
                 if menu_item(ui, true, tr("Copiar nombre"), "Ctrl+C") {
                     a = Some(ObjAction::CopyName(nm()));
@@ -9832,7 +9880,9 @@ fn dialog_buttons(ui: &mut egui::Ui, ok_label: &str) -> Option<bool> {
         if ui.button(tr("Cancelar")).clicked() {
             r = Some(false);
         }
-        if ui.button(RichText::new(ok_label).strong()).clicked() {
+        let ok = ui.button(RichText::new(ok_label).strong());
+        recorder::mark(|| "prompt:ok".into(), ok.rect);
+        if ok.clicked() {
             r = Some(true);
         }
     });
