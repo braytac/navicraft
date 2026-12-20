@@ -3497,6 +3497,54 @@ Linux: instala el paquete del cliente OpenSSH (openssh-client en Debian/Ubuntu, 
 Cliente SSH no encontrado
 > SSH client not found
 
+SQL Server...
+> SQL Server...
+
+SQL Server: el diseño se muestra en modo lectura; modifica la tabla con ALTER TABLE en una consulta.
+> SQL Server: the design is shown read-only; change the table with ALTER TABLE in a query.
+
+(predeterminada del servidor)
+> (server default)
+
+Actualizar estadísticas
+> Update statistics
+
+Reconstruir índices
+> Rebuild indexes
+
+Tabla `{}` duplicada como `{}` (sin claves ni índices).
+> Table `{}` duplicated as `{}` (without keys or indexes).
+
+Base de datos «{}» actualizada.
+> Database "{}" updated.
+
+Colación no válida: {}
+> Invalid collation: {}
+
+SQL Server: nombre o IP; una instancia con nombre se escribe servidor\INSTANCIA (se busca con SQL Server Browser si el puerto es 1433). Usuario vacío = autenticación de Windows (solo en Windows).
+> SQL Server: name or IP; a named instance is written server\INSTANCE (looked up with SQL Server Browser when the port is 1433). Empty user = Windows authentication (Windows only).
+
+Nombre o IP del servidor.
+> Server name or IP.
+
+Indica usuario y contraseña de SQL Server (la autenticación de Windows solo está disponible en Windows).
+> Enter the SQL Server user and password (Windows authentication is only available on Windows).
+
+SQL Server no tiene eventos programados (usa trabajos del Agente SQL Server).
+> SQL Server has no scheduled events (use SQL Server Agent jobs).
+
+Error de conexión SQL Server ({}): {}
+> SQL Server connection error ({}): {}
+
+No se encontró la tabla "{}"
+> Table "{}" not found
+
+El servidor no devolvió la definición de `{}` (¿no existe, está cifrada o faltan privilegios?)
+> The server did not return the definition of `{}` (does it not exist, is it encrypted, or are privileges missing?)
+
+La transferencia de datos entre servidores todavía no admite SQL Server. Usa Exportar / Importar o un volcado SQL.
+> Data transfer between servers does not support SQL Server yet. Use Export / Import or an SQL dump.
+
 OpenSSH del sistema (no instalado)
 > System OpenSSH (not installed)
 

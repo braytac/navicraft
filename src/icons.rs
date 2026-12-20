@@ -345,7 +345,8 @@ pub fn draw_lock_icon(painter: &Painter, center: Pos2) {
 }
 
 // ---------------------------------------------------------------------------
-// Server emblems (own drawings: a leaping dolphin for MySQL, a seal for MariaDB)
+// Server emblems (own drawings: a leaping dolphin for MySQL, a seal for MariaDB,
+// an elephant for PostgreSQL, a disk drum for SQL Server)
 // rasterised once into small white masks and painted on a coloured tile.
 // ---------------------------------------------------------------------------
 
@@ -419,6 +420,25 @@ fn elephant_cover(x: f32, y: f32) -> bool {
     (head || ear_l || ear_r || trunk || curl || tusk) && !eye_l && !eye_r
 }
 
+/// SQL Server: a stack of three disks (a generic database drum).
+fn drum_cover(x: f32, y: f32) -> bool {
+    let (cx, rx, ry) = (0.5, 0.33, 0.11);
+    let (top, bottom) = (0.20, 0.80);
+    let body = (cx - rx..=cx + rx).contains(&x) && (top..=bottom).contains(&y);
+    let shape = body || in_ellipse(x, y, cx, top, rx, ry, 0.0) || in_ellipse(x, y, cx, bottom, rx, ry, 0.0);
+    // Seams between the disks: lower halves of ellipse outlines.
+    let seam = |cy: f32| {
+        let d = ((x - cx) / rx).powi(2) + ((y - cy) / ry).powi(2);
+        y > cy && (0.62..=1.0).contains(&d)
+    };
+    // Lid: a ring that shows the top face.
+    let lid = {
+        let d = ((x - cx) / rx).powi(2) + ((y - top) / ry).powi(2);
+        (0.45..=0.72).contains(&d)
+    };
+    shape && !seam(0.40) && !seam(0.60) && !lid
+}
+
 fn rasterize(size: usize, cover: impl Fn(f32, f32) -> bool) -> egui::ColorImage {
     let ss = 4;
     let mut pixels = Vec::with_capacity(size * size);
@@ -449,6 +469,7 @@ pub struct ServerLogos {
     dolphin: egui::TextureHandle,
     seal: egui::TextureHandle,
     elephant: egui::TextureHandle,
+    drum: egui::TextureHandle,
 }
 
 impl ServerLogos {
@@ -457,10 +478,12 @@ impl ServerLogos {
         let dolphin = rasterize(48, |x, y| dolphin_cover(x, y, &samples));
         let seal = rasterize(48, seal_cover);
         let elephant = rasterize(48, elephant_cover);
+        let drum = rasterize(48, drum_cover);
         Self {
             elephant: ctx.load_texture("logo_elephant", elephant, egui::TextureOptions::LINEAR),
             dolphin: ctx.load_texture("logo_dolphin", dolphin, egui::TextureOptions::LINEAR),
             seal: ctx.load_texture("logo_seal", seal, egui::TextureOptions::LINEAR),
+            drum: ctx.load_texture("logo_drum", drum, egui::TextureOptions::LINEAR),
         }
     }
 }
@@ -482,12 +505,14 @@ pub fn draw_server_icon(
         (false, _) => Color32::from_rgb(92, 98, 106),
         (true, ServerKind::MariaDb) => Color32::from_rgb(194, 128, 84),
         (true, ServerKind::Postgres) => Color32::from_rgb(51, 103, 145),
+        (true, ServerKind::SqlServer) => Color32::from_rgb(170, 40, 48),
         (true, _) => Color32::from_rgb(0, 117, 143),
     };
     painter.rect_filled(tile, 3.0, bg);
     let tex = match kind {
         ServerKind::MariaDb => &logos.seal,
         ServerKind::Postgres => &logos.elephant,
+        ServerKind::SqlServer => &logos.drum,
         _ => &logos.dolphin,
     };
     painter.image(

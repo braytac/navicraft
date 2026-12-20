@@ -308,6 +308,7 @@ pub fn import(xml: &str) -> Result<ImportResult, String> {
             "MYSQL" => (DbEngine::MySql, ServerKind::MySql, 3306),
             "MARIADB" => (DbEngine::MySql, ServerKind::MariaDb, 3306),
             "POSTGRESQL" | "POSTGRES" | "PGSQL" => (DbEngine::Postgres, ServerKind::Postgres, 5432),
+            "SQLSERVER" | "MSSQL" => (DbEngine::SqlServer, ServerKind::SqlServer, 1433),
             _ => {
                 res.skipped += 1;
                 continue;

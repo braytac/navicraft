@@ -606,6 +606,7 @@ pub enum ServerKind {
     MySql,
     MariaDb,
     Postgres,
+    SqlServer,
 }
 
 /// Engine family used to talk to the server.
@@ -614,15 +615,23 @@ pub enum DbEngine {
     #[default]
     MySql,
     Postgres,
+    /// Microsoft SQL Server (and Azure SQL).
+    SqlServer,
 }
 
 impl ConnectionConfig {
+    /// True when this connection uses the SQL Server driver.
+    pub fn is_sqlserver(&self) -> bool {
+        self.engine == DbEngine::SqlServer || self.server_kind == ServerKind::SqlServer
+    }
+
     /// True when this connection must use the PostgreSQL driver.
     /// Old entries on port 5432 with an unknown server are treated as PostgreSQL.
     pub fn is_postgres(&self) -> bool {
-        self.engine == DbEngine::Postgres
-            || self.server_kind == ServerKind::Postgres
-            || (self.port == 5432 && self.server_kind == ServerKind::Unknown)
+        !self.is_sqlserver()
+            && (self.engine == DbEngine::Postgres
+                || self.server_kind == ServerKind::Postgres
+                || (self.port == 5432 && self.server_kind == ServerKind::Unknown))
     }
 
     /// Connect timeout of the database connection (None = wait as long as the system does).
@@ -663,6 +672,8 @@ impl ServerKind {
         let v = version.to_ascii_lowercase();
         if v.contains("postgresql") {
             Self::Postgres
+        } else if v.contains("microsoft sql server") || v.contains("azure sql") {
+            Self::SqlServer
         } else if v.contains("mariadb") {
             Self::MariaDb
         } else if v.chars().any(|c| c.is_ascii_digit()) {
@@ -678,6 +689,7 @@ impl ServerKind {
             Self::MySql => "MySQL",
             Self::MariaDb => "MariaDB",
             Self::Postgres => "PostgreSQL",
+            Self::SqlServer => "SQL Server",
         }
     }
 }

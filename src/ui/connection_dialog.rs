@@ -239,6 +239,9 @@ impl ConnectionDialog {
                         if self.draft.server_kind == ServerKind::Postgres {
                             self.draft.engine = DbEngine::Postgres;
                         }
+                        if self.draft.server_kind == ServerKind::SqlServer {
+                            self.draft.engine = DbEngine::SqlServer;
+                        }
                         Ok(ok)
                     }
                     Err(err) => {
@@ -486,31 +489,46 @@ impl ConnectionDialog {
                     .selected_text(match self.draft.engine {
                         DbEngine::MySql => tr("MySQL / MariaDB"),
                         DbEngine::Postgres => "PostgreSQL",
+                        DbEngine::SqlServer => "SQL Server",
                     })
                     .width(190.0)
                     .show_ui(ui, |ui| {
                         ui.selectable_value(&mut self.draft.engine, DbEngine::MySql, tr("MySQL / MariaDB"));
                         ui.selectable_value(&mut self.draft.engine, DbEngine::Postgres, "PostgreSQL");
+                        ui.selectable_value(&mut self.draft.engine, DbEngine::SqlServer, "SQL Server");
                     });
                 if before != self.draft.engine {
                     self.draft.server_kind = ServerKind::Unknown;
-                    match self.draft.engine {
-                        DbEngine::Postgres => {
-                            if self.port_text.trim() == "3306" || self.port_text.trim().is_empty() {
-                                self.port_text = "5432".into();
-                            }
+                    // The usual port of the new engine, unless the user typed another one.
+                    let usual = matches!(self.port_text.trim(), "" | "3306" | "5432" | "1433");
+                    if usual {
+                        self.port_text = match self.draft.engine {
+                            DbEngine::Postgres => "5432",
+                            DbEngine::MySql => "3306",
+                            DbEngine::SqlServer => "1433",
                         }
-                        DbEngine::MySql => {
-                            if self.port_text.trim() == "5432" || self.port_text.trim().is_empty() {
-                                self.port_text = "3306".into();
-                            }
+                        .into();
+                    }
+                    let user = self.draft.username.trim();
+                    if matches!(user, "" | "root" | "postgres" | "sa") {
+                        self.draft.username = match self.draft.engine {
+                            DbEngine::Postgres => "postgres",
+                            DbEngine::MySql => "root",
+                            DbEngine::SqlServer => "sa",
                         }
+                        .into();
                     }
                 }
                 ui.end_row();
 
                 ui.label(tr("Host:"));
-                ui.add(egui::TextEdit::singleline(&mut self.draft.host).desired_width(335.0));
+                let host_hint = if self.draft.engine == DbEngine::SqlServer { "servidor\\INSTANCIA" } else { "localhost" };
+                ui.add(egui::TextEdit::singleline(&mut self.draft.host).desired_width(335.0).hint_text(theme::hint(host_hint)))
+                    .on_hover_text(if self.draft.engine == DbEngine::SqlServer {
+                        tr("SQL Server: nombre o IP; una instancia con nombre se escribe servidor\\INSTANCIA (se busca con SQL Server Browser si el puerto es 1433). Usuario vacío = autenticación de Windows (solo en Windows).")
+                    } else {
+                        tr("Nombre o IP del servidor.")
+                    });
                 ui.end_row();
 
                 ui.label(tr("Puerto:"));
@@ -533,12 +551,12 @@ impl ConnectionDialog {
                 ui.checkbox(&mut self.draft.save_password, tr("Guardar contraseña"));
                 ui.end_row();
 
-                if self.draft.engine == DbEngine::Postgres {
+                if matches!(self.draft.engine, DbEngine::Postgres | DbEngine::SqlServer) {
                     ui.label(tr("Base de datos inicial:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.draft.initial_db)
                             .desired_width(190.0)
-                            .hint_text(theme::hint("postgres")),
+                            .hint_text(theme::hint(if self.draft.engine == DbEngine::SqlServer { "master" } else { "postgres" })),
                     );
                     ui.end_row();
                 }

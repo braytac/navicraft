@@ -21,6 +21,7 @@ use std::time::Instant;
 pub enum Backend {
     My(Pool),
     Pg(Arc<crate::pg::PgHub>),
+    Ms(Arc<crate::mssql::MsHub>),
 }
 
 impl Backend {
@@ -28,6 +29,7 @@ impl Backend {
         match self {
             Backend::My(_) => Dialect::My,
             Backend::Pg(_) => Dialect::Pg,
+            Backend::Ms(_) => Dialect::Ms,
         }
     }
     pub fn is_pg(&self) -> bool {
@@ -40,6 +42,8 @@ impl Backend {
 pub enum Dialect {
     My,
     Pg,
+    /// SQL Server: [brackets], N'unicode' literals, "schema.table" names (dbo by default).
+    Ms,
 }
 
 impl Dialect {
@@ -47,6 +51,7 @@ impl Dialect {
         match self {
             Dialect::My => backtick_ident(ident),
             Dialect::Pg => format!("\"{}\"", ident.replace('"', "\"\"")),
+            Dialect::Ms => format!("[{}]", ident.replace(']', "]]")),
         }
     }
     pub fn lit(self, v: Option<&str>) -> String {
@@ -55,6 +60,7 @@ impl Dialect {
             Some(s) => match self {
                 Dialect::My => quote_sql_string(s),
                 Dialect::Pg => format!("'{}'", s.replace('\'', "''")),
+                Dialect::Ms => format!("N'{}'", s.replace('\'', "''")),
             },
         }
     }
@@ -66,6 +72,40 @@ impl Dialect {
                 Some((s, t)) if !s.is_empty() && !t.is_empty() => format!("{}.{}", self.q(s), self.q(t)),
                 _ => format!("{}.{}", self.q("public"), self.q(table)),
             },
+            Dialect::Ms => {
+                let (s, t) = crate::mssql::split_name(table);
+                if db.is_empty() {
+                    format!("{}.{}", self.q(&s), self.q(&t))
+                } else {
+                    format!("{}.{}.{}", self.q(db), self.q(&s), self.q(&t))
+                }
+            }
+        }
+    }
+
+    /// Engines whose tables are named "schema.table" (PostgreSQL, SQL Server).
+    pub fn has_schemas(self) -> bool {
+        matches!(self, Dialect::Pg | Dialect::Ms)
+    }
+
+    /// Paging tail for a SELECT: `LIMIT n OFFSET m`, or on SQL Server
+    /// `OFFSET m ROWS FETCH NEXT n ROWS ONLY` (it needs an ORDER BY: one that
+    /// keeps the server's order is added when `has_order` is false).
+    pub fn page(self, has_order: bool, limit: u64, offset: u64) -> String {
+        match self {
+            Dialect::Ms => format!(
+                "{} OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY",
+                if has_order { "" } else { " ORDER BY (SELECT NULL)" }
+            ),
+            _ => format!(" LIMIT {limit} OFFSET {offset}"),
+        }
+    }
+
+    /// `SELECT` of the first `n` rows of a table.
+    pub fn select_first(self, fq_table: &str, n: u64) -> String {
+        match self {
+            Dialect::Ms => format!("SELECT TOP ({n}) * FROM {fq_table};"),
+            _ => format!("SELECT * FROM {fq_table} LIMIT {n};"),
         }
     }
 }
@@ -307,6 +347,11 @@ pub fn test_connection(cfg: &ConnectionConfig) -> Result<String, TestFailure> {
         crate::tunnel::open_for(cfg).map_err(|e| TestFailure { at_ssh: true, msg: e.msg })?;
     let db_err = |msg: String| TestFailure { at_ssh: false, msg };
 
+    if cfg.is_sqlserver() {
+        let (_hub, ver, _) = crate::mssql::connect(cfg, &db_host, db_port, _tunnel.is_some()).map_err(db_err)?;
+        let via = if cfg.ssh.enabled { tr(" vía túnel SSH") } else { "" };
+        return Ok(tf!("Conexión exitosa{} · Servidor: {}", via, ver));
+    }
     if cfg.is_postgres() {
         let (_hub, ver, _) = crate::pg::connect(cfg, &db_host, db_port).map_err(db_err)?;
         let via = if cfg.ssh.enabled { tr(" vía túnel SSH") } else { "" };
@@ -329,6 +374,17 @@ pub fn connect_and_list_databases(
 ) -> Result<(ActiveConnection, Vec<String>), String> {
     let (tunnel, db_host, db_port) = crate::tunnel::open_for(cfg).map_err(|e| e.msg)?;
 
+    if cfg.is_sqlserver() {
+        let (hub, version, databases) = crate::mssql::connect(cfg, &db_host, db_port, tunnel.is_some())?;
+        return Ok((
+            ActiveConnection {
+                pool: Backend::Ms(Arc::new(hub)),
+                tunnel,
+                server_version: version,
+            },
+            databases,
+        ));
+    }
     if cfg.is_postgres() {
         let (hub, version, databases) = crate::pg::connect(cfg, &db_host, db_port)?;
         return Ok((
@@ -389,6 +445,7 @@ pub fn fetch_database_objects(b: &Backend, db: &str) -> Result<DatabaseObjects, 
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::fetch_database_objects(h, db),
+        Backend::Ms(h) => return crate::mssql::fetch_database_objects(h, db),
     };
     let mut conn = pool
         .get_conn()
@@ -510,6 +567,7 @@ pub fn fetch_table_rows(
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::fetch_table_rows(h, db, table, where_clause, order_by, limit, offset),
+        Backend::Ms(h) => return crate::mssql::fetch_table_rows(h, db, table, where_clause, order_by, limit, offset),
     };
     let mut conn = pool
         .get_conn()
@@ -604,6 +662,7 @@ pub fn fetch_table_design(b: &Backend, db: &str, table: &str) -> Result<TableDes
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::fetch_table_design(h, db, table),
+        Backend::Ms(h) => return crate::mssql::fetch_table_design(h, db, table),
     };
     let mut conn = pool
         .get_conn()
@@ -879,6 +938,7 @@ pub fn execute_sql_ro(b: &Backend, db_opt: Option<&str>, sql: &str, read_only: b
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::execute_sql(h, db_opt, sql, read_only),
+        Backend::Ms(h) => return crate::mssql::execute_sql(h, db_opt, sql, read_only),
     };
     let start = Instant::now();
     let mut conn = match pool.get_conn() {
@@ -1062,7 +1122,8 @@ pub fn dump_sql(
 ) -> Result<String, String> {
     let pool = match b {
         Backend::My(p) => p,
-        Backend::Pg(_) => return dump_sql_generic(b, db, only_tables, with_data, out_path),
+        Backend::Pg(h) => return crate::pg::dump_sql(h, db, only_tables, with_data, out_path),
+        Backend::Ms(h) => return crate::mssql::dump_sql(h, db, only_tables, with_data, out_path),
     };
     let mut conn = pool
         .get_conn()
@@ -1146,6 +1207,7 @@ pub fn list_databases(b: &Backend, filter_csv: &str) -> Result<Vec<String>, Stri
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::list_databases(h, filter_csv),
+        Backend::Ms(h) => return crate::mssql::list_databases(h, filter_csv),
     };
     let mut conn = pool
         .get_conn()
@@ -1184,6 +1246,7 @@ pub fn run_statements(b: &Backend, db: Option<&str>, stmts: &[String]) -> Result
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::run_statements(h, db, stmts),
+        Backend::Ms(h) => return crate::mssql::run_statements(h, db, stmts),
     };
     let mut conn = pool
         .get_conn()
@@ -1208,6 +1271,24 @@ pub fn drop_tables(b: &Backend, db: &str, tables: &[String]) -> Result<(), Strin
         Backend::Pg(_) => {
             let list: Vec<String> = tables.iter().map(|t| Dialect::Pg.table(db, t)).collect();
             return run_statements(b, Some(db), &[format!("DROP TABLE {}", list.join(", "))]);
+        }
+        // SQL Server refuses to drop a table still referenced by a foreign key,
+        // even by one dropped in the same statement: those keys go first.
+        Backend::Ms(_) => {
+            let d = Dialect::Ms;
+            let list: Vec<String> = tables.iter().map(|t| d.table(db, t)).collect();
+            let ids: Vec<String> = tables
+                .iter()
+                .map(|t| format!("OBJECT_ID({})", d.lit(Some(&d.table("", t)))))
+                .collect();
+            let drop_fks = format!(
+                "DECLARE @s nvarchar(max) = N''; \
+                 SELECT @s += N'ALTER TABLE ' + QUOTENAME(OBJECT_SCHEMA_NAME(parent_object_id)) + N'.' + QUOTENAME(OBJECT_NAME(parent_object_id)) \
+                 + N' DROP CONSTRAINT ' + QUOTENAME(name) + N'; ' FROM sys.foreign_keys WHERE referenced_object_id IN ({}); \
+                 EXEC sp_executesql @s;",
+                ids.join(", ")
+            );
+            return run_in_transaction(b, Some(db), &[drop_fks, format!("DROP TABLE {}", list.join(", "))]);
         }
     };
     let mut conn = pool
@@ -1272,6 +1353,7 @@ pub fn database_charset(b: &Backend, db: &str) -> Result<(String, String), Strin
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::database_charset(h, db),
+        Backend::Ms(h) => return crate::mssql::database_charset(h, db),
     };
     let mut conn = pool
         .get_conn()
@@ -1314,6 +1396,7 @@ pub fn apply_row_changes(
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::apply_row_changes(h, db, table, ops),
+        Backend::Ms(h) => return crate::mssql::apply_row_changes(h, db, table, ops),
     };
     let mut conn = pool
         .get_conn()
@@ -1562,6 +1645,7 @@ pub fn fetch_object_ddl(b: &Backend, db: &str, kind: &str, name: &str) -> Result
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::fetch_object_ddl(h, db, kind, name),
+        Backend::Ms(h) => return crate::mssql::fetch_object_ddl(h, db, kind, name),
     };
     let mut conn = pool
         .get_conn()
@@ -1659,6 +1743,7 @@ pub fn replace_object(
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::replace_object(h, db, kind, orig_name, orig_ddl, new_ddl),
+        Backend::Ms(h) => return crate::mssql::replace_object(h, db, kind, orig_name, orig_ddl, new_ddl),
     };
     let mut conn = pool
         .get_conn()
@@ -1708,6 +1793,7 @@ pub fn query_rows(b: &Backend, db: Option<&str>, sql: &str) -> Result<(Vec<Strin
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::query_rows(h, db, sql),
+        Backend::Ms(h) => return crate::mssql::query_rows(h, db, sql),
     };
     let mut conn = pool
         .get_conn()
@@ -1740,6 +1826,7 @@ pub fn run_in_transaction(b: &Backend, db: Option<&str>, stmts: &[String]) -> Re
     let pool = match b {
         Backend::My(p) => p,
         Backend::Pg(h) => return crate::pg::run_in_transaction(h, db, stmts),
+        Backend::Ms(h) => return crate::mssql::run_in_transaction(h, db, stmts),
     };
     let mut conn = pool
         .get_conn()
@@ -1761,6 +1848,7 @@ pub fn run_in_transaction(b: &Backend, db: Option<&str>, stmts: &[String]) -> Re
 pub fn base_tables(b: &Backend, db: &str) -> Result<Vec<String>, String> {
     match b {
         Backend::Pg(h) => crate::pg::base_tables(h, db),
+        Backend::Ms(h) => crate::mssql::base_tables(h, db),
         Backend::My(_) => {
             let (_, rows) = query_rows(
                 b,
@@ -1778,60 +1866,12 @@ pub fn base_tables(b: &Backend, db: &str) -> Result<Vec<String>, String> {
 
 /// Closes cached PostgreSQL clients of a database (before removing or renaming it).
 pub fn forget_db(b: &Backend, db: &str) {
-    if let Backend::Pg(h) = b {
-        h.forget(db);
+    match b {
+        Backend::Pg(h) => h.forget(db),
+        Backend::Ms(h) => h.forget(db),
+        Backend::My(_) => {}
     }
 }
-
-/// SQL dump built from the table designs (used for PostgreSQL).
-fn dump_sql_generic(
-    b: &Backend,
-    db: &str,
-    only_tables: Option<&[String]>,
-    with_data: bool,
-    out_path: &Path,
-) -> Result<String, String> {
-    let d = b.dialect();
-    let tables = match only_tables {
-        Some(t) => t.to_vec(),
-        None => base_tables(b, db)?,
-    };
-    let mut file = File::create(out_path)
-        .map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?;
-    let werr = |e: std::io::Error| tf!("Error escribiendo el volcado: {}", e);
-    writeln!(file, "{}\n", tf!("-- Volcado SQL de \"{}\" generado por navicraft", db)).map_err(werr)?;
-    let mut row_count = 0usize;
-    for t in &tables {
-        let fq = d.table(db, t);
-        let design = fetch_table_design(b, db, t)?;
-        writeln!(file, "{} {fq};", ["DROP", "TABLE IF EXISTS"].join(" ")).map_err(werr)?;
-        writeln!(file, "{}\n", design.create_ddl).map_err(werr)?;
-        if with_data {
-            let mut offset = 0u64;
-            loop {
-                let (cols, rows) = query_rows(
-                    b,
-                    Some(db),
-                    &format!("SELECT * FROM {fq} LIMIT 5000 OFFSET {offset}"),
-                )?;
-                let list: Vec<String> = cols.iter().map(|c| d.q(c)).collect();
-                for r in &rows {
-                    let vals: Vec<String> = r.iter().map(|v| d.lit(v.as_deref())).collect();
-                    writeln!(file, "INSERT INTO {fq} ({}) VALUES ({});", list.join(", "), vals.join(", "))
-                        .map_err(werr)?;
-                }
-                row_count += rows.len();
-                if rows.len() < 5000 {
-                    break;
-                }
-                offset += 5000;
-            }
-            writeln!(file).map_err(werr)?;
-        }
-    }
-    Ok(tf!("Volcado de {} tabla(s) y {} fila(s) guardado en {}", tables.len(), row_count, out_path.display()))
-}
-
 
 /// Options of "Exportar objetos a SQL".
 #[derive(Clone, Copy)]
@@ -2082,6 +2122,10 @@ pub fn run_design_plan(b: &Backend, db: &str, plan: &[(String, Option<String>)])
             let stmts: Vec<String> = plan.iter().map(|(s, _)| s.clone()).collect();
             return crate::pg::run_statements(h, Some(db), &stmts);
         }
+        Backend::Ms(h) => {
+            let stmts: Vec<String> = plan.iter().map(|(s, _)| s.clone()).collect();
+            return crate::mssql::run_statements(h, Some(db), &stmts);
+        }
     };
     let mut conn = pool
         .get_conn()
@@ -2108,6 +2152,9 @@ pub fn run_design_plan(b: &Backend, db: &str, plan: &[(String, Option<String>)])
 
 /// Column names of a table, in order (for the foreign key menus).
 pub fn table_column_names(b: &Backend, db: &str, table: &str) -> Result<Vec<String>, String> {
+    if let Backend::Ms(h) = b {
+        return crate::mssql::column_names(h, db, table);
+    }
     let sql = format!(
         "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} ORDER BY ORDINAL_POSITION",
         quote_sql_string(db),
@@ -2140,6 +2187,7 @@ pub fn completion_tables(b: &Backend, db: &str) -> Result<Vec<String>, String> {
             )?;
             Ok(first_column(rows))
         }
+        Backend::Ms(h) => crate::mssql::completion_tables(h, db),
         Backend::My(_) => {
             let (_, rows) = query_rows(
                 b,
@@ -2173,7 +2221,7 @@ pub fn completion_columns(b: &Backend, db: &str, table: &str) -> Result<Vec<Stri
             let (_, rows) = query_rows(b, Some(db), &sql)?;
             Ok(first_column(rows))
         }
-        Backend::My(_) => table_column_names(b, db, table),
+        Backend::My(_) | Backend::Ms(_) => table_column_names(b, db, table),
     }
 }
 
@@ -2183,6 +2231,10 @@ pub fn completion_columns(b: &Backend, db: &str, table: &str) -> Result<Vec<Stri
 pub fn sql_keywords(b: &Backend) -> Vec<String> {
     let mut words = Vec::new();
     let sources: &[&str] = match b {
+        Backend::Ms(_) => {
+            words.extend(crate::mssql::KEYWORDS.iter().map(|w| w.to_string()));
+            &["SELECT UPPER(name) FROM sys.all_objects WHERE is_ms_shipped = 1 AND type IN ('P','X','FN','IF','TF') AND name LIKE 'sp[_]%'"]
+        }
         Backend::Pg(_) => &["SELECT upper(word) FROM pg_get_keywords()"],
         Backend::My(_) => &[
             "SELECT UPPER(WORD) FROM information_schema.KEYWORDS",
@@ -2202,6 +2254,7 @@ pub fn sql_keywords(b: &Backend) -> Vec<String> {
 /// bytes). Cheap (no COUNT(*)); None when the statistics can't be read.
 pub fn table_size_estimate(b: &Backend, db: &str, table: &str) -> Option<(u64, u64)> {
     let sql = match b {
+        Backend::Ms(h) => return crate::mssql::table_size_estimate(h, db, table),
         Backend::My(_) => format!(
             "SELECT TABLE_ROWS, DATA_LENGTH FROM information_schema.TABLES \
              WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {}",
@@ -2237,6 +2290,9 @@ pub fn ping(b: &Backend) -> Result<(), String> {
 pub enum Session {
     My(mysql::PooledConn),
     Pg(postgres::Client),
+    /// SQL Server: the hub's client of the database, kept for every call (so
+    /// session state lasts as with the other engines).
+    Ms(Arc<crate::mssql::MsHub>, Option<String>),
 }
 
 impl Session {
@@ -2253,6 +2309,7 @@ impl Session {
                 Ok(Session::My(conn))
             }
             Backend::Pg(h) => Ok(Session::Pg(h.dedicated(db)?)),
+            Backend::Ms(h) => Ok(Session::Ms(h.clone(), db.filter(|d| !d.is_empty()).map(str::to_string))),
         }
     }
 
@@ -2263,6 +2320,7 @@ impl Session {
             Session::Pg(c) => c
                 .batch_execute(sql)
                 .map_err(|e| format!("{}\n\nSQL: {}", crate::pg::err_text(&e), sql_excerpt(sql))),
+            Session::Ms(h, db) => crate::mssql::run_statements(h, db.as_deref(), &[sql.to_string()]),
         }
     }
 
@@ -2270,6 +2328,7 @@ impl Session {
     pub fn query(&mut self, sql: &str) -> Result<(Vec<String>, Rows), String> {
         match self {
             Session::Pg(c) => crate::pg::query(c, sql),
+            Session::Ms(h, db) => crate::mssql::query_rows(h, db.as_deref(), sql),
             Session::My(conn) => {
                 let res = conn.query_iter(sql).map_err(|e| e.to_string())?;
                 let cols: Vec<String> = res.columns().as_ref().iter().map(|c| c.name_str().to_string()).collect();

@@ -60,7 +60,8 @@ pub struct DataGrid {
     focus_was_free: bool,
     editing: Option<EditState>,
     /// PostgreSQL quoting instead of MySQL.
-    pub pg: bool,
+    /// SQL flavour of the grid's connection (quoting and literals).
+    pub pg: Dialect,
     /// Result of a query: read only, sorted here (not by the server),
     /// no table behind it.
     pub local: bool,
@@ -80,19 +81,15 @@ pub enum GridAction {
     Status(String),
 }
 
-fn dialect(pg: bool) -> Dialect {
-    if pg {
-        Dialect::Pg
-    } else {
-        Dialect::My
-    }
+fn dialect(pg: Dialect) -> Dialect {
+    pg
 }
 
-fn q(pg: bool, ident: &str) -> String {
+fn q(pg: Dialect, ident: &str) -> String {
     dialect(pg).q(ident)
 }
 
-fn literal(pg: bool, v: &Option<String>) -> String {
+fn literal(pg: Dialect, v: &Option<String>) -> String {
     dialect(pg).lit(v.as_deref())
 }
 
@@ -164,7 +161,7 @@ impl DataGrid {
             view_w: 0.0,
             focus_was_free: true,
             editing: None,
-            pg: false,
+            pg: Dialect::My,
             local: false,
             locked: false,
             form_multiline: None,
@@ -325,7 +322,7 @@ impl DataGrid {
     }
 
     /// Read-only grid for the rows of a query.
-    pub fn from_result(columns: Vec<String>, rows: Vec<Vec<Option<String>>>, pg: bool) -> Self {
+    pub fn from_result(columns: Vec<String>, rows: Vec<Vec<Option<String>>>, pg: Dialect) -> Self {
         let n = columns.len();
         let total_rows = rows.len() as u64;
         let mut g = Self::from_page(TableDataPage {
@@ -1592,11 +1589,10 @@ fn step_cell(r: usize, c: usize, nr: usize, nc: usize, forward: bool) -> (usize,
     }
 }
 
-fn dialect_table(pg: bool, table: &str) -> String {
-    if pg {
-        Dialect::Pg.table("", table)
-    } else {
-        q(false, table)
+fn dialect_table(pg: Dialect, table: &str) -> String {
+    match pg {
+        Dialect::My => q(pg, table),
+        _ => pg.table("", table),
     }
 }
 

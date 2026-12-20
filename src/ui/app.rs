@@ -869,7 +869,7 @@ impl NavicraftApp {
                 .map(|c| self.dialect_of(c))
                 .unwrap_or(Dialect::My);
             if let (Some(db), Some(obj)) = (&self.selected_db, &self.selected_object) {
-                format!("SELECT * FROM {} LIMIT 100;", d.table(db, obj))
+                d.select_first(&d.table(db, obj), 100)
             } else {
                 "SELECT version() AS version, now() AS fecha;".to_string()
             }
@@ -2113,12 +2113,16 @@ impl NavicraftApp {
                 }
             }
             TreeAction::NewDb(id) => {
-                let pg = self.dialect_of(&id) == Dialect::Pg;
+                let d = self.dialect_of(&id);
                 self.prompt = Some(PromptModal {
                     title: tr("Nueva Base de datos").into(),
                     kind: PromptKind::NewDatabase { conn_id: id },
                     value: String::new(),
-                    charset: if pg { "UTF8".into() } else { "utf8mb4".into() },
+                    charset: match d {
+                        Dialect::Pg => "UTF8".into(),
+                        Dialect::Ms => String::new(),
+                        Dialect::My => "utf8mb4".into(),
+                    },
                     collation: String::new(),
                     flag: false,
                 });
@@ -2186,6 +2190,9 @@ impl NavicraftApp {
                     move || db::database_charset(&pool, &d2),
                     move |app, _ctx, res| match res {
                         Ok((cs, col)) => {
+                            // SQL Server has no charset: the field keeps the original
+                            // collation, to tell whether it was changed.
+                            let cs = if app.dialect_of(&id) == Dialect::Ms { col.clone() } else { cs };
                             app.prompt = Some(PromptModal {
                                 title: tf!("Editar Base de Datos «{}»", d),
                                 value: d.clone(),
@@ -2781,7 +2788,13 @@ impl NavicraftApp {
                 });
             }
             ObjAction::Maintain(t, op) => {
-                let sql = if pg {
+                let sql = if dialect == Dialect::Ms {
+                    match op {
+                        "REINDEX" => format!("ALTER INDEX ALL ON {} REBUILD;", fq(&t)),
+                        "CHECK" => format!("DBCC CHECKTABLE ({});", dialect.lit(Some(&dialect.table("", &t)))),
+                        _ => format!("UPDATE STATISTICS {} WITH FULLSCAN;", fq(&t)),
+                    }
+                } else if pg {
                     match op {
                         "VACUUM" => format!("VACUUM (ANALYZE) {};", fq(&t)),
                         "REINDEX" => format!("REINDEX TABLE {};", fq(&t)),
@@ -3078,6 +3091,10 @@ impl NavicraftApp {
                                     c.engine = models::DbEngine::Postgres;
                                     changed = true;
                                 }
+                                if kind == models::ServerKind::SqlServer && c.engine != models::DbEngine::SqlServer {
+                                    c.engine = models::DbEngine::SqlServer;
+                                    changed = true;
+                                }
                             }
                             if changed {
                                 let _ = models::save_connections(&self.connections);
@@ -3105,7 +3122,7 @@ impl NavicraftApp {
                     Err(err) => self.set_status(err, true),
                 },
                 BackgroundEvent::TableDataLoaded { tab_id, result } => {
-                    let pg_tabs: Vec<usize> = self.pg_tab_ids();
+                    let tab_dialect = self.tab_conn(tab_id).map(|c| self.dialect_of(&c)).unwrap_or(Dialect::My);
                     if let Some(WorkspaceTab::TableData {
                         loading,
                         grid,
@@ -3118,7 +3135,7 @@ impl NavicraftApp {
                         match result {
                             Ok(page) => {
                                 let mut g = DataGrid::from_page(page);
-                                g.pg = pg_tabs.contains(&tab_id);
+                                g.pg = tab_dialect;
                                 // Form view moving across pages: first or last record of the new page.
                                 if let Some(last) = goto_last.take() {
                                     if !g.rows.is_empty() {
@@ -3165,7 +3182,8 @@ impl NavicraftApp {
                             WorkspaceTab::SqlQuery { conn_id: Some(c), .. } => self.active.get(c),
                             _ => None,
                         })
-                        .is_some_and(|st| st.conn.pool.is_pg());
+                        .map(|st| st.conn.pool.dialect())
+                        .unwrap_or(Dialect::My);
                     if let Some(WorkspaceTab::SqlQuery {
                         running,
                         result: slot,
@@ -3238,13 +3256,18 @@ impl NavicraftApp {
                                 (tr("MySQL..."), DbEngine::MySql, ServerKind::MySql, 3306u16),
                                 (tr("MariaDB..."), DbEngine::MySql, ServerKind::MariaDb, 3306),
                                 (tr("PostgreSQL..."), DbEngine::Postgres, ServerKind::Postgres, 5432),
+                                (tr("SQL Server..."), DbEngine::SqlServer, ServerKind::SqlServer, 1433),
                             ] {
                                 if menu_item(ui, true, label, "") {
                                     let cfg = ConnectionConfig {
                                         engine,
                                         server_kind: kind,
                                         port,
-                                        username: if engine == DbEngine::Postgres { "postgres".into() } else { "root".into() },
+                                        username: match engine {
+                                            DbEngine::Postgres => "postgres".into(),
+                                            DbEngine::SqlServer => "sa".into(),
+                                            DbEngine::MySql => "root".into(),
+                                        },
                                         ..ConnectionConfig::default()
                                     };
                                     self.editing_conn_index = None;
@@ -3590,23 +3613,22 @@ impl NavicraftApp {
                         Stroke::new(1.0, theme::BORDER_LIGHT()),
                     );
 
-                    let sel_pg = self
-                        .selected_conn_id
-                        .as_deref()
-                        .map(|c| self.dialect_of(c) == Dialect::Pg)
-                        .unwrap_or(false);
+                    let sel_d = self.selected_conn_id.as_deref().map(|c| self.dialect_of(c));
+                    let no_events = sel_d.is_some_and(|d| d.has_schemas());
                     for kind in ObjectKind::TOOLBAR_ITEMS {
-                        let available = kind_available(kind) && !(sel_pg && kind == ObjectKind::Event);
+                        let available = kind_available(kind) && !(no_events && kind == ObjectKind::Event);
                         let selected = available && self.active_kind == kind;
                         let resp = self.toolbar_icon_button(ui, kind.label(), selected, available, |p, c| {
                             icons::draw_object_toolbar_icon(p, kind, c);
                         });
                         let resp = if available {
                             resp
-                        } else if sel_pg && kind == ObjectKind::Event {
-                            resp.on_hover_text(tr("PostgreSQL no tiene eventos programados"))
-                        } else {
+                        } else if !kind_available(kind) {
                             resp.on_hover_text(tr("Disponible próximamente"))
+                        } else if sel_d == Some(Dialect::Ms) {
+                            resp.on_hover_text(tr("SQL Server no tiene eventos programados (usa trabajos del Agente SQL Server)."))
+                        } else {
+                            resp.on_hover_text(tr("PostgreSQL no tiene eventos programados"))
                         };
                         if kind == ObjectKind::User && available {
                             // Small arrow: the button opens a menu "Usuario / Rol".
@@ -3822,7 +3844,8 @@ impl NavicraftApp {
                 let show_hidden = self.settings.show_hidden;
                 for (idx, cfg) in conn_list.iter().enumerate() {
                     let id = cfg.id.clone();
-                    let conn_pg = self.dialect_of(&id) == Dialect::Pg;
+                    let conn_d = self.dialect_of(&id);
+                    let conn_pg = conn_d == Dialect::Pg;
                     let is_connected = self.active.contains_key(&id);
                     let is_connecting = self.connecting_conns.contains(&id);
                     let is_expanded = is_connected && self.expanded_conns.contains(&id);
@@ -3851,7 +3874,13 @@ impl NavicraftApp {
                     } else {
                         cfg.display_name().to_string()
                     };
-                    let kind = if cfg.is_postgres() { models::ServerKind::Postgres } else { cfg.server_kind };
+                    let kind = if cfg.is_sqlserver() {
+                        models::ServerKind::SqlServer
+                    } else if cfg.is_postgres() {
+                        models::ServerKind::Postgres
+                    } else {
+                        cfg.server_kind
+                    };
                     let logos = self.server_logos.as_ref();
                     let ro = self.read_only.contains(&id);
                     let (resp, arrow) = tree_row_ro(ui, 0, true, is_expanded, selected, &label, ro, |p, c| {
@@ -4011,7 +4040,9 @@ impl NavicraftApp {
                             continue;
                         }
                         for cat in TREE_CATEGORIES {
-                            if conn_pg && matches!(cat, ObjectKind::Event | ObjectKind::Trigger) {
+                            if (conn_pg && matches!(cat, ObjectKind::Event | ObjectKind::Trigger))
+                                || (conn_d == Dialect::Ms && cat == ObjectKind::Event)
+                            {
                                 continue;
                             }
                             let key = (id.clone(), d.clone(), cat);
@@ -4026,7 +4057,7 @@ impl NavicraftApp {
                                 act = Some(TreeAction::SelectCat(id.clone(), d.clone(), cat));
                             }
                             resp.context_menu(|ui| {
-                                if let Some(a) = object_menu(ui, cat, None, "", can_paste, conn_pg, ro) {
+                                if let Some(a) = object_menu(ui, cat, None, "", can_paste, conn_d, ro) {
                                     act = Some(TreeAction::Obj(id.clone(), d.clone(), a));
                                 }
                             });
@@ -4060,7 +4091,7 @@ impl NavicraftApp {
                                     ));
                                 }
                                 resp.context_menu(|ui| {
-                                    if let Some(a) = object_menu(ui, cat, Some(&name), sub, can_paste, conn_pg, ro) {
+                                    if let Some(a) = object_menu(ui, cat, Some(&name), sub, can_paste, conn_d, ro) {
                                         act = Some(TreeAction::Obj(id.clone(), d.clone(), a));
                                     }
                                 });
@@ -4636,8 +4667,8 @@ impl NavicraftApp {
         let pg = self
             .selected_conn_id
             .as_deref()
-            .map(|c| self.dialect_of(c) == Dialect::Pg)
-            .unwrap_or(false);
+            .map(|c| self.dialect_of(c))
+            .unwrap_or(Dialect::My);
         let mut new_sort = self.obj_sort;
 
         let hdr_slot = header_slot(ui);
@@ -4750,8 +4781,8 @@ impl NavicraftApp {
         let pg = self
             .selected_conn_id
             .as_deref()
-            .map(|c| self.dialect_of(c) == Dialect::Pg)
-            .unwrap_or(false);
+            .map(|c| self.dialect_of(c))
+            .unwrap_or(Dialect::My);
         let mut new_sort = self.obj_sort;
 
         let all_headers = [
@@ -5087,13 +5118,14 @@ impl NavicraftApp {
     /// Connection whose users are shown: the selected one, if open and MySQL/MariaDB.
     fn accounts_conn(&self) -> Option<String> {
         let cid = self.selected_conn_id.clone()?;
-        (self.active.contains_key(&cid) && self.dialect_of(&cid) != Dialect::Pg).then_some(cid)
+        (self.active.contains_key(&cid) && self.dialect_of(&cid) == Dialect::My).then_some(cid)
     }
 
+    /// The selected connection is open and is not MySQL / MariaDB.
     fn pg_selected(&self) -> bool {
         self.selected_conn_id
             .as_deref()
-            .is_some_and(|c| self.dialect_of(c) == Dialect::Pg)
+            .is_some_and(|c| self.active.contains_key(c) && self.dialect_of(c) != Dialect::My)
     }
 
     fn visible_accounts(&self) -> Vec<Account> {
@@ -5114,7 +5146,7 @@ impl NavicraftApp {
 
     fn load_accounts(&mut self, ctx: &egui::Context, conn_id: &str) {
         let Some(pool) = self.pool_of(conn_id) else { return };
-        if pool.is_pg() || !self.accounts_loading.insert(conn_id.to_string()) {
+        if !matches!(pool, db::Backend::My(_)) || !self.accounts_loading.insert(conn_id.to_string()) {
             return;
         }
         let cid = conn_id.to_string();
@@ -5898,7 +5930,16 @@ impl NavicraftApp {
     }
 
     fn ui_table_design_tab(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, tab_id: usize) {
-        let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
+        // SQL Server: the designer shows the structure and its DDL; changes go through a query.
+        let ms_view = self.tab_conn(tab_id).is_some_and(|c| self.dialect_of(&c) == Dialect::Ms);
+        let ro = ms_view || self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
+        if ms_view {
+            ui.label(
+                RichText::new(tr("SQL Server: el diseño se muestra en modo lectura; modifica la tabla con ALTER TABLE en una consulta."))
+                    .small()
+                    .color(theme::TEXT_MUTED()),
+            );
+        }
         let mut save = false;
         let mut reload = false;
         let mut want_cols: Option<(String, String)> = None;
@@ -6698,12 +6739,13 @@ impl NavicraftApp {
         // Input dialog (rename, duplicate, new/edit database, run file, dump)
         let mut prompt_result: Option<bool> = None;
         let mut prompt_pick: Option<PickRequest> = None;
-        let prompt_pg = match self.prompt.as_ref().map(|m| &m.kind) {
+        let prompt_d = match self.prompt.as_ref().map(|m| &m.kind) {
             Some(PromptKind::NewDatabase { conn_id }) | Some(PromptKind::EditDatabase { conn_id, .. }) => {
-                self.dialect_of(conn_id) == Dialect::Pg
+                self.dialect_of(conn_id)
             }
-            _ => false,
+            _ => Dialect::My,
         };
+        let prompt_pg = prompt_d == Dialect::Pg;
         if let Some(m) = &mut self.prompt {
             let mut open = true;
             egui::Window::new(m.title.clone())
@@ -6770,6 +6812,34 @@ impl NavicraftApp {
                                 ui.horizontal(|ui| {
                                     ui.radio_value(&mut m.flag, true, tr("Estructura y datos"));
                                     ui.radio_value(&mut m.flag, false, tr("Solo estructura"));
+                                });
+                                ui.end_row();
+                            }
+                            PromptKind::NewDatabase { .. } | PromptKind::EditDatabase { .. } if prompt_d == Dialect::Ms => {
+                                ui.label(tr("Nombre de base de datos:"));
+                                ui.add(egui::TextEdit::singleline(&mut m.value).desired_width(240.0));
+                                ui.end_row();
+                                ui.label(tr("Colación:"));
+                                ui.horizontal(|ui| {
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut m.collation)
+                                            .desired_width(200.0)
+                                            .hint_text(theme::hint(tr("(predeterminada del servidor)"))),
+                                    );
+                                    ui.menu_button("⏷", |ui| {
+                                        for c in [
+                                            "Latin1_General_CI_AS",
+                                            "Latin1_General_100_CI_AS_SC_UTF8",
+                                            "Modern_Spanish_CI_AS",
+                                            "SQL_Latin1_General_CP1_CI_AS",
+                                            "Latin1_General_BIN2",
+                                        ] {
+                                            if ui.button(c).clicked() {
+                                                m.collation = c.to_string();
+                                                ui.close_menu();
+                                            }
+                                        }
+                                    });
                                 });
                                 ui.end_row();
                             }
@@ -7203,11 +7273,16 @@ impl NavicraftApp {
                     return;
                 }
                 let d = self.dialect_of(&conn_id);
-                let sql = if d == Dialect::Pg {
+                let sql = if d.has_schemas() {
                     let short = value.rsplit('.').next().unwrap_or(&value).to_string();
                     let schema = table.split_once('.').map(|(s, _)| format!("{s}."));
                     self.selected_object = Some(format!("{}{short}", schema.unwrap_or_default()));
-                    format!("ALTER TABLE {} RENAME TO {}", d.table(&db, &table), d.q(&short))
+                    if d == Dialect::Ms {
+                        // sp_rename takes the old name qualified and the new one bare.
+                        format!("EXEC sp_rename {}, {}", d.lit(Some(&d.table("", &table))), d.lit(Some(&short)))
+                    } else {
+                        format!("ALTER TABLE {} RENAME TO {}", d.table(&db, &table), d.q(&short))
+                    }
                 } else {
                     self.selected_object = Some(value.clone());
                     format!("RENAME TABLE {} TO {}", d.table(&db, &table), d.table(&db, &value))
@@ -7227,10 +7302,23 @@ impl NavicraftApp {
                 }
                 let d = self.dialect_of(&conn_id);
                 let value = match table.split_once('.') {
-                    Some((schema, _)) if d == Dialect::Pg && !value.contains('.') => format!("{schema}.{value}"),
+                    Some((schema, _)) if d.has_schemas() && !value.contains('.') => format!("{schema}.{value}"),
                     _ => value,
                 };
                 let (src, dst) = (d.table(&db, &table), d.table(&db, &value));
+                if d == Dialect::Ms {
+                    // SELECT INTO copies columns, types and IDENTITY (not keys or indexes).
+                    let filter = if m.flag { "" } else { " WHERE 1 = 0" };
+                    self.run_sql_job(
+                        ctx,
+                        &conn_id,
+                        Some(db.clone()),
+                        vec![format!("SELECT * INTO {dst} FROM {src}{filter}")],
+                        tf!("Tabla `{}` duplicada como `{}` (sin claves ni índices).", table, value),
+                        AfterJob::Objects(conn_id.clone(), db),
+                    );
+                    return;
+                }
                 let mut stmts = if d == Dialect::Pg {
                     vec![format!("CREATE TABLE {dst} (LIKE {src} INCLUDING ALL)")]
                 } else {
@@ -7257,7 +7345,12 @@ impl NavicraftApp {
                     return;
                 }
                 let d = self.dialect_of(&conn_id);
-                let sql = if d == Dialect::Pg {
+                let sql = if d == Dialect::Ms {
+                    match ms_collation(&m.collation) {
+                        Ok(c) => format!("CREATE DATABASE {}{c}", d.q(&value)),
+                        Err(e) => return self.set_status(e, true),
+                    }
+                } else if d == Dialect::Pg {
                     if m.charset.trim().is_empty() {
                         format!("CREATE DATABASE {}", d.q(&value))
                     } else {
@@ -7281,6 +7374,35 @@ impl NavicraftApp {
             }
             PromptKind::EditDatabase { conn_id, db } => {
                 let d = self.dialect_of(&conn_id);
+                if d == Dialect::Ms {
+                    let mut stmts = Vec::new();
+                    let target = if value.is_empty() { db.clone() } else { value.clone() };
+                    if target != db {
+                        stmts.push(format!("ALTER DATABASE {} MODIFY NAME = {}", d.q(&db), d.q(&target)));
+                    }
+                    if m.collation.trim() != m.charset.trim() {
+                        match ms_collation(&m.collation) {
+                            Ok(c) if !c.is_empty() => stmts.push(format!("ALTER DATABASE {}{c}", d.q(&target))),
+                            Ok(_) => {}
+                            Err(e) => return self.set_status(e, true),
+                        }
+                    }
+                    if stmts.is_empty() {
+                        return;
+                    }
+                    if let Some(p) = self.pool_of(&conn_id) {
+                        db::forget_db(&p, &db);
+                    }
+                    self.run_sql_job(
+                        ctx,
+                        &conn_id,
+                        None,
+                        stmts,
+                        tf!("Base de datos «{}» actualizada.", target),
+                        AfterJob::Databases(conn_id.clone()),
+                    );
+                    return;
+                }
                 if d == Dialect::Pg {
                     if value.is_empty() || value == db {
                         return;
@@ -7832,7 +7954,9 @@ impl NavicraftApp {
                                     ui.horizontal(|ui| {
                                         ui.checkbox(sel, "");
                                         let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, 18.0), Sense::hover());
-                                        let kind = if c.is_postgres() {
+                                        let kind = if c.is_sqlserver() {
+                                            ServerKind::SqlServer
+                                        } else if c.is_postgres() {
                                             ServerKind::Postgres
                                         } else if c.server_kind == ServerKind::MariaDb {
                                             ServerKind::MariaDb
@@ -8337,7 +8461,7 @@ impl NavicraftApp {
             kind,
             orig_name: name.clone(),
             orig_ddl: String::new(),
-            text: if loading { String::new() } else { object_template(kind, self.dialect_of(conn_id) == Dialect::Pg) },
+            text: if loading { String::new() } else { object_template(kind, self.dialect_of(conn_id)) },
             loading,
             saving: false,
             error: None,
@@ -9364,9 +9488,10 @@ fn object_menu(
     name: Option<&str>,
     sub: &'static str,
     can_paste: bool,
-    pg: bool,
+    dialect: Dialect,
     ro: bool,
 ) -> Option<ObjAction> {
+    let pg = dialect == Dialect::Pg;
     let mut a: Option<ObjAction> = None;
     ui.set_min_width(250.0);
     let n = name.map(|s| s.to_string());
@@ -9431,6 +9556,12 @@ fn object_menu(
                             (tr("Analizar Tabla"), "ANALYZE"),
                             (tr("Vacuum (limpiar y analizar)"), "VACUUM"),
                             (tr("Reindexar Tabla"), "REINDEX"),
+                        ]
+                    } else if dialect == Dialect::Ms {
+                        &[
+                            (tr("Actualizar estadísticas"), "ANALYZE"),
+                            (tr("Comprobar Tabla"), "CHECK"),
+                            (tr("Reconstruir índices"), "REINDEX"),
                         ]
                     } else {
                         &[
@@ -9573,7 +9704,8 @@ fn object_menu(
     }
     let exportable = match cat {
         ObjectKind::View | ObjectKind::Function => true,
-        ObjectKind::Trigger | ObjectKind::Event => !pg,
+        ObjectKind::Trigger => !pg,
+        ObjectKind::Event => dialect == Dialect::My,
         _ => false,
     };
     if exportable {
@@ -9607,8 +9739,29 @@ fn object_kind_label(kind: &str) -> &'static str {
     }
 }
 
-fn object_template(kind: &str, pg: bool) -> String {
-    if pg {
+/// ` COLLATE name` for SQL Server (empty when no collation is given). The name
+/// is an identifier, not a string: only letters, digits and `_` are accepted.
+fn ms_collation(c: &str) -> Result<String, String> {
+    let c = c.trim();
+    if c.is_empty() {
+        return Ok(String::new());
+    }
+    if !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+        return Err(tf!("Colación no válida: {}", c));
+    }
+    Ok(format!(" COLLATE {c}"))
+}
+
+fn object_template(kind: &str, d: Dialect) -> String {
+    if d == Dialect::Ms {
+        return match kind {
+            "VIEW" => "CREATE OR ALTER VIEW dbo.nueva_vista AS\nSELECT 1 AS columna\n".to_string(),
+            "PROCEDURE" => "CREATE OR ALTER PROCEDURE dbo.nuevo_procedimiento\n  @id int\nAS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT @id AS id;\nEND\n".to_string(),
+            "TRIGGER" => "CREATE OR ALTER TRIGGER dbo.nuevo_trigger\nON dbo.tabla\nAFTER INSERT\nAS\nBEGIN\n  SET NOCOUNT ON;\n  -- SELECT * FROM inserted;\nEND\n".to_string(),
+            _ => "CREATE OR ALTER FUNCTION dbo.nueva_funcion(@valor int)\nRETURNS int\nAS\nBEGIN\n  RETURN @valor * 2;\nEND\n".to_string(),
+        };
+    }
+    if d == Dialect::Pg {
         return match kind {
             "VIEW" => "CREATE OR REPLACE VIEW nueva_vista AS\nSELECT 1 AS columna\n".to_string(),
             "PROCEDURE" => "CREATE PROCEDURE nuevo_procedimiento(p_id integer)\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RAISE NOTICE 'id: %', p_id;\nEND;\n$$\n".to_string(),

@@ -323,6 +323,7 @@ fn default_clause(src: Dialect, dst: Dialect, col: &ColumnMeta, target_type: &st
         return Some(v.to_string());
     }
     match src {
+        Dialect::Ms => strip_quotes(v).map(|s| dst.lit(Some(&s))),
         Dialect::My => {
             if col.extra.to_ascii_lowercase().contains("default_generated") {
                 return if dst == Dialect::My { Some(format!("({v})")) } else { None };
@@ -675,6 +676,7 @@ pub fn create_statements(
         let auto = o.include_auto_increment && c.extra.to_ascii_lowercase().contains("auto_increment");
         let keyed = indexed.contains(&c.name.as_str());
         let ty = match (src, dst) {
+            (Dialect::Ms, _) | (_, Dialect::Ms) => c.col_type.clone(),
             (Dialect::My, Dialect::Pg) => map_my_to_pg(&c.col_type, auto),
             (Dialect::Pg, Dialect::My) => map_pg_to_my(&c.col_type, auto, keyed),
             (Dialect::My, Dialect::My) => {
@@ -843,6 +845,11 @@ fn drop_table_sql(d: Dialect, db: &str, t: &str) -> String {
 fn ensure_target_db(job: &TransferJob, log: &dyn Fn(String)) -> Result<(), String> {
     let d = job.dst.dialect();
     match d {
+        Dialect::Ms => db::run_statements(
+            &job.dst,
+            None,
+            &[format!("IF DB_ID({}) IS NULL CREATE DATABASE {}", d.lit(Some(&job.dst_db)), d.q(&job.dst_db))],
+        )?,
         Dialect::My => db::run_statements(
             &job.dst,
             None,
@@ -1105,6 +1112,9 @@ fn report(o: &TransferOptions, log: &dyn Fn(String), errors: &mut usize, table: 
 /// triggers (so rows never trip over them).
 pub fn run(job: &TransferJob, log: &dyn Fn(String)) -> Result<String, String> {
     let (sd, dd) = (job.src.dialect(), job.dst.dialect());
+    if sd == Dialect::Ms || dd == Dialect::Ms {
+        return Err(tr("La transferencia de datos entre servidores todavía no admite SQL Server. Usa Exportar / Importar o un volcado SQL.").into());
+    }
     let o = &job.opts;
     if o.create_target_db {
         ensure_target_db(job, log)?;
@@ -1273,6 +1283,7 @@ fn copy_all_rows(
     if o.lock_source {
         let names: Vec<String> = todo.iter().map(|&i| sd.table(&job.src_db, &job.tables[i].source)).collect();
         match sd {
+            Dialect::Ms => {}
             Dialect::My => {
                 src.exec(&format!("LOCK TABLES {}", names.iter().map(|t| format!("{t} READ")).collect::<Vec<_>>().join(", ")))?;
                 src.locked = true;
@@ -1382,6 +1393,7 @@ fn literal_opt(dst: Dialect, conv: Conv, v: Option<&str>, hex_blob: bool) -> Str
             };
             if let Some(text) = hex.and_then(blob_as_text) {
                 return match dst {
+                    Dialect::Ms => dst.lit(Some(&text)),
                     Dialect::My => format!("_binary{}", db::quote_sql_string(&text)),
                     Dialect::Pg => format!("{}::bytea", dst.lit(Some(&text.replace('\\', "\\\\")))),
                 };
@@ -1481,6 +1493,7 @@ fn copy_rows(
     let mut delayed = o.delayed_inserts && dd == Dialect::My;
     let verb = |delayed: bool| -> String {
         match dd {
+            Dialect::Ms => "INSERT".into(),
             Dialect::My => {
                 let mut v = String::from(if o.insert_replace { "REPLACE" } else { "INSERT" });
                 if delayed {
@@ -1495,6 +1508,7 @@ fn copy_rows(
         }
     };
     let tail = match dd {
+        Dialect::Ms => String::new(),
         Dialect::My => String::new(),
         Dialect::Pg if o.insert_replace => {
             let pk_dst: Vec<String> = pk.iter().map(|n| dd.q(&convert_name(n, o.name_case))).collect();
@@ -1731,6 +1745,7 @@ fn extra_statements(
 
     if o.include_foreign_keys && !inline {
         match (sd, dd) {
+            (Dialect::Ms, _) | (_, Dialect::Ms) => {}
             (Dialect::My, _) => {
                 for fk in &design.foreign_keys {
                     let ref_t = target_table_name(sd, dd, &fk.ref_table, case);
@@ -1775,6 +1790,7 @@ fn extra_statements(
 
     if o.include_checks && !inline {
         match (sd, dd) {
+            (Dialect::Ms, _) | (_, Dialect::Ms) => {}
             (Dialect::My, Dialect::My) => {
                 for c in &design.checks {
                     out.push((
@@ -1806,6 +1822,7 @@ fn extra_statements(
 
     if o.include_triggers {
         match (sd, dd) {
+            (Dialect::Ms, _) | (_, Dialect::Ms) => {}
             (Dialect::My, Dialect::My) => {
                 for t in &design.triggers {
                     let name = convert_name(&t.name, case);
@@ -2006,6 +2023,17 @@ fn guess_type(d: Dialect, values: &[&str]) -> String {
     let all_num = !non_empty.is_empty() && non_empty.iter().all(|v| v.trim().parse::<f64>().is_ok());
     let max_len = values.iter().map(|v| v.chars().count()).max().unwrap_or(0);
     match d {
+        Dialect::Ms => {
+            if all_int {
+                "bigint".into()
+            } else if all_num {
+                "float".into()
+            } else if max_len <= 4000 {
+                format!("nvarchar({})", max_len.max(1).next_power_of_two().clamp(50, 4000))
+            } else {
+                "nvarchar(max)".into()
+            }
+        }
         Dialect::My => {
             if all_int {
                 "BIGINT".into()
@@ -2118,7 +2146,7 @@ pub fn export_rows(b: &Backend, db_name: &str, job: &ExportJob, log: &dyn Fn(Str
     let mut count = 0u64;
     let mut wrote_header = false;
     loop {
-        let (cols, rows) = db::query_rows(b, Some(db_name), &format!("SELECT * FROM {fq}{w}{o} LIMIT {page} OFFSET {offset}"))?;
+        let (cols, rows) = db::query_rows(b, Some(db_name), &format!("SELECT * FROM {fq}{w}{o}{}", d.page(!o.is_empty(), page, offset)))?;
         if job.header && !wrote_header {
             let h: Vec<Option<String>> = cols.iter().map(|c| Some(c.clone())).collect();
             writer.write_row(&h, true, "")?;

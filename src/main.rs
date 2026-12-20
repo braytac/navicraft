@@ -9,6 +9,7 @@ mod startup;
 mod fileio;
 mod i18n;
 mod pg;
+mod mssql;
 mod readonly;
 mod transfer;
 mod users;
