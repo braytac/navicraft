@@ -683,8 +683,9 @@ pub fn fetch_table_rows(
         )
         .unwrap_or_default();
 
-    let data_sql =
-        format!("SELECT * FROM {fq_table}{where_sql}{order_sql} LIMIT {limit} OFFSET {offset}");
+    // limit 0: every row (no LIMIT).
+    let page_sql = if limit == 0 { String::new() } else { format!(" LIMIT {limit} OFFSET {offset}") };
+    let data_sql = format!("SELECT * FROM {fq_table}{where_sql}{order_sql}{page_sql}");
     let res = conn
         .query_iter(&data_sql)
         .map_err(|e| tf!("Error leyendo filas: {}", e))?;

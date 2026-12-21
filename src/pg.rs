@@ -332,7 +332,9 @@ pub fn fetch_table_rows(
             .map_err(|e| tf!("Error contando filas: {}", e))?;
         let total_rows = cell(&cnt, 0, 0).parse().unwrap_or(0);
         let pk = primary_key(c, table);
-        let (columns, rows) = query(c, &format!("SELECT * FROM {fq}{w}{o} LIMIT {limit} OFFSET {offset}"))
+        // limit 0: every row (no LIMIT).
+        let page = if limit == 0 { String::new() } else { format!(" LIMIT {limit} OFFSET {offset}") };
+        let (columns, rows) = query(c, &format!("SELECT * FROM {fq}{w}{o}{page}"))
             .map_err(|e| tf!("Error leyendo filas: {}", e))?;
         let pk_cols = pk.iter().filter_map(|n| columns.iter().position(|c| c == n)).collect();
         let readonly = vec![false; columns.len()];

@@ -25,6 +25,10 @@ pub struct AppSettings {
     pub filter_where_w: f32,
     /// Interface language: "auto" (the system's), "es" or "en".
     pub language: String,
+    /// Table data tabs read `records_per_page` rows at a time (paging); off,
+    /// they read every row of the table at once.
+    pub limit_records: bool,
+    pub records_per_page: u64,
 }
 
 impl Default for AppSettings {
@@ -39,6 +43,8 @@ impl Default for AppSettings {
             query_editor_h: 210.0,
             filter_where_w: 300.0,
             language: "auto".to_string(),
+            limit_records: true,
+            records_per_page: 1000,
         }
     }
 }

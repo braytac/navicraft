@@ -3673,3 +3673,15 @@ Se restaura en otra base, sin errores
 
 Los 140 usuarios de Producción, en la copia
 > The 140 users of Production, in the copy
+
+Configuración del límite de registros
+> Record limit settings
+
+Registros por página
+> Records per page
+
+Limitar registros
+> Limit records
+
+{} registros (sin límite)
+> {} records (no limit)

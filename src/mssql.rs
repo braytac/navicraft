@@ -542,7 +542,9 @@ pub fn fetch_table_rows(
     } else {
         "(SELECT NULL)".to_string()
     };
-    let sql = format!("SELECT * FROM {fq}{w} ORDER BY {o} OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY");
+    // limit 0: every row (no OFFSET ... FETCH).
+    let page = if limit == 0 { String::new() } else { format!(" OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY") };
+    let sql = format!("SELECT * FROM {fq}{w} ORDER BY {o}{page}");
     let sqlc = sql.clone();
     let sets = hub
         .with(Some(db), move |c| {

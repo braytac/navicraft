@@ -230,6 +230,11 @@ enum WorkspaceTab {
         show_filter: bool,
         page: u64,
         page_size: u64,
+        /// Off: every row at once, no paging ("Limitar registros").
+        limited: bool,
+        /// Text of the records-per-page box while the gear's settings are
+        /// shown in the bottom bar (None: the paging controls are shown).
+        limit_edit: Option<String>,
         loading: bool,
         saving: bool,
         grid: Option<DataGrid>,
@@ -923,7 +928,9 @@ impl NavicraftApp {
             order_by: String::new(),
             show_filter: false,
             page: 0,
-            page_size: 1000,
+            page_size: self.settings.records_per_page.max(1),
+            limited: self.settings.limit_records,
+            limit_edit: None,
             loading: true,
             saving: false,
             grid: None,
@@ -943,6 +950,7 @@ impl NavicraftApp {
             order_by,
             page,
             page_size,
+            limited,
             loading,
             error,
             ..
@@ -961,8 +969,8 @@ impl NavicraftApp {
         let tbl_s = table.clone();
         let wc = where_clause.clone();
         let ob = order_by.clone();
-        let limit = *page_size;
-        let offset = (*page) * (*page_size);
+        // 0: no limit, every row.
+        let (limit, offset) = if *limited { (*page_size, *page * *page_size) } else { (0, 0) };
         let tx = self.bg_tx.clone();
         let ctx_clone = ctx.clone();
         std::thread::spawn(move || {
@@ -5605,6 +5613,8 @@ impl NavicraftApp {
         let ro = self.tab_conn(tab_id).is_some_and(|c| self.is_ro(&c));
         let mut where_w = self.settings.filter_where_w;
         let mut save_where_w = false;
+        // (limit on, records per page) chosen with the gear: the new default.
+        let mut new_limit: Option<(bool, u64)> = None;
 
         if let Some(WorkspaceTab::TableData {
             conn_id,
@@ -5615,6 +5625,8 @@ impl NavicraftApp {
             show_filter,
             page,
             page_size,
+            limited,
+            limit_edit,
             loading,
             saving,
             grid,
@@ -5630,6 +5642,7 @@ impl NavicraftApp {
             let mut want_reload = false;
             let mut want_goto: Option<bool> = None;
             let page_before = *page;
+            let limit_before = (*limited, *page_size);
 
             // Toolbar (picture-7 style)
             Frame::none()
@@ -5827,15 +5840,64 @@ impl NavicraftApp {
                         ui.label(RichText::new(info).size(12.0));
 
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            // Gear: shows / hides the "Limitar registros" settings
+                            // in place of the paging controls.
+                            let gear = small_icon_button(ui, 9, true, tr("Configuración del límite de registros"));
+                            if limit_edit.is_some() {
+                                ui.painter().rect_stroke(gear.rect, 3.0, Stroke::new(1.0, theme::ACCENT_BLUE()));
+                            }
+                            // A valid number of records per page in the box, other than the current one.
+                            let typed_n = |buf: &str, cur: u64| buf.parse::<u64>().ok().filter(|n| *n > 0 && *n != cur);
+                            if gear.clicked() {
+                                // Closing applies a number typed but not confirmed yet.
+                                if let Some(n) = limit_edit.as_deref().and_then(|b| typed_n(b, *page_size)) {
+                                    *page_size = n.min(1_000_000_000);
+                                    *page = 0;
+                                    want_reload = true;
+                                    new_limit = Some((*limited, *page_size));
+                                }
+                                *limit_edit = match limit_edit {
+                                    Some(_) => None,
+                                    None => Some(page_size.to_string()),
+                                };
+                            }
+                            if let Some(buf) = limit_edit.as_mut() {
+                                ui.label(RichText::new(tr("Registros por página")).size(12.0));
+                                let te = ui.add_enabled(
+                                    *limited,
+                                    egui::TextEdit::singleline(buf).desired_width(56.0).horizontal_align(Align::Max),
+                                );
+                                buf.retain(|ch| ch.is_ascii_digit());
+                                let mut on = *limited;
+                                let cb = ui.checkbox(&mut on, tr("Limitar registros"));
+                                let typed = if te.lost_focus() { typed_n(buf, *page_size) } else { None };
+                                if te.lost_focus() && typed.is_none() {
+                                    // Empty, 0 or unchanged: back to the current value.
+                                    *buf = page_size.to_string();
+                                }
+                                if cb.changed() || typed.is_some() {
+                                    if let Some(n) = typed_n(buf, *page_size) {
+                                        *page_size = n.min(1_000_000_000);
+                                    }
+                                    *buf = page_size.to_string();
+                                    *limited = on;
+                                    *page = 0;
+                                    want_reload = true;
+                                    new_limit = Some((*limited, *page_size));
+                                }
+                                return;
+                            }
                             let total = grid.as_ref().map(|g| g.total_rows).unwrap_or(0);
-                            let total_pages = total.div_ceil((*page_size).max(1)).max(1);
+                            // Unlimited: one page with every row.
+                            let per_page = if *limited { (*page_size).max(1) } else { total.max(1) };
+                            let total_pages = total.div_ceil(per_page).max(1);
                             let last = total_pages - 1;
                             if form_view {
                                 // One record at a time: the arrows move between records,
                                 // loading the next / previous page at its edges.
                                 let rows_len = grid.as_ref().map(|g| g.rows.len()).unwrap_or(0);
                                 let cur = grid.as_ref().and_then(|g| g.sel_row).unwrap_or(0).min(rows_len.saturating_sub(1));
-                                let abs = *page * *page_size + cur as u64;
+                                let abs = *page * per_page + cur as u64;
                                 let at_first = abs == 0;
                                 let at_last = rows_len == 0 || (cur + 1 >= rows_len && *page >= last);
                                 if small_icon_button(ui, 8, !at_last, tr("Último registro")).clicked() {
@@ -5891,6 +5953,16 @@ impl NavicraftApp {
                                 ui.label(RichText::new(text).size(12.0).color(theme::TEXT_MUTED()));
                                 return;
                             }
+                            let rows_len = grid.as_ref().map(|g| g.rows.len()).unwrap_or(0);
+                            if !*limited {
+                                ui.add_space(6.0);
+                                let text = match grid.as_ref().and_then(|g| g.sel_row) {
+                                    Some(r) => tf!("Registro {} de {}", r + 1, rows_len),
+                                    None => tf!("{} registros (sin límite)", rows_len),
+                                };
+                                ui.label(RichText::new(text).size(12.0).color(theme::TEXT_MUTED()));
+                                return;
+                            }
                             if small_icon_button(ui, 8, *page < last, tr("Última página")).clicked() {
                                 *page = last;
                                 want_reload = true;
@@ -5918,7 +5990,6 @@ impl NavicraftApp {
                                 want_reload = true;
                             }
                             ui.add_space(10.0);
-                            let rows_len = grid.as_ref().map(|g| g.rows.len()).unwrap_or(0);
                             let text = match grid.as_ref().and_then(|g| g.sel_row) {
                                 Some(r) => tf!("Registro {} de {} en la página {}", r + 1, rows_len, *page + 1),
                                 None => tf!("{} registros en la página {} · {} en total", rows_len, *page + 1, total),
@@ -5934,8 +6005,13 @@ impl NavicraftApp {
                         tr("Hay cambios sin guardar: aplícalos (✓) o descártalos (✕) antes de recargar.").into(),
                         true,
                     ));
-                    // The page doesn't change while there are pending edits.
+                    // The page (and the limit) don't change while there are pending edits.
                     *page = page_before;
+                    (*limited, *page_size) = limit_before;
+                    if let Some(buf) = limit_edit.as_mut() {
+                        *buf = page_size.to_string();
+                    }
+                    new_limit = None;
                 } else {
                     reload = true;
                     *goto_last = want_goto;
@@ -5945,6 +6021,11 @@ impl NavicraftApp {
 
         self.clipboard = clipboard;
         self.settings.filter_where_w = where_w;
+        if let Some((on, n)) = new_limit {
+            self.settings.limit_records = on;
+            self.settings.records_per_page = n;
+            save_where_w = true;
+        }
         if save_where_w {
             let _ = settings::save(&self.settings);
         }
@@ -9408,6 +9489,19 @@ fn small_icon_button(ui: &mut egui::Ui, kind: u8, enabled: bool, tooltip: &str) 
         }
         6 => tri(p, c.x, true),
         7 => tri(p, c.x, false),
+        9 => {
+            // Gear: eight teeth around a ring.
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                let (s, co) = a.sin_cos();
+                p.line_segment(
+                    [Pos2::new(c.x + 4.0 * co, c.y + 4.0 * s), Pos2::new(c.x + 7.0 * co, c.y + 7.0 * s)],
+                    Stroke::new(2.4_f32, color),
+                );
+            }
+            p.circle_filled(c, 5.0, color);
+            p.circle_filled(c, 2.0, theme::BG_HEADER());
+        }
         _ => {
             p.line_segment([Pos2::new(c.x + 5.0, c.y - 5.0), Pos2::new(c.x + 5.0, c.y + 5.0)], st);
             tri(p, c.x, false);
