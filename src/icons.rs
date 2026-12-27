@@ -564,6 +564,10 @@ pub fn draw_category_icon(painter: &Painter, kind: ObjectKind, center: Pos2) {
                 Color32::from_rgb(62, 148, 222),
             );
         }
+        ObjectKind::Backup => {
+            painter.rect_filled(Rect::from_center_size(center, Vec2::new(12.0, 14.0)), 2.5, Color32::from_rgb(92, 102, 112));
+            painter.circle_stroke(Pos2::new(center.x, center.y + 0.5), 3.2, Stroke::new(1.5, Color32::WHITE));
+        }
         _ => draw_mini_table_icon(painter, center),
     }
 }

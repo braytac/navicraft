@@ -442,6 +442,7 @@ pub struct DatabaseObjects {
     pub triggers: Vec<TriggerSummary>,
     pub users: Vec<UserSummary>,
     pub queries: Vec<SavedQuery>,
+    pub backups: Vec<crate::backup::BackupInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -710,7 +711,7 @@ pub struct SavedQuery {
     pub size: u64,
 }
 
-fn safe_segment(s: &str) -> String {
+pub fn safe_segment(s: &str) -> String {
     let cleaned: String = s
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '_' || c == '-' || c == '.' { c } else { '_' })

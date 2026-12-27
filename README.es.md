@@ -164,6 +164,7 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - **Tablas grandes** (más de 10 000 filas o 20 MB, estimado con las estadísticas del servidor): se crean solo con la clave primaria, se cargan con comprobaciones relajadas y los índices secundarios (`UNIQUE`, `KEY`, `FULLTEXT`) se construyen al final en un único `ALTER TABLE`; en PostgreSQL se ejecuta después un `ANALYZE`. Las páginas se leen por clave primaria con un tamaño ajustado para traer unos 8 MB cada una, con tiempos de espera de red más largos. Si la conexión de origen o de destino se corta, la copia espera, reconecta (hasta 4 intentos) y sigue desde la última fila copiada, sin duplicados.
 - Al terminar, el diálogo indica cuántos errores hubo, permite ver solo los errores (con el SQL que falló) y exportarlos a un archivo `.txt`, o guardar el registro completo.
 - Volcado SQL de bases de datos o tablas, con reporte de progreso, y ejecución de archivos SQL. Los volcados de MySQL/MariaDB declaran su juego de caracteres, encierran los registros de cada tabla en `BEGIN` / `COMMIT` y se cargan con el cliente `mysql` aunque los textos tengan bytes NUL. Antes de un volcado de MySQL/MariaDB un diálogo ofrece extras opcionales: `SQL_MODE` fijo, `TIMESTAMP` en UTC, `UNIQUE_CHECKS` desactivado, lectura consistente, colaciones compatibles, sin `DROP TABLE` y varios registros por `INSERT`.
+- Copias de seguridad de bases MySQL/MariaDB (botón «Copia de seguridad»): tablas con sus triggers, vistas, funciones, procedimientos, secuencias y eventos, en un solo archivo comprimido (un TAR de archivos gzip con sumas de verificación). Permite elegir los objetos, restaurar todos o algunos, extraerlos como SQL y guardar perfiles. Al restaurar se verifica primero el archivo entero y, salvo que se indique lo contrario, se copia antes la base como estaba. También se pueden restaurar y extraer las copias `.nb3` de Navicat. Se guardan en `~/.local/share/navicraft/backups`, o en la carpeta elegida en las opciones.
 
 ### Interfaz
 - Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…). *Ayuda → Atajos de teclado y ratón* (F1) los muestra todos. Al pasar el ratón por una pestaña se ve su conexión y su base de datos.
@@ -237,6 +238,7 @@ src/
   i18n.rs        idioma de la interfaz (detección del sistema, tr())
   db.rs          acceso a bases de datos (MySQL/MariaDB y despacho a PostgreSQL y SQL Server)
   detect.rs      detección del tipo de servidor (modo «Automático»)
+  backup.rs      copias de seguridad de MySQL / MariaDB: crear, extraer, restaurar
   pg.rs          soporte de PostgreSQL y volcado SQL
   mssql.rs       soporte de SQL Server y volcado SQL
   readonly.rs    detección de escrituras para conexiones de solo lectura

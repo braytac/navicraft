@@ -31,6 +31,8 @@ pub struct AppSettings {
     pub records_per_page: u64,
     /// Extras ticked in the last MySQL/MariaDB dump.
     pub dump: crate::db::DumpOptions,
+    /// Folder of the backups; empty = the usual one.
+    pub backup_dir: String,
 }
 
 impl Default for AppSettings {
@@ -48,6 +50,7 @@ impl Default for AppSettings {
             limit_records: true,
             records_per_page: 1000,
             dump: Default::default(),
+            backup_dir: String::new(),
         }
     }
 }

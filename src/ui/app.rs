@@ -20,6 +20,7 @@ use crate::ui::wizards::{
     ConnInfo, DumpOptionsDialog, DumpRun, ExportOut, ExportWizard, FileTarget, ImportMode, ImportOut, ImportWizard, PickRequest,
     TransferDialog, TransferOut,
 };
+use crate::ui::backup_dialog::{BackupDialog, BackupOut, Mode as BackupMode};
 use egui::{
     Align, Color32, ComboBox, Frame, Key, Layout, Margin, Modifiers, Pos2, Rect, RichText,
     Rounding, ScrollArea, Sense, Stroke, Vec2,
@@ -88,6 +89,7 @@ enum ConfirmAction {
     DropTables { conn_id: String, db: String, tables: Vec<String>, ok_msg: String },
     RemoveConnection(String),
     RemoveQuery { conn_id: String, db: String, name: String },
+    RemoveBackup { conn_id: String, db: String, name: String, path: PathBuf },
 }
 
 struct ConfirmModal {
@@ -101,6 +103,7 @@ enum PromptKind {
     RenameQuery { conn_id: String, db: String, name: String },
     /// Saves a stored query as a .sql script (value = file path).
     ExportQuery { conn_id: String, db: String, name: String },
+    RenameBackup { conn_id: String, db: String, path: PathBuf },
     RenameTable { conn_id: String, db: String, table: String },
     DuplicateTable { conn_id: String, db: String, table: String },
     NewDatabase { conn_id: String },
@@ -173,6 +176,14 @@ enum ObjAction {
     DropQuery(String),
     /// Saves a stored query as a SQL script file.
     ExportQuerySql(String),
+    NewBackup,
+    RestoreBackup(String),
+    ExtractBackup(String),
+    /// Restore or extract a file from anywhere.
+    BackupFrom(BackupMode),
+    RenameBackup(String),
+    DropBackup(String),
+    OpenBackupDir,
     Open(String),
     Design(String),
     NewTable,
@@ -480,6 +491,7 @@ pub struct NavicraftApp {
     export_wizard: Option<ExportWizard>,
     dump_options: Option<DumpOptionsDialog>,
     dump_run: Option<DumpRun>,
+    backup_dialog: Option<BackupDialog>,
     transfer_dialog: Option<TransferDialog>,
     table_clip: Option<TableClip>,
     /// Sort of the objects list: (column, descending).
@@ -587,6 +599,7 @@ impl NavicraftApp {
             export_wizard: None,
             dump_options: None,
             dump_run: None,
+            backup_dialog: None,
             transfer_dialog: None,
             table_clip: None,
             obj_sort: (0, false),
@@ -1195,7 +1208,9 @@ impl NavicraftApp {
                 if let Some(dir) = dir.or_else(dirs::home_dir) {
                     d = d.set_directory(dir);
                 }
-                if req.save {
+                if req.folder {
+                    d.pick_folder()
+                } else if req.save {
                     if !req.file_name.is_empty() {
                         d = d.set_file_name(req.file_name.as_str());
                     }
@@ -1242,6 +1257,12 @@ impl NavicraftApp {
                     }
                     FileTarget::TransferReport(only_errors) => app.save_transfer_report(&text, only_errors),
                     FileTarget::OpenSql => app.open_sql_file(&text),
+                    FileTarget::BackupDir => app.settings.backup_dir = text,
+                    FileTarget::BackupFile(mode) => app.open_backup(mode, path),
+                    FileTarget::BackupSql => {
+                        let sql = text.to_ascii_lowercase().ends_with(".sql");
+                        app.start_backup_job(ctx, Some(if sql { path } else { PathBuf::from(format!("{text}.sql")) }));
+                    }
                     FileTarget::CnxImport => app.import_cnx_file(&text),
                     FileTarget::ObjSqlExport => {
                         if let Some(d) = app.obj_sql_export.as_mut() {
@@ -1604,6 +1625,21 @@ impl NavicraftApp {
         }
         if self.dump_run.as_mut().is_some_and(|d| d.show(ctx)) {
             self.dump_run = None;
+        }
+        match self.backup_dialog.as_mut().map(|d| d.show(ctx)) {
+            Some(BackupOut::Close) => self.backup_dialog = None,
+            Some(BackupOut::Start) => self.start_backup_job(ctx, None),
+            Some(BackupOut::PickSql) => {
+                if let Some((p, _)) = self.backup_dialog.as_ref().and_then(|d| d.file.as_ref()) {
+                    let name = p.with_extension("sql").file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    let start = default_file_path(&name);
+                    self.pick_file(
+                        ctx,
+                        PickRequest::save(FileTarget::BackupSql, tr("Extraer SQL"), vec![(tr("SQL (*.sql)"), &["sql"][..])], &start),
+                    );
+                }
+            }
+            _ => {}
         }
 
         let infos = self.conn_infos();
@@ -2889,6 +2925,57 @@ impl NavicraftApp {
                 self.set_status(tr("Completa los parámetros y pulsa Ejecutar."), false);
             }
             ObjAction::OpenQuery(n) => self.open_saved_query(&n),
+            ObjAction::NewBackup => self.new_backup(ctx, &cid, &dbn),
+            ObjAction::RestoreBackup(n) => {
+                if let Some(p) = self.backup_path(&cid, &dbn, &n) {
+                    self.open_backup(BackupMode::Restore, p);
+                }
+            }
+            ObjAction::ExtractBackup(n) => {
+                if let Some(p) = self.backup_path(&cid, &dbn, &n) {
+                    self.open_backup(BackupMode::Extract, p);
+                }
+            }
+            ObjAction::BackupFrom(mode) => {
+                let start = self.backup_dir(&cid, &dbn).join("x").display().to_string();
+                let exts = &[crate::backup::EXT, crate::backup::NAVICAT_EXT][..];
+                self.pick_file(
+                    ctx,
+                    PickRequest::open(
+                        FileTarget::BackupFile(mode),
+                        tr("Elegir copia de seguridad"),
+                        vec![(tr("Copias de seguridad (*.ncbk, *.nb3)"), exts), (tr("Todos"), &["*"][..])],
+                        &start,
+                    ),
+                );
+            }
+            ObjAction::RenameBackup(n) => {
+                let Some(path) = self.backup_path(&cid, &dbn, &n) else { return };
+                self.prompt = Some(PromptModal {
+                    title: tf!("Renombrar copia de seguridad «{}»", n),
+                    value: n,
+                    kind: PromptKind::RenameBackup { conn_id: cid, db: dbn, path },
+                    charset: String::new(),
+                    collation: String::new(),
+                    flag: false,
+                });
+            }
+            ObjAction::DropBackup(n) => {
+                let Some(path) = self.backup_path(&cid, &dbn, &n) else { return };
+                self.confirm = Some(ConfirmModal {
+                    title: tr("Eliminar Copia de seguridad").into(),
+                    message: tf!("¿Eliminar la copia de seguridad «{}»? El archivo se borra del disco y no se puede recuperar.", n),
+                    action: ConfirmAction::RemoveBackup { conn_id: cid, db: dbn, name: n, path },
+                });
+            }
+            ObjAction::OpenBackupDir => {
+                let dir = self.backup_dir(&cid, &dbn);
+                if dir.is_dir() {
+                    crate::export::open_external(&dir);
+                } else {
+                    self.set_status(tr("Todavía no hay copias de seguridad de esta base de datos."), true);
+                }
+            }
             ObjAction::NewQuery => {
                 self.selected_object = None;
                 self.open_new_query_tab(Some(String::new()));
@@ -3145,6 +3232,9 @@ impl NavicraftApp {
                 } => match result {
                     Ok(mut objs) => {
                         objs.queries = models::list_saved_queries(&conn_id, &db);
+                        if self.dialect_of(&conn_id) == Dialect::My {
+                            objs.backups = crate::backup::list(&self.backup_dir(&conn_id, &db));
+                        }
                         let count = objs.tables.len();
                         if let Some(state) = self.active.get_mut(&conn_id) {
                             state.objects_by_db.insert(db.clone(), objs);
@@ -3269,6 +3359,7 @@ impl NavicraftApp {
             ObjectKind::Trigger => objs.triggers.len(),
             ObjectKind::User => objs.users.len(),
             ObjectKind::Query => objs.queries.len(),
+            ObjectKind::Backup => objs.backups.len(),
             _ => objs.tables.len(),
         }
     }
@@ -3714,14 +3805,12 @@ impl NavicraftApp {
                             continue;
                         }
                         if available && resp.clicked() {
-                            if kind == ObjectKind::Backup {
-                                if let (Some(cid), Some(db)) =
-                                    (self.selected_conn_id.clone(), self.selected_db.clone())
-                                {
-                                    self.tree_action = Some(TreeAction::DumpDb(cid, db));
-                                } else {
-                                    self.set_status(tr("Selecciona una base de datos para el volcado."), true);
-                                }
+                            // PostgreSQL and SQL Server have no backups of their own here: the dump.
+                            let dump = Some((self.selected_conn_id.clone(), self.selected_db.clone()))
+                                .and_then(|(c, d)| Some((c?, d?)))
+                                .filter(|(c, _)| kind == ObjectKind::Backup && self.dialect_of(c) != Dialect::My);
+                            if let Some((cid, db)) = dump {
+                                self.tree_action = Some(TreeAction::DumpDb(cid, db));
                             } else {
                                 if self.active_kind != kind {
                                     self.obj_sort = (0, false);
@@ -4461,6 +4550,21 @@ impl NavicraftApp {
                                 action = Some(ObjAction::ExportQuerySql(s()));
                             }
                         }
+                        ObjectKind::Backup => {
+                            let my = has_db && self.selected_conn_id.as_deref().is_some_and(|c| self.dialect_of(c) == Dialect::My);
+                            if action_button_w(ui, my && has_sel, ro, 0, tr("Restaurar Copia de seguridad")).clicked() {
+                                action = Some(ObjAction::RestoreBackup(s()));
+                            }
+                            if action_button(ui, my, 2, tr("Nueva Copia de seguridad")).clicked() {
+                                action = Some(ObjAction::NewBackup);
+                            }
+                            if action_button(ui, my && has_sel, 3, tr("Eliminar Copia de seguridad")).clicked() {
+                                action = Some(ObjAction::DropBackup(s()));
+                            }
+                            if action_button(ui, my && has_sel, 5, tr("Extraer SQL")).clicked() {
+                                action = Some(ObjAction::ExtractBackup(s()));
+                            }
+                        }
                         ObjectKind::User => {
                             let ok = self.accounts_conn().is_some();
                             let roles_ok = self
@@ -4687,6 +4791,19 @@ impl NavicraftApp {
                         })
                         .collect(),
                 ),
+                ObjectKind::Backup => (
+                    vec![tr("Nombre"), tr("Fecha Modificada"), tr("Tamaño del Archivo"), tr("Comentario")],
+                    o.backups
+                        .iter()
+                        .map(|b| {
+                            (
+                                b.name.clone(),
+                                "",
+                                vec![b.name.clone(), b.modified.clone(), crate::backup::size_text(b.size), b.comment.clone()],
+                            )
+                        })
+                        .collect(),
+                ),
                 _ => return None,
             }
         };
@@ -4696,8 +4813,18 @@ impl NavicraftApp {
             .collect();
         let (sort_col, sort_desc) = self.obj_sort;
         let sort_col = if sort_col < headers.len() { sort_col } else { 0 };
+        // "46 KB" and "1.2 MB" do not sort as text.
+        let sizes: HashMap<&str, u64> = match (kind, sort_col) {
+            (ObjectKind::Backup, 2) => {
+                self.current_db_objects().map(|o| o.backups.iter().map(|b| (b.name.as_str(), b.size)).collect()).unwrap_or_default()
+            }
+            _ => HashMap::new(),
+        };
         rows.sort_by(|a, b| {
-            let o = compare_cells(&a.2[sort_col], &b.2[sort_col]);
+            let o = match (sizes.get(a.0.as_str()), sizes.get(b.0.as_str())) {
+                (Some(x), Some(y)) => x.cmp(y),
+                _ => compare_cells(&a.2[sort_col], &b.2[sort_col]),
+            };
             if sort_desc {
                 o.reverse()
             } else {
@@ -4730,6 +4857,7 @@ impl NavicraftApp {
                         Vec2::new(total_w.max(ui.available_width()), row_h),
                         Sense::click(),
                     );
+                    recorder::mark(|| format!("obj:{name}"), rect);
                     if selected {
                         ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG());
                     } else if resp.hovered() {
@@ -6844,6 +6972,14 @@ impl NavicraftApp {
                                 Err(e) => self.set_status(e, true),
                             }
                         }
+                        ConfirmAction::RemoveBackup { conn_id, db, name, path } => match std::fs::remove_file(&path) {
+                            Ok(()) => {
+                                self.refresh_backups(&conn_id, &db);
+                                self.selected_object = None;
+                                self.set_status(tf!("Copia de seguridad «{}» eliminada.", name), false);
+                            }
+                            Err(e) => self.set_status(tf!("No se pudo eliminar {}: {}", path.display(), e), true),
+                        },
                         ConfirmAction::RemoveConnection(id) => {
                             self.close_conn(&id);
                             self.connections.retain(|c| c.id != id);
@@ -6882,9 +7018,10 @@ impl NavicraftApp {
                     // Queries: label above, a field almost as wide as the dialog.
                     let field_w = 460.0;
                     match &m.kind {
-                        PromptKind::SaveQuery { .. } | PromptKind::RenameQuery { .. } => {
+                        PromptKind::SaveQuery { .. } | PromptKind::RenameQuery { .. } | PromptKind::RenameBackup { .. } => {
                             ui.set_min_width(field_w);
-                            ui.label(tr("Nombre de la consulta:"));
+                            let backup = matches!(m.kind, PromptKind::RenameBackup { .. });
+                            ui.label(if backup { tr("Nombre de la copia de seguridad:") } else { tr("Nombre de la consulta:") });
                             let r = ui.add_sized(
                                 [field_w, 24.0],
                                 egui::TextEdit::singleline(&mut m.value).hint_text(theme::hint(tr("ej. Alumnos por carrera 2024"))),
@@ -7073,6 +7210,7 @@ impl NavicraftApp {
                             }
                             PromptKind::SaveQuery { .. }
                             | PromptKind::RenameQuery { .. }
+                            | PromptKind::RenameBackup { .. }
                             | PromptKind::ExportQuery { .. } => {}
                             PromptKind::DumpSql { .. } => {
                                 ui.label(tr("Guardar en:"));
@@ -7373,6 +7511,19 @@ impl NavicraftApp {
                         self.selected_object = Some(value.clone());
                         self.refresh_saved_queries(&conn_id, &db);
                         self.set_status(tf!("Consulta renombrada a «{}».", value), false);
+                    }
+                    Err(e) => self.set_status(e, true),
+                }
+            }
+            PromptKind::RenameBackup { conn_id, db, path } => {
+                if value.is_empty() {
+                    return;
+                }
+                match crate::backup::rename(&path, &value) {
+                    Ok(name) => {
+                        self.refresh_backups(&conn_id, &db);
+                        self.set_status(tf!("Copia de seguridad renombrada a «{}».", name), false);
+                        self.selected_object = Some(name);
                     }
                     Err(e) => self.set_status(e, true),
                 }
@@ -8248,6 +8399,7 @@ impl NavicraftApp {
             return;
         };
         let mut result: Option<bool> = None;
+        let mut pick_folder = false;
         let mut open = true;
         egui::Window::new(tr("Opciones"))
             .collapsible(false)
@@ -8380,6 +8532,19 @@ impl NavicraftApp {
                                 .size(11.0)
                                 .color(theme::TEXT_MUTED()),
                         );
+                        ui.add_space(6.0);
+                        ui.label(RichText::new(tr("Copias de seguridad")).strong());
+                        ui.horizontal(|ui| {
+                            ui.allocate_ui_with_layout(Vec2::new(label_w, 22.0), Layout::left_to_right(Align::Center), |ui| { ui.set_min_width(label_w); ui.label(tr("Carpeta:")); });
+                            let usual = crate::backup::default_root().display().to_string();
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.settings.backup_dir)
+                                    .desired_width(170.0)
+                                    .hint_text(theme::hint(&usual)),
+                            )
+                            .on_hover_text(if self.settings.backup_dir.is_empty() { &usual } else { &self.settings.backup_dir });
+                            pick_folder = ui.button(tr("Examinar...")).clicked();
+                        });
                         ui.with_layout(Layout::bottom_up(Align::Max), |ui| {
                             if ui.button(tr("Predeterminado")).clicked() {
                                 let d = AppSettings::default();
@@ -8387,6 +8552,7 @@ impl NavicraftApp {
                                 self.settings.language = d.language;
                                 self.settings.scale_method = d.scale_method;
                                 self.settings.scale_pct = d.scale_pct;
+                                self.settings.backup_dir = d.backup_dir;
                                 pct_edit = d.scale_pct;
                             }
                         });
@@ -8415,9 +8581,21 @@ impl NavicraftApp {
         if let Some(d) = self.options_dialog.as_mut() {
             d.pct_edit = pct_edit;
         }
+        if pick_folder {
+            let mut req = PickRequest::open(FileTarget::BackupDir, tr("Carpeta de las copias de seguridad"), vec![], &self.settings.backup_dir);
+            req.folder = true;
+            self.pick_file(ctx, req);
+        }
         match result {
             Some(true) => {
                 self.options_dialog = None;
+                if self.settings.backup_dir != snapshot.backup_dir {
+                    let open: Vec<(String, String)> =
+                        self.active.iter().flat_map(|(c, s)| s.objects_by_db.keys().map(|d| (c.clone(), d.clone()))).collect();
+                    for (c, d) in open.iter().filter(|(c, _)| self.dialect_of(c) == Dialect::My).cloned().collect::<Vec<_>>() {
+                        self.refresh_backups(&c, &d);
+                    }
+                }
                 match settings::save(&self.settings) {
                     Ok(()) => self.set_status(tr("Opciones guardadas."), false),
                     Err(e) => self.set_status(e, true),
@@ -8429,6 +8607,7 @@ impl NavicraftApp {
                 self.settings.language = snapshot.language;
                 self.settings.scale_method = snapshot.scale_method;
                 self.settings.scale_pct = snapshot.scale_pct;
+                self.settings.backup_dir = snapshot.backup_dir;
             }
             None => {}
         }
@@ -8443,6 +8622,7 @@ impl NavicraftApp {
             || self.export_wizard.is_some()
             || self.dump_options.is_some()
             || self.dump_run.is_some()
+            || self.backup_dialog.is_some()
             || self.transfer_dialog.is_some()
             || self.options_dialog.is_some()
             || self.export_cnx.is_some()
@@ -8792,6 +8972,129 @@ impl NavicraftApp {
         if let Some((k, n)) = run {
             self.handle_obj_action(ctx, ObjAction::RunRoutine(k, n));
         }
+    }
+
+    fn backup_dir(&self, conn_id: &str, db: &str) -> PathBuf {
+        crate::backup::folder(&self.settings.backup_dir, conn_id, db)
+    }
+
+    fn backup_path(&self, conn_id: &str, db: &str, name: &str) -> Option<PathBuf> {
+        let objs = self.active.get(conn_id)?.objects_by_db.get(db)?;
+        objs.backups.iter().find(|b| b.name == name).map(|b| b.path.clone())
+    }
+
+    fn refresh_backups(&mut self, conn_id: &str, db: &str) {
+        let dir = self.backup_dir(conn_id, db);
+        if let Some(objs) = self.active.get_mut(conn_id).and_then(|s| s.objects_by_db.get_mut(db)) {
+            objs.backups = crate::backup::list(&dir);
+        }
+    }
+
+    fn new_backup(&mut self, ctx: &egui::Context, conn_id: &str, db: &str) {
+        let Some(pool) = self.pool_of(conn_id) else { return };
+        let dir = self.backup_dir(conn_id, db);
+        self.backup_dialog = Some(BackupDialog::create(conn_id, &self.conn_name(conn_id), db, dir));
+        let (cid, dbn) = (conn_id.to_string(), db.to_string());
+        let key = (cid.clone(), dbn.clone());
+        self.spawn_task(ctx, move || crate::backup::list_objects(&pool, &dbn), move |app, _, res| {
+            let Some(d) = app.backup_dialog.as_mut() else { return };
+            if d.mode != BackupMode::New || !d.loading || (d.conn_id.as_str(), d.db.as_str()) != (key.0.as_str(), key.1.as_str()) {
+                return;
+            }
+            match res {
+                Ok(list) => d.set_objects(list.into_iter().map(|(k, n)| (k, n, None)).collect()),
+                Err(e) => {
+                    d.loading = false;
+                    d.error = Some(e);
+                }
+            }
+        });
+    }
+
+    /// Opens a backup file to restore it in the selected database, or to extract it.
+    fn open_backup(&mut self, mode: BackupMode, path: PathBuf) {
+        let (Some(cid), Some(db)) = (self.selected_conn_id.clone(), self.selected_db.clone()) else { return };
+        if mode == BackupMode::Restore && self.deny_ro(&cid) {
+            return;
+        }
+        match BackupDialog::read(mode, &cid, &self.conn_name(&cid), &db, self.backup_dir(&cid, &db), path) {
+            Ok(d) => self.backup_dialog = Some(d),
+            Err(e) => self.set_status(e, true),
+        }
+    }
+
+    /// Runs what the backup dialog is set to. `sql`: file of "Extraer SQL".
+    fn start_backup_job(&mut self, ctx: &egui::Context, sql: Option<PathBuf>) {
+        use crate::backup::{self, BackupJob, BackupOptions};
+        let Some((mode, conn_id)) = self.backup_dialog.as_ref().filter(|d| !d.running).map(|d| (d.mode, d.conn_id.clone())) else {
+            return;
+        };
+        if mode == BackupMode::Restore && self.deny_ro(&conn_id) {
+            return;
+        }
+        let pool = self.pool_of(&conn_id);
+        if pool.is_none() && mode != BackupMode::Extract {
+            self.set_status(tr("Conexión no activa."), true);
+            return;
+        }
+        let source = Self::dump_source(&self.connections, &self.active, &conn_id);
+        let Some(d) = self.backup_dialog.as_mut() else { return };
+        let (db, objects, opts, safety, dir) = (d.db.clone(), d.selected(), d.replay.clone(), d.safety, d.dir.clone());
+        let file = d.file.as_ref().map(|(p, _)| p.clone()).unwrap_or_default();
+        let output = match mode {
+            BackupMode::New => {
+                let pattern = if d.backup.custom_name && !d.backup.name.trim().is_empty() { d.backup.name.as_str() } else { "%Y%m%d%H%M%S" };
+                Some(backup::free_path(&dir, &backup::file_name(pattern)))
+            }
+            BackupMode::Extract => sql,
+            BackupMode::Restore => None,
+        };
+        let (comment, backup_opts) = (d.comment.clone(), d.backup.clone());
+        d.begin(output.clone());
+        let progress = d.progress.clone();
+        let db2 = db.clone();
+        self.spawn_task(
+            ctx,
+            move || {
+                let p = &progress;
+                let r = match (mode, &pool) {
+                    (BackupMode::New, Some(b)) => {
+                        let job = BackupJob { db, objects, comment, path: output.unwrap_or_default(), opts: backup_opts };
+                        backup::create(b, &job, p)
+                    }
+                    (BackupMode::Restore, Some(b)) => {
+                        let before = if safety {
+                            let path = backup::free_path(&dir, &backup::file_name(tr("antes_de_restaurar_%Y%m%d%H%M%S")));
+                            backup::list_objects(b, &db).map(|objects| {
+                                let comment = tf!("Copia automática previa a restaurar {}", file.display());
+                                Some(BackupJob { db: db.clone(), objects, comment, path, opts: BackupOptions::new() })
+                            })
+                        } else {
+                            Ok(None)
+                        };
+                        before.and_then(|s| backup::restore(b, &db, &file, &objects, &opts, s, p))
+                    }
+                    _ => backup::extract(&file, &objects, &opts, &source, &output.unwrap_or_default(), p),
+                };
+                p.stop();
+                r
+            },
+            move |app, ctx, res| {
+                if let Some(d) = app.backup_dialog.as_mut() {
+                    d.finish(res.clone());
+                }
+                match res {
+                    Ok(m) => app.set_status(m, false),
+                    Err(e) => app.set_status(e, true),
+                }
+                match mode {
+                    // Lists the backups again too, the previous one included.
+                    BackupMode::Restore => app.start_load_objects(ctx, &conn_id, &db2),
+                    BackupMode::New => app.refresh_backups(&conn_id, &db2),
+                    BackupMode::Extract => {}
+                }
+            },
+        );
     }
 
     fn refresh_saved_queries(&mut self, conn_id: &str, db: &str) {
@@ -9434,7 +9737,9 @@ fn obj_action_writes(a: &ObjAction) -> bool {
         | ObjAction::Rename(_)
         | ObjAction::Paste(_)
         | ObjAction::NewAccount(_)
-        | ObjAction::DropAccount(_) => true,
+        | ObjAction::DropAccount(_)
+        | ObjAction::RestoreBackup(_)
+        | ObjAction::BackupFrom(BackupMode::Restore) => true,
         ObjAction::Maintain(_, op) => *op != "CHECK",
         _ => false,
     }
@@ -9703,6 +10008,7 @@ fn default_action(cat: ObjectKind, name: &str, sub: &'static str) -> ObjAction {
         ObjectKind::Event => ObjAction::EditObject("EVENT", name.to_string()),
         ObjectKind::Trigger => ObjAction::EditObject("TRIGGER", name.to_string()),
         ObjectKind::Query => ObjAction::OpenQuery(name.to_string()),
+        ObjectKind::Backup => ObjAction::ExtractBackup(name.to_string()),
         _ => ObjAction::Refresh,
     }
 }
@@ -9926,6 +10232,40 @@ fn object_menu(
                 if menu_item(ui, true, tr("Exportar a SQL..."), "") {
                     a = Some(ObjAction::ExportQuerySql(nm()));
                 }
+            }
+        }
+        ObjectKind::Backup if dialect == Dialect::My => {
+            if has && menu_item_w(ui, true, ro, tr("Restaurar Copia de seguridad"), "") {
+                a = Some(ObjAction::RestoreBackup(nm()));
+            }
+            if menu_item(ui, true, tr("Nueva Copia de seguridad"), "") {
+                a = Some(ObjAction::NewBackup);
+            }
+            if has && menu_item(ui, true, tr("Eliminar Copia de seguridad"), "") {
+                a = Some(ObjAction::DropBackup(nm()));
+            }
+            ui.separator();
+            if menu_item_w(ui, true, ro, tr("Restaurar copia de seguridad desde..."), "") {
+                a = Some(ObjAction::BackupFrom(BackupMode::Restore));
+            }
+            if menu_item(ui, true, tr("Extraer SQL desde..."), "") {
+                a = Some(ObjAction::BackupFrom(BackupMode::Extract));
+            }
+            if has {
+                if menu_item(ui, true, tr("Extraer SQL"), "") {
+                    a = Some(ObjAction::ExtractBackup(nm()));
+                }
+                ui.separator();
+                if menu_item(ui, true, tr("Copiar nombre"), "") {
+                    a = Some(ObjAction::CopyName(nm()));
+                }
+                if menu_item(ui, true, tr("Renombrar"), "") {
+                    a = Some(ObjAction::RenameBackup(nm()));
+                }
+            }
+            ui.separator();
+            if menu_item(ui, true, tr("Abrir carpeta contenedora"), "") {
+                a = Some(ObjAction::OpenBackupDir);
             }
         }
         _ => {}

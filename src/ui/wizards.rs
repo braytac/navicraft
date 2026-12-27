@@ -29,11 +29,19 @@ pub enum FileTarget {
     ObjSqlExport,
     /// Report of a finished transfer: only the errors (true) or the whole log.
     TransferReport(bool),
+    /// "Extraer SQL" of a backup.
+    BackupSql,
+    /// "Restaurar desde..." and "Extraer SQL desde...".
+    BackupFile(crate::ui::backup_dialog::Mode),
+    /// Folder of the backups, in the options.
+    BackupDir,
 }
 
 pub struct PickRequest {
     pub target: FileTarget,
     pub save: bool,
+    /// Asks for a folder instead of a file.
+    pub folder: bool,
     pub title: String,
     pub filters: Vec<(String, Vec<String>)>,
     pub file_name: String,
@@ -45,6 +53,7 @@ impl PickRequest {
         Self {
             target,
             save: false,
+            folder: false,
             title: title.into(),
             filters: filters
                 .into_iter()
@@ -672,13 +681,22 @@ fn short_edit(ui: &mut egui::Ui, value: &mut String, max: usize) {
 }
 
 /// Window size of the wizard and the dump report, within small screens.
-fn report_size(ctx: &egui::Context) -> Vec2 {
+/// Shade over the main window: nothing behind can be clicked.
+pub(crate) fn shade(ctx: &egui::Context, id: &str) {
+    let screen = ctx.screen_rect();
+    egui::Area::new(egui::Id::new(id)).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.allocate_rect(screen, Sense::click_and_drag());
+        ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
+    });
+}
+
+pub(crate) fn report_size(ctx: &egui::Context) -> Vec2 {
     let screen = ctx.screen_rect().size();
     Vec2::new((screen.x - 40.0).min(760.0), (screen.y - 80.0).min(520.0))
 }
 
 /// Counters, log, progress bar and result of an export or a dump.
-fn run_report(
+pub(crate) fn run_report(
     ui: &mut egui::Ui,
     info: &[(&str, String)],
     p: &Progress,
@@ -717,7 +735,7 @@ fn run_report(
 }
 
 /// "Abrir...": the file written, or its folder.
-fn open_menu(ui: &mut egui::Ui, path: Option<&std::path::Path>, enabled: bool) {
+pub(crate) fn open_menu(ui: &mut egui::Ui, path: Option<&std::path::Path>, enabled: bool) {
     ui.add_enabled_ui(enabled && path.is_some(), |ui| {
         ui.menu_button(tr("Abrir... ⏷"), |ui| {
             let Some(p) = path else { return };
@@ -1380,12 +1398,8 @@ impl DumpOptionsDialog {
     /// Draws the window; `Some(true)` = go on, `Some(false)` = cancel.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
         let mut answer = None;
-        // Shade over the main window: nothing behind can be clicked.
         let screen = ctx.screen_rect();
-        egui::Area::new(egui::Id::new("dump_options_shade")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-            ui.allocate_rect(screen, Sense::click_and_drag());
-            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
-        });
+        shade(ctx, "dump_options_shade");
         let mut open = true;
         let width = (screen.width() - 40.0).min(580.0);
         egui::Window::new(tr("Opciones del volcado SQL"))

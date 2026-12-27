@@ -26,6 +26,9 @@ pub struct Progress {
     /// Rows written to the file.
     pub written: AtomicU64,
     pub errors: AtomicU64,
+    /// Objects of a backup, and how many are done.
+    pub objects: AtomicU64,
+    pub objects_done: AtomicU64,
     pub cancel: AtomicBool,
     pub log: Arc<Mutex<Vec<String>>>,
     /// Start, and total time once finished.
@@ -41,7 +44,7 @@ impl Progress {
         Self { log, ..Default::default() }
     }
     pub fn start(&self) {
-        for c in [&self.total, &self.processed, &self.written, &self.errors] {
+        for c in [&self.total, &self.processed, &self.written, &self.errors, &self.objects, &self.objects_done] {
             c.store(0, Ordering::Relaxed);
         }
         self.cancel.store(false, Ordering::Relaxed);

@@ -1,4 +1,5 @@
 pub mod app;
+pub mod backup_dialog;
 pub mod columns;
 pub mod connection_dialog;
 pub mod data_grid;

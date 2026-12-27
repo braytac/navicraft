@@ -123,7 +123,7 @@ pub struct ActiveConnection {
     pub detected: Option<(ServerKind, u16)>,
 }
 
-fn backtick_ident(ident: &str) -> String {
+pub(crate) fn backtick_ident(ident: &str) -> String {
     format!("`{}`", ident.replace('`', "``"))
 }
 
@@ -207,7 +207,7 @@ fn hex_preview(bytes: &[u8]) -> String {
     out
 }
 
-fn col_str(row: &Row, idx: usize) -> String {
+pub(crate) fn col_str(row: &Row, idx: usize) -> String {
     row.get::<Value, _>(idx)
         .map(|v| match v {
             Value::NULL => String::new(),
@@ -1316,7 +1316,7 @@ fn portable_collations(ddl: &str) -> String {
 }
 
 /// Header comment of a dump.
-fn dump_header(src: &DumpSource, db: &str) -> String {
+pub(crate) fn dump_header(src: &DumpSource, db: &str) -> String {
     let kind = if src.version.to_ascii_lowercase().contains("mariadb") { "MariaDB" } else { "MySQL" };
     let rows = [
         (tr("Servidor de origen"), src.server.as_str()),
@@ -1355,7 +1355,7 @@ fn is_numeric_column(t: mysql::consts::ColumnType) -> bool {
 }
 
 /// Literal of a dumped value, by the type of its column.
-fn dump_literal(v: &Value, t: mysql::consts::ColumnType) -> String {
+pub(crate) fn dump_literal(v: &Value, t: mysql::consts::ColumnType) -> String {
     match v {
         Value::Bytes(b) if t == mysql::consts::ColumnType::MYSQL_TYPE_BIT => format!("b'{:b}'", bit_bytes_to_u64(b)),
         Value::Bytes(b)
@@ -1371,7 +1371,7 @@ fn dump_literal(v: &Value, t: mysql::consts::ColumnType) -> String {
 
 /// Stops the query a connection is still sending. Without it, leaving a big
 /// result half read would wait until the server sent the rest.
-fn kill_query(pool: &Pool, id: u32) {
+pub(crate) fn kill_query(pool: &Pool, id: u32) {
     if let Ok(mut c) = pool.get_conn() {
         let _ = c.query_drop(format!("KILL QUERY {id}"));
     }
@@ -1379,7 +1379,7 @@ fn kill_query(pool: &Pool, id: u32) {
 
 /// Text in UTF-8 whatever the character set of the connection is. Servers
 /// before 5.5.3 only know `utf8`. Returns the name used.
-fn set_names_utf8(conn: &mut mysql::PooledConn) -> Result<&'static str, String> {
+pub(crate) fn set_names_utf8(conn: &mut mysql::PooledConn) -> Result<&'static str, String> {
     if conn.query_drop("SET NAMES utf8mb4").is_ok() {
         return Ok("utf8mb4");
     }
@@ -1481,7 +1481,7 @@ pub fn dump_sql(
 }
 
 /// Longest INSERT of several rows in a dump.
-const INSERT_BYTES: usize = 1 << 20;
+pub(crate) const INSERT_BYTES: usize = 1 << 20;
 
 #[allow(clippy::too_many_arguments)]
 fn dump_my(
@@ -2380,7 +2380,7 @@ pub fn strip_definer_clause(ddl: &str) -> String {
 
 /// Views first in dependency order: a view that reads another selected view
 /// goes after it. Cycles (impossible on a real server) keep the given order.
-fn order_views(views: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn order_views(views: Vec<(String, String)>) -> Vec<(String, String)> {
     let names: Vec<String> = views.iter().map(|(n, _)| n.clone()).collect();
     let deps: Vec<Vec<usize>> = views
         .iter()

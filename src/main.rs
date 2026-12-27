@@ -3,6 +3,7 @@
 
 mod cli;
 mod cnx;
+mod backup;
 mod db;
 mod detect;
 mod export;

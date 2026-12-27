@@ -214,9 +214,6 @@ Usuario
 Rol
 > Role
 
-Selecciona una base de datos para el volcado.
-> Select a database to dump.
-
 Panel doble
 > Double panel
 
@@ -4003,3 +4000,357 @@ Fijar SQL_MODE (MySQL / MariaDB)
 
 Fechas TIMESTAMP en UTC (MySQL / MariaDB)
 > TIMESTAMP dates in UTC (MySQL / MariaDB)
+
+Extraer SQL
+> Extract SQL
+
+Elegir copia de seguridad
+> Choose backup
+
+Copias de seguridad (*.ncbk, *.nb3)
+> Backups (*.ncbk, *.nb3)
+
+Eliminar Copia de seguridad
+> Delete Backup
+
+Todavía no hay copias de seguridad de esta base de datos.
+> There are no backups of this database yet.
+
+Restaurar Copia de seguridad
+> Restore Backup
+
+Nueva Copia de seguridad
+> New Backup
+
+Tamaño del Archivo
+> File Size
+
+Nombre de la copia de seguridad:
+> Backup name:
+
+Carpeta de las copias de seguridad
+> Backups folder
+
+antes_de_restaurar_%Y%m%d%H%M%S
+> before_restore_%Y%m%d%H%M%S
+
+Restaurar copia de seguridad desde...
+> Restore Backup from...
+
+Extraer SQL desde...
+> Extract SQL from...
+
+Renombrar copia de seguridad «{}»
+> Rename backup "{}"
+
+¿Eliminar la copia de seguridad «{}»? El archivo se borra del disco y no se puede recuperar.
+> Delete the backup "{}"? The file is removed from the disk and cannot be recovered.
+
+Copia de seguridad «{}» eliminada.
+> Backup "{}" deleted.
+
+No se pudo eliminar {}: {}
+> Could not delete {}: {}
+
+Copia de seguridad renombrada a «{}».
+> Backup renamed to "{}".
+
+Copia automática previa a restaurar {}
+> Automatic backup before restoring {}
+
+Extraer
+> Extract
+
+Restaurar
+> Restore
+
+Selección de objetos
+> Object Selection
+
+Registro de Mensajes
+> Message Log
+
+Sí, restaurar
+> Yes, restore
+
+Información del Archivo de Copia de seguridad
+> Backup File Information
+
+Tamaño:
+> Size:
+
+Creado con:
+> Created with:
+
+Hora de inicio:
+> Start time:
+
+Hora de finalización:
+> End time:
+
+Tipo de Base de datos:
+> Database type:
+
+Comentario:
+> Comment:
+
+Nota: las consultas guardadas y los usuarios no están incluidos.
+> Note: saved queries and users are not included.
+
+Leyendo los objetos...
+> Reading the objects...
+
+Elija los objetos que quiere copiar.
+> Choose the objects to back up.
+
+Elija los objetos que quiere extraer.
+> Choose the objects to extract.
+
+Elija los objetos que quiere restaurar.
+> Choose the objects to restore.
+
+Bloquear Todas las Tablas
+> Lock All Tables
+
+Nadie puede escribir en las tablas mientras se copian. Sirve para cualquier motor, también MyISAM.
+> Nobody can write to the tables while they are copied. Works with any engine, MyISAM too.
+
+Utilizar transacción única (recomendado)
+> Use single transaction (recommended)
+
+Las tablas InnoDB se copian como estaban en un mismo instante, sin bloquear a nadie.
+> InnoDB tables are copied as they were at the same moment, without locking anybody.
+
+Usar el nombre del archivo especificado
+> Use specified file name
+
+%Y Año, %m Mes, %d Día, %H Hora, %M Minuto, %S Segundo
+> %Y Year, %m Month, %d Day, %H Hour, %M Minute, %S Second
+
+Crear Trigger
+> Create Triggers
+
+Sobrescribir tablas existentes
+> Overwrite existing tables
+
+Bloquear tablas para escribir
+> Lock tables for write
+
+Sobrescribir las vistas existentes
+> Overwrite existing views
+
+Sobrescribir las funciones existentes
+> Overwrite existing functions
+
+Sobrescribir secuencias existentes
+> Overwrite existing sequences
+
+Sobrescribir eventos existentes
+> Overwrite existing events
+
+Quitar DEFINER (los objetos quedan a nombre de quien los crea)
+> Remove DEFINER (the objects belong to whoever creates them)
+
+Objetos:
+> Objects:
+
+Objetos procesados:
+> Processed objects:
+
+Registros procesados:
+> Processed records:
+
+Nueva Copia de seguridad «{}»
+> New Backup "{}"
+
+Extraer SQL «{}»
+> Extract SQL "{}"
+
+Restaurar Copia de seguridad «{}»
+> Restore Backup "{}"
+
+Se van a restaurar {} objeto(s) en `{}` de «{}». No se puede deshacer.
+> {} object(s) will be restored in `{}` of "{}". This cannot be undone.
+
+Antes, hacer una copia de seguridad de `{}` como está ahora (recomendado)
+> First, back up `{}` as it is now (recommended)
+
+{} ({} Filas)
+> {} ({} Rows)
+
+Se guarda en {}
+> Saved in {}
+
+Secuencias
+> Sequences
+
+(archivo dañado o incompleto)
+> (damaged or incomplete file)
+
+La copia de seguridad está cifrada: navicraft no puede leerla.
+> The backup is encrypted: navicraft cannot read it.
+
+Copia de seguridad_%Y%m%d%H%M%S
+> Backup_%Y%m%d%H%M%S
+
+Las copias de seguridad solo están disponibles para MySQL y MariaDB.
+> Backups are only available for MySQL and MariaDB.
+
+[BAK] Leyendo las definiciones
+> [BAK] Reading the definitions
+
+[BAK] Bloqueando las tablas
+> [BAK] Locking the tables
+
+Verificando la copia de seguridad
+> Verifying the backup
+
+No se restauró nada: la copia previa quedó incompleta (ver los errores).
+> Nothing was restored: the previous backup is incomplete (see the errors).
+
+Ya existe una copia de seguridad «{}».
+> There is already a backup "{}".
+
+No se pudo renombrar la copia de seguridad: {}
+> Could not rename the backup: {}
+
+Error escribiendo la copia de seguridad: {}
+> Error writing the backup: {}
+
+{} no es una copia de seguridad válida, o está incompleta.
+> {} is not a valid backup, or it is incomplete.
+
+Versión de copia de seguridad desconocida: {}
+> Unknown backup version: {}
+
+La copia de seguridad es de {}: solo se admiten las de MySQL y MariaDB.
+> The backup is from {}: only those of MySQL and MariaDB are supported.
+
+A la copia de seguridad le falta el archivo {}.
+> The backup lacks the file {}.
+
+La copia de seguridad está dañada: no coincide la suma de {}.
+> The backup is damaged: the checksum of {} does not match.
+
+No se pudo leer la definición de «{}»: {}
+> Could not read the definition of "{}": {}
+
+Error leyendo la copia de seguridad: {}
+> Error reading the backup: {}
+
+[BAK] Inicio de la copia de seguridad ({})
+> [BAK] Backup started ({})
+
+[BAK] Finalizado ({})
+> [BAK] Finished ({})
+
+Copia de seguridad con {} objeto(s) y {} registro(s). ATENCIÓN: {} objeto(s) no se pudieron copiar.
+> Backup with {} object(s) and {} record(s). WARNING: {} object(s) could not be copied.
+
+Copia de seguridad de {} objeto(s) y {} registro(s) guardada en {}
+> Backup of {} object(s) and {} record(s) saved in {}
+
+No se pudieron bloquear las tablas: {}
+> Could not lock the tables: {}
+
+[BAK] Copiando la tabla `{}`
+> [BAK] Backing up table `{}`
+
+[BAK] Copiando la vista `{}`
+> [BAK] Backing up view `{}`
+
+[BAK] Copiando el evento `{}`
+> [BAK] Backing up event `{}`
+
+[BAK] Copiando la función `{}`
+> [BAK] Backing up function `{}`
+
+[BAK] Copiando la secuencia `{}`
+> [BAK] Backing up sequence `{}`
+
+Error escribiendo el archivo: {}
+> Error writing the file: {}
+
+AVISO: «{}» menciona la base de datos original `{}`
+> WARNING: "{}" mentions the original database `{}`
+
+Creando la función `{}`
+> Creating function `{}`
+
+Creando la vista `{}`
+> Creating view `{}`
+
+Creando el trigger `{}`
+> Creating trigger `{}`
+
+Creando el evento `{}`
+> Creating event `{}`
+
+«{}» ya existe: se conserva
+> "{}" already exists: it is kept
+
+Creando la secuencia `{}`
+> Creating sequence `{}`
+
+Secuencia {}
+> Sequence {}
+
+Vista {}
+> View {}
+
+Trigger {}
+> Trigger {}
+
+Evento {}
+> Event {}
+
+Procedimiento {}
+> Procedure {}
+
+Función {}
+> Function {}
+
+Creando la tabla `{}`
+> Creating table `{}`
+
+«{}»: la copia tiene índices u otras definiciones aparte que no se aplicaron
+> "{}": the backup has separate indexes or other definitions that were not applied
+
+Cargando los registros de `{}`
+> Loading the records of `{}`
+
+AVISO: `{}` tiene triggers, que se ejecutan al cargar los registros
+> WARNING: `{}` has triggers, which run while the records are loaded
+
+Los registros de «{}» no son texto UTF-8.
+> The records of "{}" are not UTF-8 text.
+
+«{}»: la copia debía tener {} registro(s) y se leyeron {}
+> "{}": the backup should have {} record(s) and {} were read
+
+{} registro(s) sin cargar: {}
+> {} record(s) not loaded: {}
+
+[EXT] Inicio de la extracción ({})
+> [EXT] Extraction started ({})
+
+[EXT] Finalizado ({})
+> [EXT] Finished ({})
+
+{} objeto(s) y {} registro(s) extraídos en {}
+> {} object(s) and {} record(s) extracted to {}
+
+[RST] Copia previa guardada en {}
+> [RST] Previous backup saved in {}
+
+[RST] Inicio de la restauración ({})
+> [RST] Restore started ({})
+
+[RST] Finalizado ({})
+> [RST] Finished ({})
+
+Restauración con {} error(es): {} objeto(s) procesados y {} registro(s) cargados.
+> Restore with {} error(s): {} object(s) processed and {} record(s) loaded.
+
+Restaurados {} objeto(s) y {} registro(s) en `{}`.
+> Restored {} object(s) and {} record(s) in `{}`.

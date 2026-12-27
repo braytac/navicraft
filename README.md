@@ -164,6 +164,7 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - **Large tables** (more than 10,000 rows or 20 MB, estimated from the server statistics): created with only the primary key, loaded with relaxed checks and secondary indexes (`UNIQUE`, `KEY`, `FULLTEXT`) built at the end in one `ALTER TABLE`; on PostgreSQL an `ANALYZE` follows. Pages are read by primary key and sized to bring about 8 MB each, with longer network timeouts. If the source or target connection drops, the copy waits, reconnects (up to 4 attempts) and continues from the last copied row, without duplicates.
 - When done, the dialog shows how many errors there were, lets you see only the errors (with the SQL that failed) and export them to a `.txt` file, or save the whole log.
 - SQL dump of databases or tables, with a progress report, and running SQL files. MySQL/MariaDB dumps declare their character set, wrap the records of each table in `BEGIN` / `COMMIT` and load with the `mysql` client even when the texts hold NUL bytes. Before a MySQL/MariaDB dump a dialog offers optional extras: fixed `SQL_MODE`, `TIMESTAMP` in UTC, `UNIQUE_CHECKS` off, consistent read, portable collations, no `DROP TABLE` and several records per `INSERT`.
+- Backups of MySQL/MariaDB databases ("Backup" button): tables with their triggers, views, functions, procedures, sequences and events, in one compressed file (a TAR of gzip files with checksums). Choose the objects, restore all or some of them, extract them as SQL, save profiles. Restoring checks the whole file first and, unless told otherwise, backs up the database as it was. Navicat's `.nb3` backups can be restored and extracted too. They are kept in `~/.local/share/navicraft/backups`, or in the folder set in the options.
 
 ### Interface
 - *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…). *Help → Keyboard and mouse shortcuts* (F1) lists all of them. Hovering a tab shows its connection and database.
@@ -239,6 +240,7 @@ src/
   i18n.rs        interface language (system detection, tr())
   db.rs          database access (MySQL/MariaDB and dispatch to PostgreSQL and SQL Server)
   detect.rs      server type detection ("Automatic" mode)
+  backup.rs      backups of MySQL / MariaDB: create, extract, restore
   pg.rs          PostgreSQL support and SQL dump
   mssql.rs       SQL Server support and SQL dump
   readonly.rs    write detection for read-only connections
