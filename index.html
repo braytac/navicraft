@@ -123,6 +123,18 @@
 
   <div class="features">
     <div class="feat">
+      <h3 data-lang="es">Volcados SQL con opciones que Navicat no tiene</h3>
+      <h3 data-lang="en">SQL dumps with options Navicat doesn't have</h3>
+      <p data-lang="es">Antes de volcar una base MySQL o MariaDB eliges cómo debe cargarse en el destino: <code>SQL_MODE</code> fijo (conserva los <code>id = 0</code> y las fechas cero), <code>TIMESTAMP</code> en UTC para que la hora no se corra entre servidores, lectura consistente, <code>UNIQUE_CHECKS</code> desactivado, colaciones compatibles con servidores anteriores, conservar las tablas existentes y varios registros por <code>INSERT</code>. Un botón tilda las recomendadas; sin tildar nada sale el volcado de siempre.</p>
+      <p data-lang="en">Before dumping a MySQL or MariaDB database you choose how it should load on the target: fixed <code>SQL_MODE</code> (keeps <code>id = 0</code> and zero dates), <code>TIMESTAMP</code> in UTC so times don't shift between servers, consistent read, <code>UNIQUE_CHECKS</code> off, collations older servers know, keeping existing tables and several records per <code>INSERT</code>. One button ticks the recommended ones; with nothing ticked you get the usual dump.</p>
+    </div>
+    <div class="feat">
+      <h3 data-lang="es">Copias de seguridad por partes</h3>
+      <h3 data-lang="en">Backups you can restore in parts</h3>
+      <p data-lang="es">Una base MySQL o MariaDB en un solo archivo comprimido y verificable, que se restaura entera o por objetos y se extrae como SQL. También lee las copias <code>.nb3</code> de Navicat. <a href="#backups">Más detalles</a>.</p>
+      <p data-lang="en">A MySQL or MariaDB database in one compressed, verifiable file, restored whole or object by object, or extracted as SQL. Navicat's <code>.nb3</code> backups are read too. <a href="#backups">More details</a>.</p>
+    </div>
+    <div class="feat">
       <h3 data-lang="es">Detecta el tipo de servidor</h3>
       <h3 data-lang="en">Detects the server type</h3>
       <p data-lang="es">Las conexiones nuevas empiezan en modo <em>Automático</em>: navicraft le pregunta al servidor qué es antes de iniciar sesión, sin usar la contraseña, y reconoce MySQL, MariaDB, PostgreSQL y SQL Server. Con el puerto vacío prueba los estándar (3306, 5432 y 1433). Lo recuerda y le pone su icono en el árbol de conexiones.</p>
@@ -185,8 +197,8 @@
     <div class="feat">
       <h3 data-lang="es">Autocompletado y colores en el editor SQL</h3>
       <h3 data-lang="en">SQL completion and syntax colours</h3>
-      <p data-lang="es">Resaltado de sintaxis y sugerencias mientras escribes: instrucciones SQL, bases de datos, tablas, campos y alias de la propia consulta (<code>alias.</code> lista los campos de su tabla). Tab y Shift+Tab sangran o quitan la sangría de las líneas seleccionadas. Ctrl+R ejecuta, y los resultados se ordenan con un clic en el título y se exportan a txt, csv o xlsx.</p>
-      <p data-lang="en">Syntax colours and suggestions as you type: SQL words, databases, tables, columns and the query's own aliases (<code>alias.</code> lists the columns of its table). Tab and Shift+Tab indent or outdent the selected lines. Ctrl+R runs the query, and results are sorted with a click on a title and exported to txt, csv or xlsx.</p>
+      <p data-lang="es">Resaltado de sintaxis y sugerencias mientras escribes: instrucciones SQL, bases de datos, tablas, campos y alias de la propia consulta (<code>alias.</code> lista los campos de su tabla). Tab y Shift+Tab sangran o quitan la sangría de las líneas seleccionadas. Ctrl+R ejecuta, y los resultados se ordenan con un clic en el título y se exportan a txt, csv, json, xml, html, sql o xlsx.</p>
+      <p data-lang="en">Syntax colours and suggestions as you type: SQL words, databases, tables, columns and the query's own aliases (<code>alias.</code> lists the columns of its table). Tab and Shift+Tab indent or outdent the selected lines. Ctrl+R runs the query, and results are sorted with a click on a title and exported to txt, csv, json, xml, html, sql or xlsx.</p>
     </div>
     <div class="feat">
       <h3 data-lang="es">Vista formulario</h3>
@@ -256,6 +268,27 @@
     </div>
   </div>
 
+  <div id="backups">
+  <h2 data-lang="es">Copias de seguridad</h2>
+  <h2 data-lang="en">Backups</h2>
+  <p data-lang="es">El botón <em>Copia de seguridad</em> muestra las copias de cada base MySQL o MariaDB, con su fecha, tamaño y comentario.</p>
+  <p data-lang="en">The <em>Backup</em> button shows the backups of each MySQL or MariaDB database, with their date, size and comment.</p>
+  <ul data-lang="es">
+    <li><strong>Qué se copia:</strong> tablas con sus triggers, vistas, funciones, procedimientos, secuencias y eventos; todos o los que elijas, con perfiles guardados.</li>
+    <li><strong>Restaurar sin sustos:</strong> primero se verifica lo elegido y se pide confirmación y, salvo que lo destildes, se guarda una copia de cómo estaba la base. Las conexiones de solo lectura no admiten restaurar.</li>
+    <li><strong>Extraer SQL:</strong> de una copia sale un script <code>.sql</code> con las opciones que elijas en ese momento.</li>
+    <li><strong>Formato abierto:</strong> un TAR de archivos gzip con sumas SHA-1, que se abre con herramientas comunes. No está cifrado.</li>
+    <li><strong>Copias de Navicat:</strong> los archivos <code>.nb3</code> sin cifrar de MySQL y MariaDB se restauran y se extraen igual.</li>
+  </ul>
+  <ul data-lang="en">
+    <li><strong>What is copied:</strong> tables with their triggers, views, functions, procedures, sequences and events; all of them or the ones you choose, with saved profiles.</li>
+    <li><strong>Restore without surprises:</strong> what you chose is verified first and a confirmation is asked for and, unless you untick it, the database is backed up as it was. Read-only connections do not allow restoring.</li>
+    <li><strong>Extract SQL:</strong> a backup becomes a <code>.sql</code> script with the options you choose at that moment.</li>
+    <li><strong>Open format:</strong> a TAR of gzip files with SHA-1 checksums, readable with common tools. It is not encrypted.</li>
+    <li><strong>Navicat backups:</strong> unencrypted <code>.nb3</code> files of MySQL and MariaDB can be restored and extracted just the same.</li>
+  </ul>
+  </div>
+
   <h2 data-lang="es">En acción</h2>
   <h2 data-lang="en">In action</h2>
   <p class="note" data-lang="es">Grabado desde la propia aplicación con bases de datos de ejemplo inventadas. Clic en una animación para verla en grande.</p>
@@ -320,6 +353,12 @@
       <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.6/navicraft-0.4.6-x86_64-ubuntu22.04.AppImage">AppImage · Ubuntu</a>
     </div>
     <div class="dl">
+      <h3>Linux · Ubuntu 22.04+ ARM64</h3>
+      <p data-lang="es">AppImage para Raspberry Pi 4/5 y servidores ARM de 64 bits.</p>
+      <p data-lang="en">AppImage for Raspberry Pi 4/5 and 64-bit ARM servers.</p>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.6/navicraft-0.4.6-aarch64-ubuntu22.04.AppImage">AppImage · ARM64</a>
+    </div>
+    <div class="dl">
       <h3>Linux · Arch Linux</h3>
       <p data-lang="es">AppImage compilado para Arch Linux (glibc reciente).</p>
       <p data-lang="en">AppImage built for Arch Linux (recent glibc).</p>
@@ -335,7 +374,13 @@
       <h3>macOS (Apple Silicon)</h3>
       <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
       <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
-      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.6/navicraft-0.4.6.dmg">DMG · macOS</a>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.6/navicraft-0.4.6.dmg">DMG · Apple Silicon</a>
+    </div>
+    <div class="dl">
+      <h3>macOS (Intel)</h3>
+      <p data-lang="es">Imagen DMG. Sin firma de Apple: la primera vez, clic derecho → Abrir.</p>
+      <p data-lang="en">DMG image. Not signed by Apple: the first time, right-click → Open.</p>
+      <a class="btn" href="https://github.com/braytac/navicraft/releases/download/v0.4.6/navicraft-0.4.6-intel.dmg">DMG · Intel</a>
     </div>
   </div>
   <p class="note" data-lang="es">En Linux: <code>chmod +x navicraft-*.AppImage && ./navicraft-*.AppImage</code>. Todas las versiones están en <a href="https://github.com/braytac/navicraft/releases">Releases</a>. En Arch Linux está en el <a href="https://aur.archlinux.org/packages/navicraft-bin">AUR</a>: <code>yay -S navicraft-bin</code>.</p>
