@@ -17,7 +17,7 @@ use crate::users::{self, Account, AccountDetails, AccountList, Flavor};
 use crate::db::{Backend as Pool, Dialect};
 use crate::transfer;
 use crate::ui::wizards::{
-    ConnInfo, ExportOut, ExportWizard, FileTarget, ImportMode, ImportOut, ImportWizard, PickRequest,
+    ConnInfo, DumpOptionsDialog, DumpRun, ExportOut, ExportWizard, FileTarget, ImportMode, ImportOut, ImportWizard, PickRequest,
     TransferDialog, TransferOut,
 };
 use egui::{
@@ -478,6 +478,8 @@ pub struct NavicraftApp {
     editing_conn_index: Option<usize>,
     import_wizard: Option<ImportWizard>,
     export_wizard: Option<ExportWizard>,
+    dump_options: Option<DumpOptionsDialog>,
+    dump_run: Option<DumpRun>,
     transfer_dialog: Option<TransferDialog>,
     table_clip: Option<TableClip>,
     /// Sort of the objects list: (column, descending).
@@ -583,6 +585,8 @@ impl NavicraftApp {
             editing_conn_index: None,
             import_wizard: None,
             export_wizard: None,
+            dump_options: None,
+            dump_run: None,
             transfer_dialog: None,
             table_clip: None,
             obj_sort: (0, false),
@@ -1144,13 +1148,27 @@ impl NavicraftApp {
         if self.deny_ro(conn_id) {
             return;
         }
-        let tables: Vec<String> = self
-            .active
+        let tables = self.table_names(conn_id, db);
+        self.import_wizard = Some(ImportWizard::new(conn_id, db, tables, table));
+    }
+
+    /// Tables of a database, as already loaded in the tree.
+    fn table_names(&self, conn_id: &str, db: &str) -> Vec<String> {
+        self.active
             .get(conn_id)
             .and_then(|s| s.objects_by_db.get(db))
             .map(|o| o.tables.iter().map(|t| t.name.clone()).collect())
-            .unwrap_or_default();
-        self.import_wizard = Some(ImportWizard::new(conn_id, db, tables, table));
+            .unwrap_or_default()
+    }
+
+    /// Server data for the header of a dump.
+    fn dump_source(connections: &[ConnectionConfig], active: &HashMap<String, ConnectedState>, conn_id: &str) -> db::DumpSource {
+        let c = connections.iter().find(|c| c.id == conn_id);
+        db::DumpSource {
+            server: c.map(|c| c.display_name().to_string()).unwrap_or_default(),
+            host: c.map(|c| format!("{}:{}", c.host, c.port)).unwrap_or_default(),
+            version: active.get(conn_id).map(|s| s.conn.server_version.clone()).unwrap_or_default(),
+        }
     }
 
     /// Opens the system file dialog on a helper thread; the path goes to `req.target`.
@@ -1214,7 +1232,7 @@ impl NavicraftApp {
                     }
                     FileTarget::Export => {
                         if let Some(w) = app.export_wizard.as_mut() {
-                            w.path = text;
+                            w.set_picked_path(text);
                         }
                     }
                     FileTarget::Transfer => {
@@ -1513,83 +1531,53 @@ impl NavicraftApp {
                 ExportOut::None => {}
                 ExportOut::Close => self.export_wizard = None,
                 ExportOut::Pick(r) => self.pick_file(ctx, r),
-                ExportOut::Start if w.rows.is_some() => {
-                    let mut path = std::path::PathBuf::from(w.path.trim());
-                    if path.extension().is_none() {
-                        path.set_extension(w.format.ext());
-                    }
-                    let job = transfer::ExportJob {
-                        table: "consulta".to_string(),
-                        where_clause: String::new(),
-                        order_by: String::new(),
-                        format: w.format,
-                        path,
-                        header: w.header,
-                        delimiter: w.delimiter,
-                        quote: w.quote,
-                        null_text: w.null_text.clone(),
+                ExportOut::LoadColumns(table) => {
+                    let (cid, dbn) = (w.conn_id.clone(), w.db.clone());
+                    let Some(pool) = self.active.get(&cid).map(|s| s.conn.pool.clone()) else {
+                        w.loading = false;
+                        w.error = Some(tr("La conexión no está abierta.").into());
+                        return;
                     };
-                    w.running = true;
-                    w.done = None;
-                    let data = w.rows.clone().unwrap_or_default();
-                    let log = w.log.clone();
-                    let repaint = ctx.clone();
                     self.spawn_task(
                         ctx,
-                        move || {
-                            transfer::export_loaded_rows(&data.0, &data.1, &job, &|m| {
-                                if let Ok(mut l) = log.lock() {
-                                    l.push(m);
-                                }
-                                repaint.request_repaint();
-                            })
-                        },
-                        |app, _ctx, res| {
-                            if let Some(w) = app.export_wizard.as_mut() {
-                                w.running = false;
-                                w.done = Some(res.clone());
-                            }
+                        move || (db::table_column_names(&pool, &dbn, &table), table),
+                        |app, _ctx, (res, table)| {
+                            let Some(w) = app.export_wizard.as_mut() else { return };
+                            w.loading = false;
                             match res {
-                                Ok(m) => app.set_status(m, false),
-                                Err(e) => app.set_status(e, true),
+                                Ok(cols) => {
+                                    if let Some(s) = w.sources.iter_mut().find(|s| s.name == table) {
+                                        s.columns = Some(cols.into_iter().map(|c| (c, true)).collect());
+                                    }
+                                }
+                                Err(e) => w.error = Some(e),
                             }
                         },
                     );
                 }
                 ExportOut::Start => {
-                    let Some(pool) = self.active.get(&w.conn_id).map(|s| s.conn.pool.clone()) else {
+                    // A query result is already in memory: it needs no connection.
+                    let pool = self.active.get(&w.conn_id).map(|s| s.conn.pool.clone());
+                    if pool.is_none() && w.rows.is_none() {
                         w.done = Some(Err(tr("La conexión no está abierta.").into()));
                         return;
-                    };
-                    let mut path = std::path::PathBuf::from(w.path.trim());
-                    if path.extension().is_none() {
-                        path.set_extension(w.format.ext());
                     }
-                    let job = transfer::ExportJob {
-                        table: w.table.clone(),
-                        where_clause: if w.use_filter { w.where_clause.clone() } else { String::new() },
-                        order_by: w.order_by.clone(),
-                        format: w.format,
-                        path,
-                        header: w.header,
-                        delimiter: w.delimiter,
-                        quote: w.quote,
-                        null_text: w.null_text.clone(),
-                    };
-                    w.running = true;
-                    w.done = None;
-                    let log = w.log.clone();
-                    let dbn = w.db.clone();
-                    let repaint = ctx.clone();
+                    let job = w.job();
+                    w.started(&job);
+                    let (progress, dbn, rows) = (w.progress.clone(), w.db.clone(), w.rows.clone());
                     self.spawn_task(
                         ctx,
                         move || {
-                            transfer::export_rows(&pool, &dbn, &job, &|m| {
-                                if let Ok(mut l) = log.lock() {
-                                    l.push(m);
+                            let r = match (rows, pool) {
+                                (Some(data), p) => {
+                                    let d = p.map(|p| p.dialect()).unwrap_or(Dialect::My);
+                                    crate::export::export_loaded(d, &data, &job, &progress)
                                 }
-                                repaint.request_repaint();
-                            })
+                                (None, Some(p)) => crate::export::export_tables(&p, &dbn, &job, &progress),
+                                (None, None) => Err(tr("La conexión no está abierta.").into()),
+                            };
+                            progress.stop();
+                            r
                         },
                         |app, _ctx, res| {
                             if let Some(w) = app.export_wizard.as_mut() {
@@ -1604,6 +1592,18 @@ impl NavicraftApp {
                     );
                 }
             }
+        }
+        if let Some(go) = self.dump_options.as_mut().and_then(|d| d.show(ctx)) {
+            if let Some(d) = self.dump_options.take().filter(|_| go) {
+                if self.settings.dump != d.opts {
+                    self.settings.dump = d.opts.clone();
+                    let _ = settings::save(&self.settings);
+                }
+                self.start_dump(ctx, d);
+            }
+        }
+        if self.dump_run.as_mut().is_some_and(|d| d.show(ctx)) {
+            self.dump_run = None;
         }
 
         let infos = self.conn_infos();
@@ -1666,11 +1666,13 @@ impl NavicraftApp {
                 };
                 if t.to_file {
                     let (src_db, path, with_data) = (t.src_db.clone(), t.file_path.clone(), t.opts.create_records);
+                    let progress = crate::export::Progress::with_log(t.log.clone());
+                    let source = Self::dump_source(&self.connections, &self.active, &t.src_conn);
                     self.spawn_task(
                         ctx,
                         move || {
                             push(tf!("Volcando {} tabla(s)...", tables.len()));
-                            let r = db::dump_sql(&src, &src_db, Some(&tables), with_data, std::path::Path::new(&path));
+                            let r = db::dump_sql(&src, &src_db, Some(&tables), with_data, std::path::Path::new(&path), &source, &Default::default(), &progress);
                             if let Ok(m) = &r {
                                 push(m.clone());
                             }
@@ -2786,7 +2788,8 @@ impl NavicraftApp {
                 self.open_import_wizard(&cid, &dbn, target);
             }
             ObjAction::Export(t) => {
-                self.export_wizard = Some(ExportWizard::new(&cid, &dbn, &t, "", ""));
+                let tables = self.table_names(&cid, &dbn);
+                self.export_wizard = Some(ExportWizard::new(&cid, &dbn, tables, &t, "", ""));
             }
             ObjAction::Dump(t) => {
                 self.prompt = Some(PromptModal {
@@ -6039,7 +6042,8 @@ impl NavicraftApp {
             self.fetch_table_data_for_tab(ctx, tab_id);
         }
         if let Some((cid, db, tbl, w, o)) = export {
-            self.export_wizard = Some(ExportWizard::new(&cid, &db, &tbl, &w, &o));
+            let tables = self.table_names(&cid, &db);
+            self.export_wizard = Some(ExportWizard::new(&cid, &db, tables, &tbl, &w, &o));
         }
         if let Some((cid, db, tbl)) = import {
             self.open_import_wizard(&cid, &db, Some(tbl));
@@ -6512,7 +6516,7 @@ impl NavicraftApp {
                         ui.horizontal(|ui| {
                             if let Some(g) = grid.as_ref() {
                                 if action_button(ui, !g.rows.is_empty(), 5, tr("Exportar"))
-                                    .on_hover_text(tr("Exportar el resultado (texto, CSV o Excel)"))
+                                    .on_hover_text(tr("Exportar el resultado (texto, CSV, JSON, XML, HTML, SQL o Excel)"))
                                     .clicked()
                                 {
                                     export_req = Some((
@@ -7593,26 +7597,61 @@ impl NavicraftApp {
                     return;
                 }
                 let Some(pool) = self.pool_of(&conn_id) else { return };
-                self.set_status(tr("Generando volcado SQL..."), false);
-                let with_data = m.flag;
-                self.spawn_task(
-                    ctx,
-                    move || {
-                        db::dump_sql(
-                            &pool,
-                            &db,
-                            tables.as_deref(),
-                            with_data,
-                            std::path::Path::new(&value),
-                        )
-                    },
-                    |app, _ctx, res| match res {
-                        Ok(msg) => app.set_status(msg, false),
-                        Err(e) => app.set_status(e, true),
-                    },
-                );
+                let ask = matches!(pool, Pool::My(_));
+                let d = DumpOptionsDialog {
+                    conn_id,
+                    db,
+                    tables,
+                    with_data: m.flag,
+                    path: value,
+                    opts: if ask { self.settings.dump.clone() } else { Default::default() },
+                };
+                // The extras are MySQL/MariaDB's: the other engines have their own dump.
+                if ask {
+                    self.dump_options = Some(d);
+                } else {
+                    self.start_dump(ctx, d);
+                }
             }
         }
+    }
+
+    fn start_dump(&mut self, ctx: &egui::Context, d: DumpOptionsDialog) {
+        let Some(pool) = self.pool_of(&d.conn_id) else { return };
+        if self.dump_run.as_ref().is_some_and(|d| d.done.is_none()) {
+            self.set_status(tr("Ya hay un volcado en curso."), true);
+            return;
+        }
+        self.set_status(tr("Generando volcado SQL..."), false);
+        let DumpOptionsDialog { conn_id, db, tables, with_data, path: value, opts } = d;
+        let source = Self::dump_source(&self.connections, &self.active, &conn_id);
+        let progress = std::sync::Arc::new(crate::export::Progress::default());
+        progress.start();
+        self.dump_run = Some(DumpRun {
+            server: source.server.clone(),
+            db: db.clone(),
+            path: std::path::PathBuf::from(&value),
+            progress: progress.clone(),
+            done: None,
+        });
+        self.spawn_task(
+            ctx,
+            move || {
+                let path = std::path::Path::new(&value);
+                let r = db::dump_sql(&pool, &db, tables.as_deref(), with_data, path, &source, &opts, &progress);
+                progress.stop();
+                r
+            },
+            |app, _ctx, res| {
+                if let Some(d) = app.dump_run.as_mut() {
+                    d.done = Some(res.clone());
+                }
+                match res {
+                    Ok(msg) => app.set_status(msg, false),
+                    Err(e) => app.set_status(e, true),
+                }
+            },
+        );
     }
 
     /// Applies theme and DPI settings when they change (live, no restart needed).
@@ -8402,6 +8441,8 @@ impl NavicraftApp {
             || self.confirm.is_some()
             || self.import_wizard.is_some()
             || self.export_wizard.is_some()
+            || self.dump_options.is_some()
+            || self.dump_run.is_some()
             || self.transfer_dialog.is_some()
             || self.options_dialog.is_some()
             || self.export_cnx.is_some()

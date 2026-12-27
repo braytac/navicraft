@@ -1086,12 +1086,20 @@ pub fn dump_sql(
     only_tables: Option<&[String]>,
     with_data: bool,
     out_path: &std::path::Path,
+    p: &crate::export::Progress,
 ) -> Result<String, String> {
     use std::io::Write;
+    p.log(tr("[DMP] Obteniendo tablas").into());
     let tables = match only_tables {
         Some(t) => t.to_vec(),
         None => base_tables(hub, db)?,
     };
+    if with_data {
+        for t in &tables {
+            let (_, r) = query_rows(hub, Some(db), &format!("SELECT COUNT(*) FROM {}", D.table(db, t)))?;
+            p.total.fetch_add(cell(&r, 0, 0).parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let file = std::fs::File::create(out_path).map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?;
     let mut f = std::io::BufWriter::new(file);
     let werr = |e: std::io::Error| tf!("Error escribiendo el volcado: {}", e);
@@ -1122,6 +1130,7 @@ pub fn dump_sql(
     f.write_all(out.as_bytes()).map_err(werr)?;
     let mut row_count = 0usize;
     for (t, d) in tables.iter().zip(&designs) {
+        p.log(tf!("[DMP] {}: transfiriendo registros", t));
         // CREATE TABLE without its foreign keys (added at the end) and with two-part names.
         let ddl: Vec<&str> = d.create_ddl.lines().filter(|l| !l.contains(" FOREIGN KEY (")).collect();
         let mut ddl = ddl.join("\n").replace(&format!("CREATE TABLE {three}"), "CREATE TABLE ").replace(&format!(" ON {three}"), " ON ");
@@ -1207,6 +1216,9 @@ pub fn dump_sql(
                 writeln!(f, "INSERT INTO {target} ({}) VALUES\n  {};", cols.join(", "), vals.join(",\n  ")).map_err(werr)?;
             }
             row_count += rows.len();
+            p.processed.fetch_add(rows.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            p.written.fetch_add(rows.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            p.check()?;
             if rows.len() < 5000 {
                 break;
             }
@@ -1435,7 +1447,7 @@ mod tests {
         println!("size: {:?}", db::table_size_estimate(b, "navi_t", "dbo.cliente"));
         println!("kw: {}", db::sql_keywords(b).len());
         let out = std::env::temp_dir().join("navi_t_dump.sql");
-        println!("dump: {:?}", db::dump_sql(b, "navi_t", None, true, &out));
+        println!("dump: {:?}", db::dump_sql(b, "navi_t", None, true, &out, &Default::default(), &Default::default(), &Default::default()));
         let dump = std::fs::read_to_string(&out).unwrap_or_default();
         println!("{}", dump.chars().take(3000).collect::<String>());
         let _ = db::run_statements(b, None, &["IF DB_ID(N'navi_t2') IS NOT NULL DROP DATABASE [navi_t2]".into(), "CREATE DATABASE [navi_t2]".into()]);

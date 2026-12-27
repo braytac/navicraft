@@ -25,7 +25,7 @@ tokio = { version = "1", features = ["rt", "rt-multi-thread", "net", "io-util", 
 # system's TLS (OpenSSL / Schannel / Security.framework). Windows
 # authentication is compiled on Windows only (the crate gates it).
 tiberius = { version = "0.12", default-features = false, features = ["tds73", "native-tls", "winauth", "chrono", "sql-browser-tokio"] }
-chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-util = { version = "0.7", features = ["compat"] }
 

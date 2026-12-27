@@ -7,6 +7,7 @@ use crate::models::{
     RoutineSummary, SslMode, TableDataPage, TableDesignData, TableSummary, TriggerSummary,
     UserSummary,
 };
+use crate::export::Progress;
 use crate::tunnel::Tunnel;
 use crate::models::ServerKind;
 use std::net::ToSocketAddrs;
@@ -14,8 +15,9 @@ use std::time::Duration;
 use mysql::prelude::*;
 use mysql::{Conn, OptsBuilder, Pool, Row, SslOpts, Value};
 use std::fs::File;
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -1184,47 +1186,354 @@ fn sql_literal(v: &Value) -> String {
     }
 }
 
-/// Quotes a text as an SQL string literal.
+/// Quotes a text as an SQL string literal. NUL and Ctrl+Z are escaped as
+/// `mysqldump` does: the `mysql` client rejects a script with a raw NUL.
 pub fn quote_sql_string(s: &str) -> String {
-    let escaped = s
-        .replace('\\', "\\\\")
-        .replace('\'', "\\'")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r");
-    format!("'{escaped}'")
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('\'');
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\0' => out.push_str("\\0"),
+            '\x1a' => out.push_str("\\Z"),
+            c => out.push(c),
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// Where a dump comes from, for its header.
+#[derive(Clone, Default)]
+pub struct DumpSource {
+    pub server: String,
+    pub host: String,
+    pub version: String,
+}
+
+/// Optional extras of a MySQL/MariaDB dump. All off = the plain dump.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DumpOptions {
+    /// Fixed SQL_MODE while loading: ids 0, zero dates and escapes stay as they are.
+    pub sql_mode: bool,
+    /// TIMESTAMP columns written, and loaded, in UTC.
+    pub utc: bool,
+    pub no_unique_checks: bool,
+    /// Every table as it was at the same moment.
+    pub snapshot: bool,
+    /// Collations of recent servers replaced by ones every server knows.
+    pub portable_collations: bool,
+    /// No DROP TABLE; tables are created only when missing.
+    pub keep_tables: bool,
+    pub multi_rows: bool,
+    pub rows_per_insert: usize,
+}
+
+impl Default for DumpOptions {
+    fn default() -> Self {
+        Self {
+            sql_mode: false,
+            utc: false,
+            no_unique_checks: false,
+            snapshot: false,
+            portable_collations: false,
+            keep_tables: false,
+            multi_rows: false,
+            rows_per_insert: 500,
+        }
+    }
+}
+
+impl DumpOptions {
+    /// Extras that only make the load more faithful.
+    pub fn check_recommended(&mut self) {
+        (self.sql_mode, self.utc, self.snapshot) = (true, true, true);
+    }
+}
+
+/// Session variables set at the start of a script, and put back at its end.
+pub fn session_guard(sql_mode: bool, utc: bool, no_unique_checks: bool) -> (String, String) {
+    let (mut head, mut tail) = (String::new(), String::new());
+    for (on, var, value) in [
+        (sql_mode, "SQL_MODE", "'NO_AUTO_VALUE_ON_ZERO'"),
+        (utc, "TIME_ZONE", "'+00:00'"),
+        (no_unique_checks, "UNIQUE_CHECKS", "0"),
+    ] {
+        if on {
+            head.push_str(&format!("SET @OLD_{var} = @@{var}, {var} = {value};\n"));
+            tail.push_str(&format!("SET {var} = @OLD_{var};\n"));
+        }
+    }
+    (head, tail)
+}
+
+/// Replaces the collations only recent servers have (`utf8mb4_uca1400_ai_ci`
+/// of MariaDB, `utf8mb4_0900_ai_ci` of MySQL 8). Those that tell accents or
+/// case apart become `_bin`, so a unique key never finds new duplicates.
+fn portable_collations(ddl: &str) -> String {
+    let mut out = String::with_capacity(ddl.len());
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    let flush = |word: &mut String, out: &mut String| {
+        let cut = ["_uca1400_", "_0900_"].iter().find_map(|m| word.find(m));
+        match cut {
+            Some(i) => {
+                let strict = word.contains("_as_") || word.ends_with("_bin") || word.ends_with("_cs");
+                out.push_str(&word[..i]);
+                out.push_str(if strict { "_bin" } else { "_unicode_ci" });
+            }
+            None => out.push_str(word),
+        }
+        word.clear();
+    };
+    for c in ddl.chars() {
+        if let Some(q) = quote {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && q == '\'' {
+                escaped = true;
+            } else if c == q {
+                quote = None;
+            }
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            if matches!(c, '\'' | '`') {
+                quote = Some(c);
+            }
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
+}
+
+/// Header comment of a dump.
+fn dump_header(src: &DumpSource, db: &str) -> String {
+    let kind = if src.version.to_ascii_lowercase().contains("mariadb") { "MariaDB" } else { "MySQL" };
+    let rows = [
+        (tr("Servidor de origen"), src.server.as_str()),
+        (tr("Tipo de servidor"), kind),
+        (tr("Versión del servidor"), src.version.as_str()),
+        (tr("Host de origen"), src.host.as_str()),
+        (tr("Base de datos de origen"), db),
+        (tr("Codificación del archivo"), "65001 (UTF-8)"),
+    ];
+    let mut out = format!("/*\n {}\n\n", tr("Volcado SQL de navicraft"));
+    for (k, v) in rows {
+        // A name with "*/" would close the comment.
+        let v = crate::export::one_line(v).replace("*/", "* /");
+        out.push_str(&format!(" {k:<25}: {v}\n"));
+    }
+    out.push_str(&format!("\n {}: {}\n*/\n\n", tr("Fecha"), crate::export::now_text("%d/%m/%Y %H:%M:%S")));
+    out
+}
+
+/// Numeric columns go without quotes when the text is a plain number.
+fn is_numeric_column(t: mysql::consts::ColumnType) -> bool {
+    use mysql::consts::ColumnType::*;
+    matches!(
+        t,
+        MYSQL_TYPE_TINY
+            | MYSQL_TYPE_SHORT
+            | MYSQL_TYPE_INT24
+            | MYSQL_TYPE_LONG
+            | MYSQL_TYPE_LONGLONG
+            | MYSQL_TYPE_FLOAT
+            | MYSQL_TYPE_DOUBLE
+            | MYSQL_TYPE_DECIMAL
+            | MYSQL_TYPE_NEWDECIMAL
+            | MYSQL_TYPE_YEAR
+    )
+}
+
+/// Literal of a dumped value, by the type of its column.
+fn dump_literal(v: &Value, t: mysql::consts::ColumnType) -> String {
+    match v {
+        Value::Bytes(b) if t == mysql::consts::ColumnType::MYSQL_TYPE_BIT => format!("b'{:b}'", bit_bytes_to_u64(b)),
+        Value::Bytes(b)
+            if is_numeric_column(t)
+                && !b.is_empty()
+                && b.iter().all(|c| c.is_ascii_digit() || matches!(c, b'.' | b'-' | b'+' | b'e' | b'E')) =>
+        {
+            String::from_utf8_lossy(b).into_owned()
+        }
+        v => sql_literal(v),
+    }
+}
+
+/// Stops the query a connection is still sending. Without it, leaving a big
+/// result half read would wait until the server sent the rest.
+fn kill_query(pool: &Pool, id: u32) {
+    if let Ok(mut c) = pool.get_conn() {
+        let _ = c.query_drop(format!("KILL QUERY {id}"));
+    }
+}
+
+/// Text in UTF-8 whatever the character set of the connection is. Servers
+/// before 5.5.3 only know `utf8`. Returns the name used.
+fn set_names_utf8(conn: &mut mysql::PooledConn) -> Result<&'static str, String> {
+    if conn.query_drop("SET NAMES utf8mb4").is_ok() {
+        return Ok("utf8mb4");
+    }
+    conn.query_drop("SET NAMES utf8").map(|_| "utf8").map_err(|e| e.to_string())
+}
+
+/// Runs a query and hands over its rows one by one, without keeping them in
+/// memory. `row` stops the query by returning an error. `utc` (MySQL):
+/// TIMESTAMP values in UTC.
+pub fn stream_rows(
+    b: &Backend,
+    db: &str,
+    sql: &str,
+    has_order: bool,
+    utc: bool,
+    row: &mut dyn FnMut(Vec<Option<String>>) -> Result<(), String>,
+) -> Result<(), String> {
+    match b {
+        Backend::My(pool) => {
+            let mut conn = pool.get_conn().map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
+            conn.query_drop(format!("USE {}", backtick_ident(db)))
+                .map_err(|e| tf!("No se pudo usar `{}`: {}", db, e))?;
+            set_names_utf8(&mut conn)?;
+            if utc {
+                conn.query_drop("SET TIME_ZONE = '+00:00'").map_err(|e| e.to_string())?;
+            }
+            let id = conn.connection_id();
+            let res = conn.query_iter(sql).map_err(|e| e.to_string())?;
+            for r in res {
+                let r = r.map_err(|e| tf!("Error leyendo fila: {}", e))?;
+                let cells = (0..r.len()).map(|i| mysql_text(&r, i)).collect();
+                if let Err(e) = row(cells) {
+                    kill_query(pool, id);
+                    return Err(e);
+                }
+            }
+            Ok(())
+        }
+        Backend::Pg(_) => {
+            // A cursor on its own connection: one snapshot, a page at a time.
+            let mut s = Session::open(b, Some(db))?;
+            s.exec("BEGIN READ ONLY")?;
+            s.exec(&format!("DECLARE navicraft_export NO SCROLL CURSOR FOR {sql}"))?;
+            loop {
+                let (_, rows) = s.query("FETCH 1000 FROM navicraft_export")?;
+                if rows.is_empty() {
+                    return s.exec("COMMIT");
+                }
+                for r in rows {
+                    row(r)?;
+                }
+            }
+        }
+        Backend::Ms(_) => {
+            const PAGE: u64 = 2000;
+            let mut offset = 0;
+            loop {
+                let (_, rows) = query_rows(b, Some(db), &format!("{sql}{}", Dialect::Ms.page(has_order, PAGE, offset)))?;
+                let n = rows.len() as u64;
+                for r in rows {
+                    row(r)?;
+                }
+                if n < PAGE {
+                    return Ok(());
+                }
+                offset += PAGE;
+            }
+        }
+    }
 }
 
 /// Writes an SQL dump (structure, optionally data) of a whole database or of some tables.
+/// `opts` applies to MySQL/MariaDB.
+#[allow(clippy::too_many_arguments)]
 pub fn dump_sql(
     b: &Backend,
     db: &str,
     only_tables: Option<&[String]>,
     with_data: bool,
     out_path: &Path,
+    source: &DumpSource,
+    opts: &DumpOptions,
+    p: &Progress,
 ) -> Result<String, String> {
-    let pool = match b {
-        Backend::My(p) => p,
-        Backend::Pg(h) => return crate::pg::dump_sql(h, db, only_tables, with_data, out_path),
-        Backend::Ms(h) => return crate::mssql::dump_sql(h, db, only_tables, with_data, out_path),
+    p.log(tf!("[DMP] Inicio del volcado SQL ({})", crate::export::now_text("%Y-%m-%d %H:%M:%S")));
+    let r = match b {
+        Backend::My(pool) => dump_my(b, pool, db, only_tables, with_data, out_path, source, opts, p),
+        Backend::Pg(h) => crate::pg::dump_sql(h, db, only_tables, with_data, out_path, p),
+        Backend::Ms(h) => crate::mssql::dump_sql(h, db, only_tables, with_data, out_path, p),
+    };
+    match &r {
+        Ok(_) => p.log(tf!("[DMP] Finalizado correctamente ({})", crate::export::now_text("%Y-%m-%d %H:%M:%S"))),
+        Err(e) => {
+            p.error(e);
+            p.log(tr("[DMP] El volcado quedó incompleto: no lo use para restaurar.").into());
+        }
+    }
+    r
+}
+
+/// Longest INSERT of several rows in a dump.
+const INSERT_BYTES: usize = 1 << 20;
+
+#[allow(clippy::too_many_arguments)]
+fn dump_my(
+    b: &Backend,
+    pool: &Pool,
+    db: &str,
+    only_tables: Option<&[String]>,
+    with_data: bool,
+    out_path: &Path,
+    source: &DumpSource,
+    opts: &DumpOptions,
+    p: &Progress,
+) -> Result<String, String> {
+    p.log(tr("[DMP] Obteniendo tablas").into());
+    let tables: Vec<String> = match only_tables {
+        Some(list) => list.to_vec(),
+        None => base_tables(b, db)?,
     };
     let mut conn = pool
         .get_conn()
         .map_err(|e| tf!("Error obteniendo conexión: {}", e))?;
-    let tables: Vec<String> = match only_tables {
-        Some(list) => list.to_vec(),
-        None => conn
-            .exec(
-                "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME",
-                (db,),
-            )
-            .map_err(|e| tf!("Error listando tablas: {}", e))?,
-    };
+    let names = set_names_utf8(&mut conn)?;
+    let conn_id = conn.connection_id();
+    if opts.utc {
+        conn.query_drop("SET TIME_ZONE = '+00:00'").map_err(|e| e.to_string())?;
+    }
+    if opts.snapshot && with_data {
+        conn.query_drop("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .and_then(|_| conn.query_drop("START TRANSACTION WITH CONSISTENT SNAPSHOT"))
+            .map_err(|e| tf!("No se pudo iniciar la transacción: {}", e))?;
+    }
+    let (guard, restore) = session_guard(opts.sql_mode, opts.utc, opts.no_unique_checks);
+    if with_data {
+        for table in &tables {
+            p.check()?;
+            let n: Option<u64> = conn
+                .query_first(format!("SELECT COUNT(*) FROM {}.{}", backtick_ident(db), backtick_ident(table)))
+                .map_err(|e| tf!("Error leyendo `{}`: {}", table, e))?;
+            p.total.fetch_add(n.unwrap_or(0), Ordering::Relaxed);
+        }
+    }
 
-    let mut file = File::create(out_path)
-        .map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?;
+    let mut file = BufWriter::new(
+        File::create(out_path).map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?,
+    );
     let werr = |e: std::io::Error| tf!("Error escribiendo el volcado: {}", e);
-    writeln!(file, "{}", tf!("-- Volcado SQL de `{}` generado por navicraft", db)).map_err(werr)?;
-    writeln!(file, "SET FOREIGN_KEY_CHECKS=0;\n").map_err(werr)?;
+    let title = |file: &mut BufWriter<File>, text: &str| {
+        let line = "-- ----------------------------";
+        writeln!(file, "{line}\n-- {}\n{line}", crate::export::one_line(text)).map_err(werr)
+    };
+    write!(file, "{}", dump_header(source, db)).map_err(werr)?;
+    writeln!(file, "SET NAMES {names};\n{guard}SET FOREIGN_KEY_CHECKS = 0;\n").map_err(werr)?;
     if only_tables.is_none() {
         writeln!(file, "CREATE DATABASE IF NOT EXISTS {};", backtick_ident(db)).map_err(werr)?;
         writeln!(file, "USE {};\n", backtick_ident(db)).map_err(werr)?;
@@ -1232,51 +1541,88 @@ pub fn dump_sql(
 
     let mut row_count = 0usize;
     for table in &tables {
+        p.check()?;
+        let started = Instant::now();
         let fq_table = format!("{}.{}", backtick_ident(db), backtick_ident(table));
+        p.log(tf!("[DMP] {}: obteniendo la estructura", table));
         let row: Option<Row> = conn
             .query_first(format!("SHOW CREATE TABLE {fq_table}"))
             .map_err(|e| tf!("Error leyendo DDL de `{}`: {}", table, e))?;
         if let Some(row) = row {
-            let ddl = col_str(&row, 1);
-            writeln!(file, "DROP TABLE IF EXISTS {};", backtick_ident(table)).map_err(werr)?;
+            let mut ddl = col_str(&row, 1);
+            if opts.portable_collations {
+                ddl = portable_collations(&ddl);
+            }
+            if opts.keep_tables {
+                ddl = ddl.replacen("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1);
+            }
+            title(&mut file, &tf!("Estructura de la tabla {}", table))?;
+            if !opts.keep_tables {
+                writeln!(file, "DROP TABLE IF EXISTS {};", backtick_ident(table)).map_err(werr)?;
+            }
             writeln!(file, "{ddl};\n").map_err(werr)?;
         }
         if with_data {
-            let res = conn
-                .query_iter(format!("SELECT * FROM {fq_table}"))
-                .map_err(|e| tf!("Error leyendo `{}`: {}", table, e))?;
-            let cols: Vec<String> = res
-                .columns()
-                .as_ref()
+            p.log(tf!("[DMP] {}: transfiriendo registros", table));
+            // Generated columns cannot be inserted.
+            let fields: Vec<Row> = conn
+                .query(format!("SHOW COLUMNS FROM {fq_table}"))
+                .map_err(|e| tf!("Error leyendo columnas: {}", e))?;
+            let cols: Vec<String> = fields
                 .iter()
-                .map(|c| backtick_ident(&c.name_str()))
+                .filter(|r| !col_str(r, 5).to_ascii_uppercase().contains(" GENERATED"))
+                .map(|r| backtick_ident(&col_str(r, 0)))
                 .collect();
-            let prefix = format!(
-                "INSERT INTO {} ({}) VALUES ",
-                backtick_ident(table),
-                cols.join(", ")
-            );
+            let cols = cols.join(", ");
+            title(&mut file, &tf!("Registros de {}", table))?;
+            let prefix = format!("INSERT INTO {} ({cols}) VALUES", backtick_ident(table));
+            let per_insert = if opts.multi_rows { opts.rows_per_insert.max(1) } else { 1 };
+            // Rows waiting for their INSERT, and their size.
+            let mut pending: Vec<String> = Vec::new();
+            let mut bytes = 0;
+            let insert = |file: &mut BufWriter<File>, rows: &mut Vec<String>| {
+                let gap = if rows.len() > 1 { "\n  " } else { " " };
+                let r = match rows.is_empty() {
+                    true => Ok(()),
+                    false => writeln!(file, "{prefix}{gap}{};", rows.join(",\n  ")).map_err(werr),
+                };
+                rows.clear();
+                r
+            };
+            writeln!(file, "BEGIN;").map_err(werr)?;
+            let res = conn
+                .query_iter(format!("SELECT {cols} FROM {fq_table}"))
+                .map_err(|e| tf!("Error leyendo `{}`: {}", table, e))?;
             for row_res in res {
                 let row = row_res.map_err(|e| tf!("Error leyendo fila: {}", e))?;
-                let vals: Vec<String> = (0..cols.len())
-                    .map(|i| {
-                        let v = row.get::<Value, _>(i).unwrap_or(Value::NULL);
-                        let is_bit = row.columns_ref().get(i).is_some_and(|c| {
-                            c.column_type() == mysql::consts::ColumnType::MYSQL_TYPE_BIT
-                        });
-                        match v {
-                            Value::Bytes(b) if is_bit => format!("b'{:b}'", bit_bytes_to_u64(&b)),
-                            v => sql_literal(&v),
-                        }
-                    })
+                let vals: Vec<String> = row
+                    .columns_ref()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| dump_literal(row.as_ref(i).unwrap_or(&Value::NULL), c.column_type()))
                     .collect();
-                writeln!(file, "{prefix}({});", vals.join(", ")).map_err(werr)?;
+                let text = format!("({})", vals.join(", "));
+                let mut wrote = Ok(());
+                // Small enough for the default max_allowed_packet of any server.
+                if pending.len() >= per_insert || bytes + text.len() > INSERT_BYTES {
+                    wrote = insert(&mut file, &mut pending);
+                    bytes = 0;
+                }
+                bytes += text.len();
+                pending.push(text);
+                if let Err(e) = wrote.and_then(|_| p.row()) {
+                    kill_query(pool, conn_id);
+                    return Err(e);
+                }
                 row_count += 1;
             }
-            writeln!(file).map_err(werr)?;
+            insert(&mut file, &mut pending)?;
+            writeln!(file, "COMMIT;\n").map_err(werr)?;
         }
+        p.log(tf!("[DMP] {}: finalizada ({} s)", table, format!("{:.2}", started.elapsed().as_secs_f64())));
     }
-    writeln!(file, "SET FOREIGN_KEY_CHECKS=1;").map_err(werr)?;
+    write!(file, "SET FOREIGN_KEY_CHECKS = 1;\n{restore}").map_err(werr)?;
+    file.flush().map_err(werr)?;
 
     Ok(if with_data {
         tf!("Volcado de {} tabla(s) y {} fila(s) guardado en {}", tables.len(), row_count, out_path.display())
@@ -2427,8 +2773,30 @@ impl Session {
 
 #[cfg(test)]
 mod bit_tests {
-    use super::{bit_bytes_to_u64, bit_value};
+    use super::{bit_bytes_to_u64, bit_value, dump_literal, portable_collations, quote_sql_string};
+    use mysql::consts::ColumnType;
     use mysql::Value;
+
+    #[test]
+    fn collations_known_everywhere() {
+        let ddl = "`a_uca1400_ai_ci` text COLLATE utf8mb4_uca1400_ai_ci COMMENT 'it\\'s utf8mb4_0900_ai_ci', b text COLLATE utf8mb4_0900_as_cs) COLLATE=utf8mb4_0900_ai_ci";
+        assert_eq!(
+            portable_collations(ddl),
+            "`a_uca1400_ai_ci` text COLLATE utf8mb4_unicode_ci COMMENT 'it\\'s utf8mb4_0900_ai_ci', b text COLLATE utf8mb4_bin) COLLATE=utf8mb4_unicode_ci"
+        );
+    }
+
+    #[test]
+    fn dump_literals() {
+        assert_eq!(quote_sql_string("Argen\0na 'x'\\\n\x1a"), r"'Argen\0na \'x\'\\\n\Z'");
+        let lit = |s: &str, t| dump_literal(&Value::Bytes(s.as_bytes().to_vec()), t);
+        assert_eq!(lit("12", ColumnType::MYSQL_TYPE_LONG), "12");
+        assert_eq!(lit("-1.50", ColumnType::MYSQL_TYPE_NEWDECIMAL), "-1.50");
+        assert_eq!(lit("12", ColumnType::MYSQL_TYPE_VAR_STRING), "'12'");
+        assert_eq!(lit("2026-12-26", ColumnType::MYSQL_TYPE_DATE), "'2026-12-26'");
+        assert_eq!(dump_literal(&Value::Bytes(vec![5]), ColumnType::MYSQL_TYPE_BIT), "b'101'");
+        assert_eq!(dump_literal(&Value::NULL, ColumnType::MYSQL_TYPE_LONG), "NULL");
+    }
 
     #[test]
     fn bit_aliases() {

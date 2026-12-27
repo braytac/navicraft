@@ -1,8 +1,13 @@
-//! Import / export wizards (txt, csv, xlsx) and the "Transferencia de datos" dialog.
+//! Import and export wizards, the report of an SQL dump and the "Transferencia de datos" dialog.
 
-use crate::i18n::tr;
+use crate::i18n::{n_, tr};
 #[allow(unused_imports)]
 use crate::tf;
+use crate::export::{
+    clock_text, final_path, load_profiles, open_external, save_profiles, BinaryText, DateOrder, Encoding, ExportFormat,
+    ExportJob, ExportOptions, JsonStyle, LoadedRows, Profile, Profiles, Progress, RecordDelim, Source, TIMESTAMPS,
+};
+use crate::db::DumpOptions;
 use crate::fileio::{FileFormat, FileTable, DELIMITERS};
 use crate::transfer::{NameCase, TransferOptions};
 use crate::ui::theme;
@@ -84,8 +89,7 @@ fn home_file(name: &str) -> String {
         .unwrap_or_else(|| name.to_string())
 }
 
-/// Marks an error line of the transfer log.
-pub const ERROR_MARK: &str = "  ERROR: ";
+pub use crate::export::ERROR_MARK;
 
 /// Errors of a transfer log: (table line "[a] → [b]" or "", error text).
 pub fn log_errors(lines: &[String]) -> Vec<(String, String)> {
@@ -594,76 +598,295 @@ pub enum ExportOut {
     None,
     Close,
     Pick(PickRequest),
+    /// Read the column names of a table.
+    LoadColumns(String),
     Start,
 }
+
+/// One row of the list of tables to export.
+pub struct ExportSource {
+    pub name: String,
+    pub checked: bool,
+    pub path: String,
+    /// Columns and whether they are exported; `None` = not read yet.
+    pub columns: Option<Vec<(String, bool)>>,
+    pub all_columns: bool,
+}
+
+impl ExportSource {
+    fn new(name: &str) -> Self {
+        Self { name: name.into(), checked: false, path: String::new(), columns: None, all_columns: true }
+    }
+}
+
+const STEP_FORMAT: usize = 0;
+const STEP_FILES: usize = 1;
+const STEP_COLUMNS: usize = 2;
+const STEP_OPTIONS: usize = 3;
+const STEP_RUN: usize = 4;
 
 pub struct ExportWizard {
     pub conn_id: String,
     pub db: String,
+    /// Table (or view) the wizard was opened on; the filter is its own.
     pub table: String,
     pub step: usize,
-    pub format: FileFormat,
-    pub path: String,
-    pub header: bool,
-    pub delimiter: char,
-    pub quote: bool,
-    pub null_text: String,
-    pub where_clause: String,
-    pub order_by: String,
-    pub use_filter: bool,
-    pub log: Log,
+    pub format: ExportFormat,
+    opts: ExportOptions,
+    pub sources: Vec<ExportSource>,
+    /// Row waiting for the path of the file dialog.
+    pick_for: usize,
+    /// Row whose columns are shown.
+    columns_of: usize,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub advanced: bool,
+    first_list: bool,
+    where_clause: String,
+    order_by: String,
+    use_filter: bool,
+    pub progress: Arc<Progress>,
     pub running: bool,
     pub done: Option<Result<String, String>>,
+    /// Files of the last run.
+    written: Vec<std::path::PathBuf>,
+    profiles: Profiles,
+    profile_name: String,
     /// Rows already loaded (result of a query) instead of a table:
     /// column names and values (None = NULL).
-    pub rows: Option<Arc<(Vec<String>, Vec<Vec<Option<String>>>)>>,
+    pub rows: Option<Arc<LoadedRows>>,
+}
+
+/// Combo box over a fixed list of values.
+fn choice<T: PartialEq + Copy>(ui: &mut egui::Ui, id: &str, value: &mut T, items: &[(T, &'static str)]) {
+    let current = items.iter().find(|(v, _)| v == value).map(|(_, l)| tr(l)).unwrap_or_default();
+    ComboBox::from_id_salt(id).selected_text(current).width(170.0).show_ui(ui, |ui| {
+        for (v, l) in items {
+            ui.selectable_value(value, *v, tr(l));
+        }
+    });
+}
+
+fn short_edit(ui: &mut egui::Ui, value: &mut String, max: usize) {
+    ui.add(egui::TextEdit::singleline(value).desired_width(40.0).char_limit(max));
+}
+
+/// Window size of the wizard and the dump report, within small screens.
+fn report_size(ctx: &egui::Context) -> Vec2 {
+    let screen = ctx.screen_rect().size();
+    Vec2::new((screen.x - 40.0).min(760.0), (screen.y - 80.0).min(520.0))
+}
+
+/// Counters, log, progress bar and result of an export or a dump.
+fn run_report(
+    ui: &mut egui::Ui,
+    info: &[(&str, String)],
+    p: &Progress,
+    running: bool,
+    done: &Option<Result<String, String>>,
+) {
+    egui::Grid::new("run_report").num_columns(2).min_col_width(150.0).spacing([12.0, 5.0]).show(ui, |ui| {
+        for (k, v) in info {
+            ui.label(*k);
+            ui.add(egui::Label::new(v.as_str()).truncate());
+            ui.end_row();
+        }
+    });
+    ui.add_space(6.0);
+    let height = (ui.available_height() - 66.0).max(60.0);
+    run_log(ui, &p.log, &None, false, height);
+    let (total, n) = (Progress::get(&p.total), Progress::get(&p.processed));
+    let ratio = match done {
+        Some(Ok(_)) => 1.0,
+        _ if total > 0 => (n as f32 / total as f32).min(1.0),
+        _ => 0.0,
+    };
+    ui.add(egui::ProgressBar::new(ratio).text(format!("{:.0}%", (ratio * 100.0).floor())));
+    match done {
+        Some(Ok(m)) => {
+            ui.add(egui::Label::new(RichText::new(m).color(theme::rgb(30, 130, 60))).truncate());
+        }
+        Some(Err(e)) => {
+            ui.add(egui::Label::new(RichText::new(e).color(theme::rgb(190, 40, 40))).truncate()).on_hover_text(e);
+        }
+        None => {}
+    }
+    if running {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+    }
+}
+
+/// "Abrir...": the file written, or its folder.
+fn open_menu(ui: &mut egui::Ui, path: Option<&std::path::Path>, enabled: bool) {
+    ui.add_enabled_ui(enabled && path.is_some(), |ui| {
+        ui.menu_button(tr("Abrir... ⏷"), |ui| {
+            let Some(p) = path else { return };
+            if ui.button(tr("Abrir archivo")).clicked() {
+                open_external(p);
+                ui.close_menu();
+            }
+            if ui.button(tr("Abrir carpeta contenedora")).clicked() {
+                open_external(p.parent().unwrap_or(p));
+                ui.close_menu();
+            }
+        });
+    });
 }
 
 impl ExportWizard {
     /// Export of the rows of a query result, as shown (with their sort).
     pub fn for_rows(conn_id: &str, db: &str, columns: Vec<String>, rows: Vec<Vec<Option<String>>>) -> Self {
-        let mut w = Self::new(conn_id, db, tr("Resultado de la consulta"), "", "");
+        let mut w = Self::new(conn_id, db, Vec::new(), tr("Resultado de la consulta"), "", "");
+        w.sources[0].columns = Some(columns.iter().map(|c| (c.clone(), true)).collect());
         w.rows = Some(Arc::new((columns, rows)));
+        w.sources[0].path = w.suggested_path(0);
         w
     }
 
-    pub fn new(conn_id: &str, db: &str, table: &str, where_clause: &str, order_by: &str) -> Self {
-        Self {
+    pub fn new(conn_id: &str, db: &str, tables: Vec<String>, table: &str, where_clause: &str, order_by: &str) -> Self {
+        let mut sources: Vec<ExportSource> = tables.iter().map(|t| ExportSource::new(t)).collect();
+        // Views are not in the list of tables.
+        let at = sources.iter().position(|s| s.name == table).unwrap_or_else(|| {
+            sources.insert(0, ExportSource::new(table));
+            0
+        });
+        sources[at].checked = true;
+        let mut w = Self {
             conn_id: conn_id.into(),
             db: db.into(),
             table: table.into(),
-            step: 0,
-            format: FileFormat::Csv,
-            path: String::new(),
-            header: true,
-            delimiter: ',',
-            quote: true,
-            null_text: String::new(),
+            step: STEP_FORMAT,
+            format: ExportFormat::Csv,
+            opts: ExportOptions::default(),
+            sources,
+            pick_for: at,
+            columns_of: at,
+            loading: false,
+            error: None,
+            advanced: false,
+            first_list: true,
             where_clause: where_clause.into(),
             order_by: order_by.into(),
             use_filter: !where_clause.trim().is_empty(),
-            log: Arc::new(Mutex::new(Vec::new())),
+            progress: Arc::new(Progress::default()),
             running: false,
             done: None,
+            written: Vec::new(),
+            profiles: load_profiles(),
+            profile_name: String::new(),
             rows: None,
-        }
+        };
+        w.sources[at].path = w.suggested_path(at);
+        w
     }
 
-    fn suggested_path(&self) -> String {
+    /// Default file of a row: next to the other files chosen, or in the home folder.
+    fn suggested_path(&self, i: usize) -> String {
         let base = if self.rows.is_some() {
             tr("resultado_consulta").to_string()
         } else {
-            self.table.replace(['/', '.'], "_")
+            self.sources[i].name.replace(['/', '\\', '.'], "_")
         };
-        dirs::home_dir()
-            .map(|h| h.join(format!("{base}.{}", self.format.ext())).display().to_string())
-            .unwrap_or_default()
+        let name = format!("{base}.{}", self.format.ext());
+        let sibling = self
+            .sources
+            .iter()
+            .filter(|s| s.checked)
+            .filter_map(|s| std::path::Path::new(s.path.trim()).parent().filter(|p| !p.as_os_str().is_empty()))
+            .next();
+        match sibling {
+            Some(dir) => dir.join(name).display().to_string(),
+            None => home_file(&name),
+        }
+    }
+
+    /// Path chosen in the file dialog.
+    pub fn set_picked_path(&mut self, path: String) {
+        if let Some(s) = self.sources.get_mut(self.pick_for) {
+            s.path = path;
+            s.checked = true;
+        }
+    }
+
+    fn check(&mut self, i: usize, on: bool) {
+        if on && self.sources[i].path.trim().is_empty() {
+            self.sources[i].path = self.suggested_path(i);
+        }
+        self.sources[i].checked = on;
+    }
+
+    /// The new format's extension replaces the old one in the chosen paths.
+    fn format_changed(&mut self, old: ExportFormat) {
+        self.opts.field_delim = if self.format == ExportFormat::Txt { '\t' } else { ',' };
+        self.fix_encoding();
+        for s in &mut self.sources {
+            let p = std::path::Path::new(s.path.trim());
+            if p.extension().is_some_and(|e| old.exts().iter().any(|x| e.eq_ignore_ascii_case(x))) {
+                s.path = p.with_extension(self.format.ext()).display().to_string();
+            }
+        }
+    }
+
+    fn fix_encoding(&mut self) {
+        if !self.format.encodings().contains(&self.opts.encoding) {
+            self.opts.encoding = Encoding::Utf8;
+        }
+    }
+
+    pub fn job(&self) -> ExportJob {
+        let sources = self
+            .sources
+            .iter()
+            .filter(|s| s.checked)
+            .map(|s| {
+                let own = s.name == self.table && self.rows.is_none();
+                Source {
+                    table: if self.rows.is_some() { "consulta".into() } else { s.name.clone() },
+                    columns: s
+                        .columns
+                        .as_ref()
+                        .filter(|_| !s.all_columns)
+                        .map(|c| c.iter().filter(|(_, on)| *on).map(|(n, _)| n.clone()).collect()),
+                    path: final_path(&s.path, self.format, &self.opts),
+                    where_clause: if own && self.use_filter { self.where_clause.clone() } else { String::new() },
+                    order_by: if own { self.order_by.clone() } else { String::new() },
+                }
+            })
+            .collect();
+        ExportJob { sources, format: self.format, opts: self.opts.clone() }
+    }
+
+    /// Called when the job is handed to its thread.
+    pub fn started(&mut self, job: &ExportJob) {
+        self.running = true;
+        self.done = None;
+        self.written = job.sources.iter().map(|s| s.path.clone()).collect();
+        self.progress.start();
+    }
+
+    /// What is missing to export, if anything.
+    fn problem(&self) -> Option<String> {
+        let mut paths = std::collections::HashSet::new();
+        let mut any = false;
+        for s in self.sources.iter().filter(|s| s.checked) {
+            any = true;
+            if s.path.trim().is_empty() {
+                return Some(tf!("Falta el archivo de destino de {}.", s.name));
+            }
+            if !paths.insert(final_path(&s.path, self.format, &self.opts)) {
+                return Some(tf!("Dos tablas usan el mismo archivo: {}", s.path.trim()));
+            }
+            if !s.all_columns && s.columns.as_ref().is_some_and(|c| c.iter().all(|(_, on)| !on)) {
+                return Some(tf!("No hay columnas elegidas en {}.", s.name));
+            }
+        }
+        (!any).then(|| tr("Elija al menos una tabla.").to_string())
     }
 
     pub fn show(&mut self, ctx: &egui::Context) -> ExportOut {
         let mut out = ExportOut::None;
         let mut open = true;
-        let size = Vec2::new(560.0, 360.0);
+        let size = report_size(ctx);
         egui::Window::new(tf!("Asistente de Exportación · {}", self.table))
             .id(egui::Id::new("export_wizard"))
             .open(&mut open)
@@ -672,42 +895,119 @@ impl ExportWizard {
             .fixed_size(size)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
-                let body_h = size.y - 44.0;
-                ui.allocate_ui(Vec2::new(size.x, body_h), |ui| {
-                    ui.set_min_size(Vec2::new(size.x, body_h));
+                let body = Vec2::new(size.x, size.y - 40.0);
+                ui.allocate_ui(body, |ui| {
+                    ui.set_min_size(body);
+                    ui.set_max_size(body);
                     ui.vertical(|ui| self.body(ui, &mut out));
                 });
-                let finished = self.done.is_some() && !self.running;
-                let (back, next, start, cancel) = wizard_buttons(
-                    ui,
-                    self.step > 0 && !self.running && !finished,
-                    self.step != 1 || !self.path.trim().is_empty(),
-                    self.step == 2,
-                    !self.running && !finished,
-                    finished,
-                );
-                if cancel {
-                    out = ExportOut::Close;
-                } else if back {
-                    self.step -= 1;
-                } else if next {
-                    if self.step == 0 && self.path.is_empty() {
-                        self.path = self.suggested_path();
-                    }
-                    self.step += 1;
-                } else if start {
-                    out = ExportOut::Start;
-                }
+                ui.separator();
+                self.buttons(ui, &mut out);
             });
+        if self.advanced {
+            self.ui_advanced(ctx);
+        }
         if !open && !self.running {
             out = ExportOut::Close;
         }
         out
     }
 
+    fn buttons(&mut self, ui: &mut egui::Ui, out: &mut ExportOut) {
+        let finished = self.done.is_some() && !self.running;
+        let before = self.step;
+        ui.horizontal(|ui| {
+            self.profile_menus(ui);
+            if self.step == STEP_RUN {
+                open_menu(ui, self.written.first().map(|p| p.as_path()), finished && self.written[..].iter().any(|p| p.exists()));
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if self.running {
+                    if ui.button(tr("Cancelar")).clicked() {
+                        self.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                } else if ui.button(if finished { tr("Cerrar") } else { tr("Cancelar") }).clicked() {
+                    *out = ExportOut::Close;
+                }
+                let ready = self.problem().is_none();
+                if self.step == STEP_RUN {
+                    let start = egui::Button::new(RichText::new(tr("Iniciar")).strong());
+                    if crate::ui::app::recorder::mk(ui.add_enabled(!self.running && ready, start), "btn:Iniciar").clicked() {
+                        *out = ExportOut::Start;
+                    }
+                }
+                let forward = self.step < STEP_RUN && (self.step == STEP_FORMAT || ready);
+                if ui.add_enabled(self.step < STEP_RUN && ready, egui::Button::new(">>")).clicked() {
+                    self.step = STEP_RUN;
+                }
+                if ui.add_enabled(forward, egui::Button::new(tr("Siguiente >"))).clicked() {
+                    self.step += 1;
+                }
+                let back = self.step > 0 && !self.running;
+                if ui.add_enabled(back, egui::Button::new(tr("< Anterior"))).clicked() {
+                    self.step -= 1;
+                }
+                if ui.add_enabled(back, egui::Button::new("<<")).clicked() {
+                    self.step = STEP_FORMAT;
+                }
+            });
+        });
+        if self.step != before {
+            // Another run starts with a clean report.
+            self.error = None;
+            self.done = None;
+            self.advanced = false;
+            self.progress = Arc::new(Progress::default());
+            if self.step == STEP_COLUMNS && !self.sources.get(self.columns_of).is_some_and(|s| s.checked) {
+                self.columns_of = self.sources.iter().position(|s| s.checked).unwrap_or(0);
+            }
+        }
+    }
+
+    fn profile_menus(&mut self, ui: &mut egui::Ui) {
+        if self.running {
+            return;
+        }
+        ui.menu_button(tr("Guardar Perfil ⏷"), |ui| {
+            ui.set_min_width(220.0);
+            ui.label(tr("Nombre del perfil:"));
+            ui.text_edit_singleline(&mut self.profile_name);
+            let name = self.profile_name.trim().to_string();
+            if ui.add_enabled(!name.is_empty(), egui::Button::new(tr("Guardar"))).clicked() {
+                self.profiles.insert(name, Profile { format: self.format, opts: self.opts.clone() });
+                self.error = save_profiles(&self.profiles).err();
+                ui.close_menu();
+            }
+        });
+        ui.menu_button(tr("Cargar Perfil ⏷"), |ui| {
+            ui.set_min_width(220.0);
+            if self.profiles.is_empty() {
+                ui.label(RichText::new(tr("No hay perfiles guardados")).color(theme::TEXT_MUTED()));
+            }
+            for name in self.profiles.keys().cloned().collect::<Vec<_>>() {
+                ui.horizontal(|ui| {
+                    if ui.button(&name).clicked() {
+                        let p = self.profiles[&name].clone();
+                        let old = std::mem::replace(&mut self.format, p.format);
+                        self.format_changed(old);
+                        self.opts = p.opts;
+                        self.fix_encoding();
+                        self.profile_name = name.clone();
+                        ui.close_menu();
+                    }
+                    if ui.small_button("✕").on_hover_text(tr("Eliminar perfil")).clicked() {
+                        self.profiles.remove(&name);
+                        self.error = save_profiles(&self.profiles).err();
+                        ui.close_menu();
+                    }
+                });
+            }
+        });
+    }
+
     fn body(&mut self, ui: &mut egui::Ui, out: &mut ExportOut) {
         match self.step {
-            0 => {
+            STEP_FORMAT => {
                 wizard_title(
                     ui,
                     if self.rows.is_some() {
@@ -716,69 +1016,503 @@ impl ExportWizard {
                         tr("Este asistente le permite exportar los datos de la tabla. ¿Qué formato de exportación desea?")
                     },
                 );
-                section(ui, tr("Exportar Tipo"));
-                for f in FileFormat::ALL {
-                    if ui.radio_value(&mut self.format, f, f.label()).changed() {
-                        self.delimiter = f.default_delimiter();
-                        if !self.path.is_empty() {
-                            self.path = self.suggested_path();
+                section(ui, tr("Exportar formato"));
+                let old = self.format;
+                for f in ExportFormat::ALL {
+                    ui.radio_value(&mut self.format, f, f.label());
+                    ui.add_space(4.0);
+                }
+                if self.format != old {
+                    self.format_changed(old);
+                }
+            }
+            STEP_FILES => self.ui_files(ui, out),
+            STEP_COLUMNS => self.ui_columns(ui, out),
+            STEP_OPTIONS => {
+                wizard_title(ui, tr("Puede definir algunas opciones adicionales."));
+                ScrollArea::vertical().id_salt("exp_opts_scroll").auto_shrink([false, false]).show(ui, |ui| self.ui_options(ui));
+            }
+            _ => {
+                wizard_title(
+                    ui,
+                    tr("Hemos reunido toda la información que el asistente necesita para exportar los datos. Pulse «Iniciar» para comenzar."),
+                );
+                let picked: Vec<&ExportSource> = self.sources.iter().filter(|s| s.checked).collect();
+                let source = match &picked[..] {
+                    [s] => s.name.clone(),
+                    l => tf!("{} tablas", l.len()),
+                };
+                let p = &self.progress;
+                let info = [
+                    (tr("Tabla de origen:"), source),
+                    (tr("Total:"), Progress::get(&p.total).to_string()),
+                    (tr("Procesado:"), Progress::get(&p.processed).to_string()),
+                    (tr("Errores:"), Progress::get(&p.errors).to_string()),
+                    (tr("Hora:"), clock_text(p.elapsed())),
+                ];
+                if !self.running && self.done.is_none() && !(self.opts.append && self.format.can_append()) {
+                    let n = picked.iter().filter(|s| final_path(&s.path, self.format, &self.opts).exists()).count();
+                    if n > 0 {
+                        let warn = tf!("{} archivo(s) de destino ya existen y se reemplazarán.", n);
+                        ui.label(RichText::new(warn).color(theme::RO_TEXT()));
+                        ui.add_space(4.0);
+                    }
+                }
+                run_report(ui, &info, p, self.running, &self.done);
+            }
+        }
+        if let Some(e) = &self.error {
+            ui.label(RichText::new(e).color(theme::rgb(190, 40, 40)));
+        }
+    }
+
+    fn ui_files(&mut self, ui: &mut egui::Ui, out: &mut ExportOut) {
+        wizard_title(ui, tr("Seleccione el archivo de exportación y defina algunas opciones adicionales."));
+        const ROW: f32 = 24.0;
+        let name_w = 230.0;
+        let height = ui.available_height() - 62.0;
+        let mut toggled = None;
+        egui::Frame::none().stroke(Stroke::new(1.0, theme::BORDER_LIGHT())).fill(theme::BG_PANEL()).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.horizontal(|ui| {
+                ui.set_height(ROW);
+                ui.add_space(48.0);
+                ui.allocate_ui_with_layout(Vec2::new(name_w, ROW), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(name_w);
+                    ui.label(RichText::new(tr("Fuente")).strong());
+                });
+                ui.label(RichText::new(tr("Exportar a")).strong());
+            });
+            let mut area = ScrollArea::vertical().id_salt("exp_tables").max_height(height - ROW).auto_shrink([false, false]);
+            if self.first_list {
+                // The table the wizard was opened on comes into view.
+                self.first_list = false;
+                area = area.vertical_scroll_offset((self.pick_for as f32 - 3.0).max(0.0) * ROW);
+            }
+            area.show_rows(ui, ROW, self.sources.len(), |ui, range| {
+                for i in range {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
+                    if self.sources[i].checked {
+                        ui.painter().rect_filled(rect, 0.0, theme::SELECTION_BG());
+                    }
+                    let mut row = ui.new_child(
+                        egui::UiBuilder::new().id_salt(i).max_rect(rect.shrink2(Vec2::new(6.0, 1.0))).layout(Layout::left_to_right(Align::Center)),
+                    );
+                    let mut on = self.sources[i].checked;
+                    if row.add_enabled(self.rows.is_none(), egui::Checkbox::without_text(&mut on)).changed() {
+                        toggled = Some((i, on));
+                    }
+                    let (icon, _) = row.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    crate::icons::draw_mini_table_icon(row.painter(), icon.center());
+                    row.allocate_ui_with_layout(Vec2::new(name_w, ROW - 2.0), Layout::left_to_right(Align::Center), |ui| {
+                        ui.set_min_width(name_w);
+                        let r = ui.add(egui::Label::new(self.sources[i].name.as_str()).truncate().sense(Sense::click()));
+                        if r.clicked() && self.rows.is_none() {
+                            toggled = Some((i, !self.sources[i].checked));
+                        }
+                    });
+                    if self.sources[i].checked {
+                        let w = row.available_width() - 40.0;
+                        row.add(egui::TextEdit::singleline(&mut self.sources[i].path).desired_width(w));
+                        if row.small_button("...").on_hover_text(tr("Examinar...")).clicked() {
+                            self.pick_for = i;
+                            *out = ExportOut::Pick(PickRequest::save(
+                                FileTarget::Export,
+                                tr("Guardar exportación como"),
+                                vec![(self.format.label(), self.format.exts()), (tr("Todos"), &["*"][..])],
+                                &self.sources[i].path,
+                            ));
                         }
                     }
                 }
+            });
+        });
+        if let Some((i, on)) = toggled {
+            self.check(i, on);
+        }
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(self.rows.is_none(), |ui| {
+                ui.menu_button(tr("Seleccionar todo ⏷"), |ui| {
+                    for (label, on) in [(tr("Seleccionar todo"), true), (tr("No seleccionar nada"), false)] {
+                        if ui.button(label).clicked() {
+                            (0..self.sources.len()).for_each(|i| self.check(i, on));
+                            ui.close_menu();
+                        }
+                    }
+                });
+            });
+            if let Some(p) = self.problem() {
+                ui.label(RichText::new(p).color(theme::RO_TEXT()));
             }
-            1 => {
-                wizard_title(ui, tr("Elija el archivo de destino y las opciones."));
-                if path_row(ui, tr("Exportar a:"), &mut self.path, "") {
-                    *out = ExportOut::Pick(PickRequest::save(
-                        FileTarget::Export,
-                        tr("Guardar exportación como"),
-                        format_filter(self.format),
-                        &self.path,
-                    ));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.button(tr("Avanzado")).clicked() {
+                    self.advanced = !self.advanced;
                 }
-                ui.add_space(8.0);
-                egui::Grid::new("exp_opts").spacing([10.0, 8.0]).show(ui, |ui| {
-                    ui.label(tr("Encabezado:"));
-                    ui.checkbox(&mut self.header, tr("Incluir los nombres de campo en la primera fila"));
-                    ui.end_row();
-                    if self.format != FileFormat::Xlsx {
-                        ui.label(tr("Delimitador de campo:"));
-                        delimiter_combo(ui, "exp_delim", &mut self.delimiter);
-                        ui.end_row();
-                        ui.label(tr("Calificador de texto:"));
-                        ui.checkbox(&mut self.quote, tr("Comillas dobles (\") cuando haga falta"));
+            });
+        });
+    }
+
+    /// Encoding and date suffix of the files.
+    fn ui_advanced(&mut self, ctx: &egui::Context) {
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new(tr("Opciones avanzadas"))
+            .id(egui::Id::new("export_advanced"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Grid::new("exp_adv").spacing([12.0, 8.0]).show(ui, |ui| {
+                    let encodings = self.format.encodings();
+                    if !encodings.is_empty() {
+                        ui.label(tr("Codificación:"));
+                        let items: Vec<_> = Encoding::ALL.into_iter().filter(|(e, _)| encodings.contains(e)).collect();
+                        choice(ui, "exp_enc", &mut self.opts.encoding, &items);
                         ui.end_row();
                     }
-                    ui.label(tr("Valor de NULL:"));
-                    ui.add(egui::TextEdit::singleline(&mut self.null_text).desired_width(120.0).hint_text(theme::hint(tr("(vacío)"))));
-                    ui.end_row();
-                    if self.rows.is_some() {
-                        return;
-                    }
-                    ui.label(tr("Registros:"));
-                    ui.vertical(|ui| {
-                        ui.radio_value(&mut self.use_filter, false, tr("Todos los registros"));
-                        ui.add_enabled_ui(!self.where_clause.trim().is_empty(), |ui| {
-                            ui.radio_value(
-                                &mut self.use_filter,
-                                true,
-                                tf!("Solo los del filtro actual ({})", self.where_clause.trim()),
-                            );
-                        });
+                    ui.checkbox(&mut self.opts.add_timestamp, tr("Agregar indicador de tiempo"));
+                    ui.add_enabled_ui(self.opts.add_timestamp, |ui| {
+                        let items: Vec<(usize, &'static str)> = TIMESTAMPS.iter().enumerate().map(|(i, t)| (i, t.0)).collect();
+                        choice(ui, "exp_ts", &mut self.opts.timestamp, &items);
                     });
                     ui.end_row();
                 });
-            }
-            _ => {
-                wizard_title(ui, tr("Pulse «Iniciar» para exportar."));
-                match &self.rows {
-                    Some(r) => ui.label(tf!("Origen: resultado de la consulta ({} registro(s), en el orden mostrado)\nDestino: {}", r.1.len(), self.path)),
-                    None => ui.label(tf!("Origen: {}.{}\nDestino: {}", self.db, self.table, self.path)),
-                };
                 ui.add_space(6.0);
-                run_log(ui, &self.log, &self.done, self.running, 170.0);
-            }
+                ui.vertical_centered(|ui| close = ui.button(tr("Aceptar")).clicked());
+            });
+        self.advanced = open && !close;
+    }
+
+    fn ui_columns(&mut self, ui: &mut egui::Ui, out: &mut ExportOut) {
+        wizard_title(ui, tr("Puede elegir qué columnas exportar."));
+        ui.horizontal(|ui| {
+            ui.label(tr("Tabla de origen:"));
+            let name = self.sources[self.columns_of].name.clone();
+            ComboBox::from_id_salt("exp_cols_of").selected_text(name).width(300.0).show_ui(ui, |ui| {
+                for (i, s) in self.sources.iter().enumerate().filter(|(_, s)| s.checked) {
+                    ui.selectable_value(&mut self.columns_of, i, &s.name);
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.label(tr("Campos disponibles:"));
+        let height = ui.available_height() - 60.0;
+        let source = &mut self.sources[self.columns_of];
+        if source.columns.is_none() && !self.loading && self.error.is_none() {
+            self.loading = true;
+            *out = ExportOut::LoadColumns(source.name.clone());
         }
+        egui::Frame::none().stroke(Stroke::new(1.0, theme::BORDER_LIGHT())).fill(theme::BG_PANEL()).inner_margin(6.0).show(ui, |ui| {
+            ScrollArea::vertical().id_salt("exp_cols").max_height(height).auto_shrink([false, false]).show(ui, |ui| {
+                match &mut source.columns {
+                    Some(cols) => {
+                        ui.add_enabled_ui(!source.all_columns, |ui| {
+                            for (name, on) in cols {
+                                if source.all_columns {
+                                    ui.checkbox(&mut true, name.as_str());
+                                } else {
+                                    ui.checkbox(on, name.as_str());
+                                }
+                            }
+                        });
+                    }
+                    None if self.loading => {
+                        ui.spinner();
+                    }
+                    None => {}
+                }
+            });
+        });
+        ui.add_space(6.0);
+        let problem = self.problem();
+        let source = &mut self.sources[self.columns_of];
+        ui.horizontal(|ui| {
+            for (label, all) in [(tr("Seleccionar todo"), true), (tr("No seleccionar nada"), false)] {
+                if ui.add_enabled(!source.all_columns, egui::Button::new(label)).clicked() {
+                    source.columns.iter_mut().flatten().for_each(|(_, on)| *on = all);
+                }
+            }
+            ui.checkbox(&mut source.all_columns, tr("Todos los Campos"));
+            if let Some(p) = problem {
+                ui.label(RichText::new(p).color(theme::RO_TEXT()));
+            }
+        });
+    }
+
+    fn ui_options(&mut self, ui: &mut egui::Ui) {
+        let f = self.format;
+        let o = &mut self.opts;
+        if f.can_append() {
+            ui.checkbox(&mut o.append, tr("Anexar")).on_hover_text(tr("Añade los registros al final del archivo si ya existe"));
+        }
+        if self.rows.is_none() {
+            ui.checkbox(&mut o.continue_on_error, tr("Continuar en error"))
+                .on_hover_text(tr("Si una tabla falla, sigue con las demás"));
+        }
+        if !self.where_clause.trim().is_empty() {
+            ui.checkbox(&mut self.use_filter, tf!("Solo los del filtro actual ({})", self.where_clause.trim()));
+        }
+        ui.add_space(8.0);
+        section(ui, tr("Formatos de archivo"));
+        egui::Grid::new("exp_file_opts").num_columns(2).min_col_width(170.0).spacing([10.0, 8.0]).show(ui, |ui| {
+            if f.is_delimited() || matches!(f, ExportFormat::Html | ExportFormat::Xlsx) {
+                ui.checkbox(&mut o.header, tr("Incluir títulos en columnas"));
+                ui.end_row();
+            }
+            match f {
+                ExportFormat::Txt | ExportFormat::Csv => {
+                    ui.label(tr("Delimitador de Registro:"));
+                    choice(ui, "exp_rec", &mut o.record_delim, &RecordDelim::ALL);
+                    ui.end_row();
+                    ui.label(tr("Delimitador de campo:"));
+                    delimiter_combo(ui, "exp_delim", &mut o.field_delim);
+                    ui.end_row();
+                    ui.label(tr("Calificador de texto:"));
+                    let items = [(Some('"'), "\""), (Some('\''), "'"), (None, n_("Ninguno"))];
+                    choice(ui, "exp_qual", &mut o.qualifier, &items);
+                    ui.end_row();
+                    ui.label("");
+                    ui.add_enabled(o.qualifier.is_some(), egui::Checkbox::new(&mut o.qualify_all, tr("Calificar todos los valores")))
+                        .on_hover_text(tr("Destildado: solo los que contienen delimitadores, comillas o saltos de línea"));
+                    ui.end_row();
+                }
+                ExportFormat::Json => {
+                    ui.label(tr("Estilo:"));
+                    choice(ui, "exp_json", &mut o.json_style, &JsonStyle::ALL);
+                    ui.end_row();
+                }
+                ExportFormat::Xml => {
+                    ui.label(tr("Etiqueta raíz:"));
+                    ui.add(egui::TextEdit::singleline(&mut o.xml_root).desired_width(170.0));
+                    ui.end_row();
+                    ui.label(tr("Etiqueta de registro:"));
+                    ui.add(egui::TextEdit::singleline(&mut o.xml_record).desired_width(170.0));
+                    ui.end_row();
+                    ui.checkbox(&mut o.xml_attributes, tr("Campos como atributos"));
+                    ui.end_row();
+                }
+                ExportFormat::Html => {
+                    ui.checkbox(&mut o.html_style, tr("Incluir estilos (CSS)"));
+                    ui.end_row();
+                }
+                ExportFormat::Sql => {
+                    ui.label(tr("Registros por INSERT:"));
+                    ui.add(egui::DragValue::new(&mut o.rows_per_insert).range(1..=1000));
+                    ui.end_row();
+                    ui.checkbox(&mut o.transaction, tr("Usar transacción (BEGIN / COMMIT)"));
+                    ui.end_row();
+                    ui.checkbox(&mut o.sql_mode, tr("Fijar SQL_MODE (MySQL / MariaDB)"))
+                        .on_hover_text(tr("Conserva los id = 0 y las fechas 0000-00-00, y evita problemas si el destino usa NO_BACKSLASH_ESCAPES."));
+                    ui.end_row();
+                    if self.rows.is_none() {
+                        ui.checkbox(&mut o.utc, tr("Fechas TIMESTAMP en UTC (MySQL / MariaDB)"))
+                            .on_hover_text(tr("Evita que la hora se corra si los servidores tienen distinta zona horaria."));
+                        ui.end_row();
+                    }
+                    ui.label(RichText::new(tr("Solo registros; para incluir la estructura use «Archivo de volcado SQL».")).color(theme::TEXT_MUTED()));
+                    ui.end_row();
+                }
+                ExportFormat::Xlsx => {
+                    ui.checkbox(&mut o.excel_dates, tr("Fechas como fechas de Excel"));
+                    ui.end_row();
+                }
+            }
+        });
+        if f == ExportFormat::Sql {
+            return;
+        }
+        ui.add_space(8.0);
+        section(ui, tr("Formato de datos"));
+        egui::Grid::new("exp_data_opts").num_columns(2).min_col_width(170.0).spacing([10.0, 8.0]).show(ui, |ui| {
+            if f.has_data_format() {
+                ui.checkbox(&mut o.blank_if_zero, tr("En blanco si es cero"));
+                ui.end_row();
+                ui.checkbox(&mut o.zero_pad_dates, tr("Fecha de relleno cero")).on_hover_text("01/02/2026 · 1/2/2026");
+                ui.end_row();
+                ui.label(tr("Fecha de orden:"));
+                choice(ui, "exp_order", &mut o.date_order, &DateOrder::ALL);
+                ui.end_row();
+                ui.label(tr("Fecha delimitador:"));
+                short_edit(ui, &mut o.date_delim, 3);
+                ui.end_row();
+                ui.label(tr("Hora delimitadora:"));
+                short_edit(ui, &mut o.time_delim, 3);
+                ui.end_row();
+                // JSON numbers always use a point.
+                if f != ExportFormat::Json {
+                    ui.label(tr("Símbolo decimal:"));
+                    short_edit(ui, &mut o.decimal, 1);
+                    ui.end_row();
+                }
+            }
+            if !matches!(f, ExportFormat::Json | ExportFormat::Xml) {
+                ui.label(tr("Valor de NULL:"));
+                ui.add(egui::TextEdit::singleline(&mut o.null_text).desired_width(120.0).hint_text(theme::hint(tr("(vacío)"))));
+                ui.end_row();
+            }
+            if self.rows.is_none() {
+                ui.label(tr("Codificando Datos Binarios:"));
+                choice(ui, "exp_bin", &mut o.binary, &BinaryText::ALL);
+                ui.end_row();
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Options of an SQL dump (MySQL/MariaDB)
+// ---------------------------------------------------------------------------
+
+/// Asked between the file name and the dump itself.
+pub struct DumpOptionsDialog {
+    pub conn_id: String,
+    pub db: String,
+    pub tables: Option<Vec<String>>,
+    pub with_data: bool,
+    pub path: String,
+    pub opts: DumpOptions,
+}
+
+impl DumpOptionsDialog {
+    /// Draws the window; `Some(true)` = go on, `Some(false)` = cancel.
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<bool> {
+        let mut answer = None;
+        // Shade over the main window: nothing behind can be clicked.
+        let screen = ctx.screen_rect();
+        egui::Area::new(egui::Id::new("dump_options_shade")).order(egui::Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
+            ui.allocate_rect(screen, Sense::click_and_drag());
+            ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(90));
+        });
+        let mut open = true;
+        let width = (screen.width() - 40.0).min(580.0);
+        egui::Window::new(tr("Opciones del volcado SQL"))
+            .id(egui::Id::new("dump_options"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_width(width);
+                wizard_title(ui, tr("Tilde lo que quiera agregar al volcado. Sin nada tildado se genera el volcado normal."));
+                ScrollArea::vertical().max_height((screen.height() - 190.0).max(120.0)).show(ui, |ui| self.ui_options(ui));
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(tr("Tildar recomendadas")).clicked() {
+                        self.opts.check_recommended();
+                    }
+                    if ui.button(tr("Destildar todo")).clicked() {
+                        self.opts = DumpOptions { rows_per_insert: self.opts.rows_per_insert, ..Default::default() };
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.button(tr("Cancelar")).clicked() {
+                            answer = Some(false);
+                        }
+                        if ui.button(RichText::new(tr("Continuar")).strong()).clicked() {
+                            answer = Some(true);
+                        }
+                    });
+                });
+            });
+        if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            answer = Some(false);
+        }
+        answer
+    }
+
+    fn ui_options(&mut self, ui: &mut egui::Ui) {
+        let data = self.with_data;
+        let o = &mut self.opts;
+        let item = |ui: &mut egui::Ui, enabled: bool, value: &mut bool, label: &str, help: &str| {
+            ui.add_enabled_ui(enabled, |ui| {
+                ui.checkbox(value, label);
+                ui.horizontal(|ui| {
+                    ui.add_space(22.0);
+                    ui.add(egui::Label::new(RichText::new(help).size(11.0).color(theme::TEXT_MUTED())).wrap());
+                });
+            });
+            ui.add_space(3.0);
+        };
+        section(ui, tr("Al importar en el servidor destino"));
+        item(ui, true, &mut o.sql_mode, tr("Fijar SQL_MODE (recomendado)"), tr("Conserva los id = 0 y las fechas 0000-00-00, y evita problemas si el destino usa NO_BACKSLASH_ESCAPES."));
+        item(ui, true, &mut o.utc, tr("Fechas TIMESTAMP en UTC (recomendado)"), tr("Evita que la hora se corra si los servidores tienen distinta zona horaria."));
+        item(ui, data, &mut o.no_unique_checks, tr("Desactivar UNIQUE_CHECKS"), tr("Carga más rápida de tablas grandes. Solo si el destino no tiene ya esos registros."));
+        section(ui, tr("Estructura"));
+        item(ui, true, &mut o.portable_collations, tr("Colaciones compatibles con otros servidores"), tr("Cambia las colaciones uca1400 y 0900 por utf8mb4_unicode_ci o utf8mb4_bin, que existen en versiones anteriores."));
+        item(ui, true, &mut o.keep_tables, tr("No borrar las tablas existentes"), tr("Omite DROP TABLE y usa CREATE TABLE IF NOT EXISTS. Si ya hay registros con la misma clave, la importación da error."));
+        section(ui, tr("Registros"));
+        item(ui, data, &mut o.snapshot, tr("Lectura consistente (recomendado)"), tr("Todas las tablas InnoDB se leen como estaban en un mismo instante, aunque se modifiquen durante el volcado."));
+        item(ui, data, &mut o.multi_rows, tr("Varios registros por INSERT"), tr("Archivo más chico e importación más rápida. Cada INSERT se limita a 1 MB, salvo que un solo registro sea mayor."));
+        ui.add_enabled_ui(data && o.multi_rows, |ui| {
+            ui.horizontal(|ui| {
+                ui.add_space(22.0);
+                ui.label(tr("Registros por INSERT:"));
+                ui.add(egui::DragValue::new(&mut o.rows_per_insert).range(2..=10_000));
+            });
+        });
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Report of an SQL dump
+// ---------------------------------------------------------------------------
+
+pub struct DumpRun {
+    pub server: String,
+    pub db: String,
+    pub path: std::path::PathBuf,
+    pub progress: Arc<Progress>,
+    pub done: Option<Result<String, String>>,
+}
+
+impl DumpRun {
+    /// Draws the window; true = close it.
+    pub fn show(&mut self, ctx: &egui::Context) -> bool {
+        let running = self.done.is_none();
+        let (mut open, mut close) = (true, false);
+        let size = report_size(ctx);
+        egui::Window::new(tf!("Archivo de volcado SQL «{}»", self.db))
+            .id(egui::Id::new("dump_run"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .fixed_size(size)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                let body = Vec2::new(size.x, size.y - 40.0);
+                ui.allocate_ui(body, |ui| {
+                    ui.set_min_size(body);
+                    ui.set_max_size(body);
+                    let p = &self.progress;
+                    let info = [
+                        (tr("Servidor:"), self.server.clone()),
+                        (tr("Base de datos:"), self.db.clone()),
+                        (tr("Volcado a:"), self.path.display().to_string()),
+                        (tr("Procesado:"), Progress::get(&p.processed).to_string()),
+                        (tr("Errores:"), Progress::get(&p.errors).to_string()),
+                        (tr("Transferido:"), Progress::get(&p.written).to_string()),
+                        (tr("Hora:"), clock_text(p.elapsed())),
+                    ];
+                    ui.vertical(|ui| run_report(ui, &info, p, running, &self.done));
+                });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    open_menu(ui, Some(&self.path), !running && self.path.exists());
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if running {
+                            if ui.button(tr("Cancelar")).clicked() {
+                                self.progress.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                        } else if ui.button(tr("Cerrar")).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        !running && (close || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)))
     }
 }
 

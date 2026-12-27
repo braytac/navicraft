@@ -157,12 +157,13 @@ En Arch Linux se instala desde el AUR: `yay -S navicraft-bin` (precompilado) o `
 - Crear, editar y eliminar usuarios y roles, en pestañas: *General* (nombre, host, plugin, contraseña), *Avanzado* (límites por hora y requisitos SSL), *Miembros* / *Miembros de* (asignación de roles), *Servidor Permisos* (privilegios globales), *Objeto Permisos* (por base de datos o tabla) y *Vista previa de SQL*. Al guardar solo se aplican los cambios.
 
 ### Importación, exportación y transferencia
-- Asistentes de importación y exportación en txt, csv y xlsx.
+- Asistente de importación de txt, csv y xlsx.
+- Asistente de exportación a txt, csv, json, xml, html, sql y xlsx: una o varias tablas a la vez, elección de columnas, opciones según el formato (delimitadores, orden de fecha, símbolo decimal, binarios en Base64 o hexadecimal, codificación, fecha en el nombre del archivo…), perfiles guardados y un reporte final con progreso y *Cancelar*.
 - Copiar y pegar tablas entre bases de datos (solo estructura o estructura y datos), una o varias a la vez (Ctrl/Shift+clic).
 - Diálogo «Transferencia de datos» entre conexiones distintas, con opciones avanzadas y perfiles: claves foráneas, comprobaciones, triggers, motor, juego de caracteres (destildado, las tablas toman el del destino), bloqueo de tablas, transacción única, `INSERT IGNORE` / `REPLACE` / `DELAYED`, tamaño máximo de sentencia, BLOB en hexadecimal, definidor y vaciado de tablas de destino. Las tablas grandes se leen por clave primaria y los INSERT se parten para no superar el `max_allowed_packet` del destino; *Cancelar* detiene la copia tras el lote en curso. «Eliminar objetos de destino antes de crear» viene tildado.
 - **Tablas grandes** (más de 10 000 filas o 20 MB, estimado con las estadísticas del servidor): se crean solo con la clave primaria, se cargan con comprobaciones relajadas y los índices secundarios (`UNIQUE`, `KEY`, `FULLTEXT`) se construyen al final en un único `ALTER TABLE`; en PostgreSQL se ejecuta después un `ANALYZE`. Las páginas se leen por clave primaria con un tamaño ajustado para traer unos 8 MB cada una, con tiempos de espera de red más largos. Si la conexión de origen o de destino se corta, la copia espera, reconecta (hasta 4 intentos) y sigue desde la última fila copiada, sin duplicados.
 - Al terminar, el diálogo indica cuántos errores hubo, permite ver solo los errores (con el SQL que falló) y exportarlos a un archivo `.txt`, o guardar el registro completo.
-- Volcado SQL de bases de datos o tablas y ejecución de archivos SQL.
+- Volcado SQL de bases de datos o tablas, con reporte de progreso, y ejecución de archivos SQL. Los volcados de MySQL/MariaDB declaran su juego de caracteres, encierran los registros de cada tabla en `BEGIN` / `COMMIT` y se cargan con el cliente `mysql` aunque los textos tengan bytes NUL. Antes de un volcado de MySQL/MariaDB un diálogo ofrece extras opcionales: `SQL_MODE` fijo, `TIMESTAMP` en UTC, `UNIQUE_CHECKS` desactivado, lectura consistente, colaciones compatibles, sin `DROP TABLE` y varios registros por `INSERT`.
 
 ### Interfaz
 - Menús *Archivo*, *Editar*, *Ver*, *Favoritos*, *Herramientas*, *Ventanas* y *Ayuda*, con atajos (Ctrl+Q nueva consulta, Ctrl+W cerrar pestaña, Ctrl+Shift+W cerrar todo, Ctrl+Shift+T cerrar la conexión activa, F5 actualizar…). *Ayuda → Atajos de teclado y ratón* (F1) los muestra todos. Al pasar el ratón por una pestaña se ve su conexión y su base de datos.
@@ -242,8 +243,9 @@ src/
   users.rs       usuarios, roles y privilegios (MySQL/MariaDB)
   cnx.rs         importar y exportar conexiones (.ncx)
   settings.rs    preferencias (idioma, tema, escala, columnas, archivos recientes) y carpeta de configuración
-  transfer.rs    copia de tablas entre bases/servidores, importación y exportación
-  fileio.rs      lectura y escritura de txt, csv y xlsx
+  transfer.rs    copia de tablas entre bases/servidores, importación
+  export.rs      exportación a txt, csv, json, xml, html, sql y xlsx
+  fileio.rs      lectura de txt, csv y xlsx
   ssh.rs         túneles SSH con el OpenSSH del sistema
   tunnel.rs      cliente SSH integrado y proxies HTTP / SOCKS5
   models.rs      modelos de datos

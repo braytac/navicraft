@@ -29,6 +29,8 @@ pub struct AppSettings {
     /// they read every row of the table at once.
     pub limit_records: bool,
     pub records_per_page: u64,
+    /// Extras ticked in the last MySQL/MariaDB dump.
+    pub dump: crate::db::DumpOptions,
 }
 
 impl Default for AppSettings {
@@ -45,6 +47,7 @@ impl Default for AppSettings {
             language: "auto".to_string(),
             limit_records: true,
             records_per_page: 1000,
+            dump: Default::default(),
         }
     }
 }

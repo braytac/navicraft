@@ -157,12 +157,13 @@ On Arch Linux, install it from the AUR: `yay -S navicraft-bin` (prebuilt) or `ya
 - Create, edit and drop users and roles, in tabs: *General* (name, host, plugin, password), *Advanced* (hourly limits and SSL requirements), *Members* / *Member of* (role assignment), *Server privileges* (global), *Object privileges* (per database or table) and *SQL preview*. Only the changes are applied when saving.
 
 ### Import, export and transfer
-- Import and export wizards for txt, csv and xlsx.
+- Import wizard for txt, csv and xlsx.
+- Export wizard for txt, csv, json, xml, html, sql and xlsx: one or several tables at once, choice of columns, options for each format (delimiters, date order, decimal symbol, binary data as Base64 or hex, encoding, date suffix in the file name…), saved profiles and a final report with progress and *Cancel*.
 - Copy and paste tables between databases (structure only, or structure and data), one or several at once (Ctrl/Shift+click).
 - "Data transfer" dialog between different connections, with advanced options and profiles: foreign keys, checks, triggers, engine, character set (when unchecked, tables take the target's), table locks, single transaction, `INSERT IGNORE` / `REPLACE` / `DELAYED`, maximum statement size, BLOBs as hex, definer and emptying target tables. Large tables are read by primary key and INSERTs are split so they never exceed the target's `max_allowed_packet`; *Cancel* stops the copy after the current batch. "Drop target objects before creating" comes checked.
 - **Large tables** (more than 10,000 rows or 20 MB, estimated from the server statistics): created with only the primary key, loaded with relaxed checks and secondary indexes (`UNIQUE`, `KEY`, `FULLTEXT`) built at the end in one `ALTER TABLE`; on PostgreSQL an `ANALYZE` follows. Pages are read by primary key and sized to bring about 8 MB each, with longer network timeouts. If the source or target connection drops, the copy waits, reconnects (up to 4 attempts) and continues from the last copied row, without duplicates.
 - When done, the dialog shows how many errors there were, lets you see only the errors (with the SQL that failed) and export them to a `.txt` file, or save the whole log.
-- SQL dump of databases or tables, and running SQL files.
+- SQL dump of databases or tables, with a progress report, and running SQL files. MySQL/MariaDB dumps declare their character set, wrap the records of each table in `BEGIN` / `COMMIT` and load with the `mysql` client even when the texts hold NUL bytes. Before a MySQL/MariaDB dump a dialog offers optional extras: fixed `SQL_MODE`, `TIMESTAMP` in UTC, `UNIQUE_CHECKS` off, consistent read, portable collations, no `DROP TABLE` and several records per `INSERT`.
 
 ### Interface
 - *File*, *Edit*, *View*, *Favorites*, *Tools*, *Window* and *Help* menus with shortcuts (Ctrl+Q new query, Ctrl+W close tab, Ctrl+Shift+W close all, Ctrl+Shift+T close the active connection, F5 refresh…). *Help → Keyboard and mouse shortcuts* (F1) lists all of them. Hovering a tab shows its connection and database.
@@ -244,8 +245,9 @@ src/
   users.rs       users, roles and privileges (MySQL/MariaDB)
   cnx.rs         import and export of connections (.ncx)
   settings.rs    preferences (language, theme, scale, columns, recent files) and settings folder
-  transfer.rs    table copy between databases/servers, import and export
-  fileio.rs      reading and writing txt, csv and xlsx
+  transfer.rs    table copy between databases/servers, import
+  export.rs      export to txt, csv, json, xml, html, sql and xlsx
+  fileio.rs      reading txt, csv and xlsx
   ssh.rs         SSH tunnels with the system OpenSSH
   tunnel.rs      built-in SSH client and HTTP / SOCKS5 proxies
   models.rs      data models

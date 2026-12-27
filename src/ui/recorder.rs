@@ -956,6 +956,7 @@ fn story_steps(story: &str) -> Vec<Step> {
             Click(left, NONE),
             WaitFor(|_| std::fs::metadata("/tmp/backups/portal_2026-12-20.sql").is_ok_and(|m| m.len() > 1000), 100),
             Wait(24),
+            Do(|a, _| a.dump_run = None),
             Caption(n_("Se restaura en otra base, sin errores")),
             Move("tree:portal", 0, Left(60.0), 18),
             Wait(3),

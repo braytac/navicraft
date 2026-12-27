@@ -930,13 +930,21 @@ pub fn dump_sql(
     only_tables: Option<&[String]>,
     with_data: bool,
     out_path: &std::path::Path,
+    p: &crate::export::Progress,
 ) -> Result<String, String> {
     use std::io::Write;
+    p.log(tr("[DMP] Obteniendo tablas").into());
     let tables = match only_tables {
         Some(t) => t.to_vec(),
         None => base_tables(hub, db)?,
     };
     let dumps: Vec<DumpTable> = hub.with(Some(db), |c| tables.iter().map(|t| dump_table(c, t)).collect())?;
+    if with_data {
+        for t in &tables {
+            let (_, r) = query_rows(hub, Some(db), &format!("SELECT COUNT(*) FROM {}", D.table(db, t)))?;
+            p.total.fetch_add(cell(&r, 0, 0).parse().unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
     let file = std::fs::File::create(out_path).map_err(|e| tf!("No se pudo crear {}: {}", out_path.display(), e))?;
     let mut f = std::io::BufWriter::new(file);
     let werr = |e: std::io::Error| tf!("Error escribiendo el volcado: {}", e);
@@ -964,7 +972,8 @@ pub fn dump_sql(
     }
     f.write_all(head.as_bytes()).map_err(werr)?;
     let mut row_count = 0usize;
-    for d in &dumps {
+    for (d, t) in dumps.iter().zip(&tables) {
+        p.log(tf!("[DMP] {}: transfiriendo registros", t));
         for sq in &d.sequences {
             writeln!(f, "{sq}").map_err(werr)?;
         }
@@ -990,6 +999,9 @@ pub fn dump_sql(
                 writeln!(f, "{verb}\n  {};", vals.join(",\n  ")).map_err(werr)?;
             }
             row_count += rows.len();
+            p.processed.fetch_add(rows.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            p.written.fetch_add(rows.len() as u64, std::sync::atomic::Ordering::Relaxed);
+            p.check()?;
             if rows.len() < 5000 {
                 break;
             }
@@ -1066,7 +1078,7 @@ mod live_tests {
         let before = db::query_rows(b, Some("navi_src"), check).unwrap().1;
         println!("before: {before:?}");
         let out = std::env::temp_dir().join("navi_pg_dump.sql");
-        println!("dump: {:?}", db::dump_sql(b, "navi_src", None, true, &out));
+        println!("dump: {:?}", db::dump_sql(b, "navi_src", None, true, &out, &Default::default(), &Default::default(), &Default::default()));
         let dump = std::fs::read_to_string(&out).unwrap();
         println!("{dump}");
         for pass in 1..=2 {
